@@ -1,5 +1,7 @@
 package de.soerface.ledstrip.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -22,6 +25,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
@@ -37,10 +46,34 @@ import de.soerface.ledstrip.wled.WledInfo
 @Composable
 fun ConnectRoute(viewModel: ConnectViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(LocalNetworkPermission.isGranted(context)) }
+    var denied by rememberSaveable { mutableStateOf(false) }
+    // Re-check when coming back, e.g. from the app settings.
+    LifecycleResumeEffect(Unit) {
+        granted = LocalNetworkPermission.isGranted(context)
+        if (granted) denied = false
+        onPauseOrDispose {}
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        granted = ok
+        denied = !ok
+        if (ok) viewModel.connect()
+    }
     ConnectScreen(
         state = state,
+        permissionHint = when {
+            granted -> null
+            denied || state.error != null -> LocalNetworkPermission.DENIED
+            else -> LocalNetworkPermission.RATIONALE
+        },
+        showOpenSettings = !granted && (denied || state.error != null),
         onHostChange = viewModel::onHostChange,
-        onConnect = viewModel::connect,
+        onConnect = {
+            if (LocalNetworkPermission.isGranted(context)) viewModel.connect()
+            else launcher.launch(LocalNetworkPermission.PERMISSION)
+        },
+        onOpenSettings = { LocalNetworkPermission.openAppSettings(context) },
         onToggle = viewModel::setOn,
     )
 }
@@ -52,6 +85,9 @@ fun ConnectScreen(
     onHostChange: (String) -> Unit,
     onConnect: () -> Unit,
     onToggle: (Boolean) -> Unit,
+    permissionHint: String? = null,
+    showOpenSettings: Boolean = false,
+    onOpenSettings: () -> Unit = {},
 ) {
     Scaffold(topBar = { TopAppBar(title = { Text("LED Strip") }) }) { padding ->
         Column(
@@ -82,6 +118,15 @@ fun ConnectScreen(
             }
             state.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)
+            }
+            permissionHint?.let {
+                Text(
+                    it,
+                    color = if (showOpenSettings) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (showOpenSettings) {
+                OutlinedButton(onClick = onOpenSettings) { Text("Open app settings") }
             }
             state.info?.let { info ->
                 DeviceCard(info = info, on = state.on, onToggle = onToggle)
