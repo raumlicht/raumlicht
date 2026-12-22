@@ -7,10 +7,49 @@ effects).
 
 Current state: connect to a WLED device by host/IP (or to the built-in **demo device**, a
 simulated 150-LED strip, no hardware needed), show its name, LED count and version, switch it on
-and off, and stream test patterns (off, dim white, rainbow, chase) to the LEDs.
+and off, stream test patterns (off, dim white, rainbow, chase) and **calibrate**: the camera
+watches the strip while the app blinks LED patterns, and the app learns where every LED is. The
+resulting map is stored per device and drawn on the test screen with the live colours.
 
 LED output goes only through WLED's realtime **DDP** stream (UDP port 4048); the JSON API is used
 for `/json/info` and power only. On Android 17+ the app asks for the local network permission.
+
+## Calibration
+
+Three steps: **Frame** (fit the strip inside the corner guides; a stability indicator shows if
+the camera is steady), **Capture** (about 23 frames, ~6 s) and **Check** (the detected LEDs,
+coloured by index from red to violet so you can see the order follows the strip; LEDs that were
+not seen are estimated from their neighbours and drawn as circles; Retry or Save map).
+
+How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
+
+- Patterns at a low white level (128): all on, all off, then for each of the
+  ceil(log2(N)) bits of the LED's **Gray code** the pattern and its inverse, then every 4th LED
+  in 4 frames, then all on again. Gray code: neighbouring LEDs differ in one bit, so a pixel that
+  sees two neighbours decodes to one of them, not to some unrelated LED.
+- After each pattern: wait `settleMillis` (250 ms) and take the next camera frame captured after
+  that (covers UDP, WLED and the camera pipeline).
+- Camera frames: CameraX ImageAnalysis luma plane, rotated upright, downscaled to ≤ 640 px.
+  Exposure is lowered (about -1.5 EV) while framing; focus, exposure and white balance are
+  locked for the capture (best effort).
+- Registration: every frame is registered (translation, normalized cross-correlation on an
+  image pyramid) against the first all-on frame, first by content that must match (pattern +
+  inverse vs. all-on + all-off), then per frame against a synthetic image of the LEDs it lights.
+  Small hand shake is compensated; more than 4 % of the image (or a moved final frame) fails
+  with "the camera moved".
+- Decoding: per pixel, D = on - off and the sign of pattern - inverse for each bit (ambient
+  light cancels). Pixels that are bright and decided in every bit (margin ≥ 0.3 of D) vote for
+  their LED; each LED is the weighted centroid of its votes. Outliers are dropped with the strip
+  prior (LEDs with nearby indices must be near each other relative to the median spacing).
+  The every-4th-LED frames then refine each position from its isolated glow (fixes bloom between
+  neighbours) and find LEDs the decoding missed; the rest are interpolated along the strip.
+- Result: `LedMap` with normalized x/y per LED, a confidence and an `estimated` flag, stored as
+  JSON in the app's files (`ledmaps/<host>.json`).
+
+`calibration/sim/VirtualCamera` renders what a camera would see of the simulated strip
+(perspective, textured background with a window and a lamp, LED glow and bloom, noise,
+occlusion, hand shake, latency). The unit tests run the whole pipeline against it, and in demo
+mode the calibration screen uses it instead of the real camera.
 
 ## Download
 
@@ -69,10 +108,14 @@ app/src/main/java/de/soerface/ledstrip/
   MainActivity.kt              single activity, hosts Compose
   wled/                        WLED JSON API client, LedFrame/LedOutput, DDP encoder + DdpOutput
   wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts)
-  calibration/                 camera calibration (LED position mapping), to come
-  data/                        persisted settings (DataStore)
+  calibration/                 camera calibration: patterns, registration, decoder, LedMap
+  calibration/sim/             virtual camera (tests and demo mode)
+  data/                        persisted settings (DataStore), LED maps (JSON files)
   ui/                          Compose screens, navigation, theme; DeviceViewModel owns the device
   ui/test/                     LED test screen and patterns
+  ui/calibration/              calibration screen, CameraX capture
+  ui/map/                      the LED map view
 app/src/test/                  JVM unit tests (WledClient, DDP bytes and timing, simulator incl.
-                               DDP over loopback UDP, layouts, patterns)
+                               DDP over loopback UDP, layouts, patterns, calibration end to end
+                               against the virtual camera)
 ```
