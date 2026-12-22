@@ -1,0 +1,177 @@
+package de.soerface.ledstrip.calibration.sim
+
+import de.soerface.ledstrip.calibration.GrayImage
+import de.soerface.ledstrip.wled.LedFrame
+import de.soerface.ledstrip.wled.sim.VirtualLayout
+import java.util.Random
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** How the virtual camera sees the simulated strip. */
+data class VirtualCameraConfig(
+    val width: Int = 480,
+    val height: Int = 640,
+    /** Fraction of the frame the strip's bounding box fills. */
+    val fill: Float = 0.8f,
+    /** In-plane rotation of the strip in the image. */
+    val rotationDegrees: Float = 7f,
+    /** Perspective tilt (0 = camera straight in front of the wall); ~0.2 is a clear tilt. */
+    val tiltX: Float = 0.12f,
+    val tiltY: Float = -0.08f,
+    /** Peak luma of an LED at full white (it saturates at 255). */
+    val ledBrightness: Float = 420f,
+    /** Gaussian sigma of an LED's core glow, in pixels. */
+    val ledSigma: Float = 1.4f,
+    /** Wider, faint halo around each LED (bloom). */
+    val haloSigma: Float = 4.5f,
+    val haloGain: Float = 0.12f,
+    /** Background: base level, texture amplitude, a bright window and a lamp. */
+    val ambient: Float = 25f,
+    val texture: Float = 14f,
+    val brightSpots: Boolean = true,
+    /** Sensor noise sigma (luma units). */
+    val noise: Float = 2.5f,
+    /** LED indices hidden from the camera (e.g. behind furniture). */
+    val occluded: Set<Int> = emptySet(),
+    /** Std deviation of the random per-frame camera shift (hand shake), in pixels. */
+    val jitterPx: Float = 0f,
+    val seed: Long = 1,
+)
+
+/**
+ * Renders what a camera pointed at the simulated strip would see: the [layout] projected into the
+ * image with rotation and perspective, a textured background with a bright window and a lamp,
+ * gaussian LED glow with a halo, clipping at 255, sensor noise and optional per-frame jitter.
+ * Pure Kotlin, used by the unit tests and by the demo mode.
+ */
+class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig = VirtualCameraConfig()) {
+    private val random = Random(config.seed)
+
+    /** Ground truth: image position of every LED in an unshifted frame. */
+    val positions: List<Pair<Float, Float>> = project()
+
+    class Rendered(val image: GrayImage, val dx: Float, val dy: Float)
+
+    /**
+     * Renders [leds]. The camera is shifted by ([dx], [dy]) pixels, i.e. the scene appears moved
+     * by that amount; null picks a random jitter per [VirtualCameraConfig.jitterPx].
+     */
+    fun render(leds: LedFrame, dx: Float? = null, dy: Float? = null): Rendered {
+        val c = config
+        val jx = dx ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
+        val jy = dy ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
+        val w = c.width
+        val h = c.height
+        val img = GrayImage(w, h)
+        val d = img.data
+        for (y in 0 until h) for (x in 0 until w) d[y * w + x] = background(x - jx, y - jy)
+
+        val core2 = 2f * c.ledSigma * c.ledSigma
+        val halo2 = 2f * c.haloSigma * c.haloSigma
+        val r = ceil(3f * max(c.haloSigma, c.ledSigma)).toInt()
+        for (i in 0 until min(leds.size, positions.size)) {
+            if (i in c.occluded) continue
+            val rgb = leds[i]
+            val luma = (0.299f * (rgb shr 16 and 0xFF) + 0.587f * (rgb shr 8 and 0xFF) + 0.114f * (rgb and 0xFF)) / 255f
+            if (luma <= 0f) continue
+            val peak = luma * c.ledBrightness
+            val (px0, py0) = positions[i]
+            val px = px0 + jx
+            val py = py0 + jy
+            val cx = px.roundToInt()
+            val cy = py.roundToInt()
+            for (y in max(0, cy - r)..min(h - 1, cy + r)) for (x in max(0, cx - r)..min(w - 1, cx + r)) {
+                val ddx = x - px
+                val ddy = y - py
+                val d2 = ddx * ddx + ddy * ddy
+                d[y * w + x] += peak * (exp(-d2 / core2) + c.haloGain * exp(-d2 / halo2))
+            }
+        }
+        for (k in d.indices) {
+            val v = d[k] + if (c.noise > 0f) (random.nextGaussian() * c.noise).toFloat() else 0f
+            d[k] = v.coerceIn(0f, 255f).roundToInt().toFloat()
+        }
+        return Rendered(img, jx, jy)
+    }
+
+    /** Static scene behind the strip, at scene coordinates (x, y). */
+    private fun background(x: Float, y: Float): Float {
+        val c = config
+        val w = c.width.toFloat()
+        val h = c.height.toFloat()
+        var v = c.ambient
+        if (c.texture > 0f) {
+            v += c.texture * (0.45f * valueNoise(x / 23f, y / 23f) + 0.35f * valueNoise(x / 7f + 50f, y / 7f) - 0.4f +
+                0.2f * sin(x * 0.045f + 0.3f) * sin(y * 0.031f))
+        }
+        if (c.brightSpots) {
+            // a window: soft-edged bright rectangle in the upper right
+            val wx = smooth((x - 0.66f * w) / 3f) * smooth((0.97f * w - x) / 3f)
+            val wy = smooth((y - 0.04f * h) / 3f) * smooth((0.24f * h - y) / 3f)
+            v += 150f * wx * wy
+            // a lamp: big soft blob in the lower left
+            val lx = x - 0.12f * w
+            val ly = y - 0.88f * h
+            val ls = 0.07f * w
+            v += 110f * exp(-(lx * lx + ly * ly) / (2f * ls * ls))
+        }
+        return v
+    }
+
+    private fun smooth(t: Float): Float = 1f / (1f + exp(-t))
+
+    private fun hash(ix: Int, iy: Int): Float {
+        var n = ix * 374761393 + iy * 668265263 + config.seed.toInt() * 1442695041
+        n = (n xor (n ushr 13)) * 1274126177
+        n = n xor (n ushr 16)
+        return (n and 0xFFFFFF) / 16777216f
+    }
+
+    private fun valueNoise(x: Float, y: Float): Float {
+        val x0 = floor(x).toInt()
+        val y0 = floor(y).toInt()
+        val fx = x - x0
+        val fy = y - y0
+        val sx = fx * fx * (3 - 2 * fx)
+        val sy = fy * fy * (3 - 2 * fy)
+        val a = hash(x0, y0) + (hash(x0 + 1, y0) - hash(x0, y0)) * sx
+        val b = hash(x0, y0 + 1) + (hash(x0 + 1, y0 + 1) - hash(x0, y0 + 1)) * sx
+        return a + (b - a) * sy
+    }
+
+    private fun project(): List<Pair<Float, Float>> {
+        val pts = layout.positions
+        if (pts.isEmpty()) return emptyList()
+        val c = config
+        val mx = (layout.minX + layout.maxX) / 2f
+        val my = (layout.minY + layout.maxY) / 2f
+        val ext = max(layout.width, layout.height).coerceAtLeast(1f)
+        val a = c.rotationDegrees * PI.toFloat() / 180f
+        val ca = cos(a)
+        val sa = sin(a)
+        // centered, rotated, in -0.5..0.5 units, then perspective
+        val raw = pts.map { p ->
+            val u = (p.x - mx) / ext
+            val v = (p.y - my) / ext
+            val ru = u * ca - v * sa
+            val rv = u * sa + v * ca
+            val den = 1f + c.tiltX * ru * 2f + c.tiltY * rv * 2f
+            (ru / den) to (rv / den)
+        }
+        val minU = raw.minOf { it.first }
+        val maxU = raw.maxOf { it.first }
+        val minV = raw.minOf { it.second }
+        val maxV = raw.maxOf { it.second }
+        val s = min(c.fill * c.width / (maxU - minU).coerceAtLeast(1e-6f), c.fill * c.height / (maxV - minV).coerceAtLeast(1e-6f))
+        val ou = (minU + maxU) / 2f
+        val ov = (minV + maxV) / 2f
+        return raw.map { (u, v) -> (c.width / 2f + (u - ou) * s) to (c.height / 2f + (v - ov) * s) }
+    }
+}
