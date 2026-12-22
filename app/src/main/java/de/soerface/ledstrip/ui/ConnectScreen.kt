@@ -13,14 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -38,13 +37,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import de.soerface.ledstrip.BuildConfig
 import de.soerface.ledstrip.ui.theme.LedStripTheme
-import de.soerface.ledstrip.wled.WledInfo
+import de.soerface.ledstrip.wled.sim.VirtualLayout
 
 @Composable
-fun ConnectRoute(viewModel: ConnectViewModel = viewModel()) {
+fun ConnectRoute(viewModel: DeviceViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var granted by remember { mutableStateOf(LocalNetworkPermission.isGranted(context)) }
@@ -74,17 +72,17 @@ fun ConnectRoute(viewModel: ConnectViewModel = viewModel()) {
             else launcher.launch(LocalNetworkPermission.PERMISSION)
         },
         onOpenSettings = { LocalNetworkPermission.openAppSettings(context) },
-        onToggle = viewModel::setOn,
+        onConnectDemo = viewModel::connectDemo,
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectScreen(
-    state: ConnectUiState,
+    state: DeviceUiState,
     onHostChange: (String) -> Unit,
     onConnect: () -> Unit,
-    onToggle: (Boolean) -> Unit,
+    onConnectDemo: () -> Unit,
     permissionHint: String? = null,
     showOpenSettings: Boolean = false,
     onOpenSettings: () -> Unit = {},
@@ -128,8 +126,14 @@ fun ConnectScreen(
             if (showOpenSettings) {
                 OutlinedButton(onClick = onOpenSettings) { Text("Open app settings") }
             }
-            state.info?.let { info ->
-                DeviceCard(info = info, on = state.on, onToggle = onToggle)
+            HorizontalDivider()
+            Text("No strip at hand?", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "The demo device simulates a WLED strip with ${VirtualLayout.DEFAULT_LED_COUNT} LEDs inside the app.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(onClick = onConnectDemo, enabled = !state.loading) {
+                Text("Demo device (no hardware)")
             }
             Spacer(Modifier.weight(1f))
             Text(
@@ -141,37 +145,15 @@ fun ConnectScreen(
     }
 }
 
-@Composable
-private fun DeviceCard(info: WledInfo, on: Boolean?, onToggle: (Boolean) -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(info.name.ifEmpty { "WLED" }, style = MaterialTheme.typography.titleLarge)
-            Text("${info.leds.count} LEDs")
-            Text("WLED ${info.ver}")
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Power", modifier = Modifier.weight(1f))
-                Switch(checked = on == true, onCheckedChange = onToggle, enabled = on != null)
-            }
-        }
-    }
-}
-
 @Preview(showBackground = true)
 @Composable
 private fun ConnectScreenPreview() {
     LedStripTheme {
         ConnectScreen(
-            state = ConnectUiState(
-                host = "192.168.1.50",
-                info = WledInfo(ver = "0.15.0", name = "Desk strip", leds = WledInfo.Leds(count = 120)),
-                on = true,
-            ),
+            state = DeviceUiState(host = "192.168.1.50"),
             onHostChange = {},
             onConnect = {},
-            onToggle = {},
+            onConnectDemo = {},
         )
     }
 }

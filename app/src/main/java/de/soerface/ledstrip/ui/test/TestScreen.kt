@@ -1,0 +1,213 @@
+package de.soerface.ledstrip.ui.test
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.soerface.ledstrip.ui.DeviceUiState
+import de.soerface.ledstrip.ui.DeviceViewModel
+import de.soerface.ledstrip.ui.Session
+import de.soerface.ledstrip.ui.theme.LedStripTheme
+import de.soerface.ledstrip.wled.LedFrame
+import de.soerface.ledstrip.wled.sim.VirtualLayout
+
+@Composable
+fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val preview by viewModel.preview.collectAsStateWithLifecycle()
+    BackHandler(onBack = onBack)
+    TestScreen(
+        state = state,
+        preview = preview,
+        onBack = onBack,
+        onToggle = viewModel::setOn,
+        onPattern = viewModel::setPattern,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TestScreen(
+    state: DeviceUiState,
+    preview: LedFrame?,
+    onBack: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onPattern: (TestPattern?) -> Unit,
+) {
+    val session = state.session
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(session?.info?.name?.ifEmpty { null } ?: "LED test") },
+                actions = { TextButton(onClick = onBack) { Text("Disconnect") } },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (session == null) {
+                Text("Not connected")
+                return@Column
+            }
+            DeviceCard(session = session, onToggle = onToggle)
+
+            Text("Strip", style = MaterialTheme.typography.titleMedium)
+            StripPreview(preview)
+            Text(
+                if (session.demo) "What the simulated LEDs show right now"
+                else "What the app last sent",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Text("Test patterns", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TestPattern.entries.forEach { p ->
+                    FilterChip(
+                        selected = state.pattern == p,
+                        onClick = { onPattern(p) },
+                        label = { Text(p.label) },
+                    )
+                }
+            }
+            OutlinedButton(onClick = { onPattern(null) }, enabled = state.pattern != null) {
+                Text("Stop streaming")
+            }
+            Text(
+                "Patterns are streamed live (DDP). After stopping, WLED returns to its own effect " +
+                    "within a few seconds.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+            session.layout?.let { layout ->
+                Text("Simulated strip layout", style = MaterialTheme.typography.titleMedium)
+                LayoutPreview(layout, preview)
+                Text(
+                    "${layout.shape.label}, ${layout.size} LEDs, " +
+                        "%.0f × %.0f cm. The calibration will later learn this shape.".format(layout.width, layout.height),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceCard(session: Session, onToggle: (Boolean) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(session.info.name.ifEmpty { "WLED" }, style = MaterialTheme.typography.titleLarge)
+            Text(if (session.demo) "Simulated device, no hardware" else session.label)
+            Text("${session.info.leds.count} LEDs · WLED ${session.info.ver}")
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("Power", modifier = Modifier.weight(1f))
+                Switch(checked = session.on == true, onCheckedChange = onToggle, enabled = session.on != null)
+            }
+        }
+    }
+}
+
+private fun ledColor(rgb: Int) = Color(0xFF000000.toInt() or rgb)
+
+/** All LEDs in strip order, as one row of colored cells. */
+@Composable
+fun StripPreview(frame: LedFrame?, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color(0xFF111111)),
+    ) {
+        val f = frame ?: return@Canvas
+        if (f.size == 0) return@Canvas
+        val w = size.width / f.size
+        for (i in 0 until f.size) {
+            drawRect(ledColor(f[i]), topLeft = Offset(i * w, 0f), size = Size(w + 0.5f, size.height))
+        }
+    }
+}
+
+/** The simulated strip in its physical shape, with the current LED colors. */
+@Composable
+private fun LayoutPreview(layout: VirtualLayout, frame: LedFrame?) {
+    val points = layout.normalized()
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF111111)),
+    ) {
+        val pad = 16.dp.toPx()
+        val extent = size.minDimension - 2 * pad
+        val radius = (extent / 80f).coerceAtLeast(2f)
+        points.forEachIndexed { i, p ->
+            val c = Offset(pad + p.x * extent, pad + p.y * extent)
+            val rgb = frame?.takeIf { i < it.size }?.get(i) ?: 0
+            drawCircle(Color(0xFF333333), radius = radius * 1.4f, center = c)
+            if (rgb != 0) drawCircle(ledColor(rgb), radius = radius, center = c)
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun TestScreenPreview() {
+    val layout = VirtualLayout.create()
+    LedStripTheme {
+        TestScreen(
+            state = DeviceUiState(
+                session = Session(1, "Demo device", de.soerface.ledstrip.wled.WledInfo(name = "Demo", leds = de.soerface.ledstrip.wled.WledInfo.Leds(150)), true, true, layout),
+                pattern = TestPattern.RAINBOW,
+            ),
+            preview = TestPatterns.rainbow(150),
+            onBack = {},
+            onToggle = {},
+            onPattern = {},
+        )
+    }
+}
