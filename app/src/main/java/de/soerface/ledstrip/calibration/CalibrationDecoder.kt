@@ -16,6 +16,11 @@ data class CalibrationConfig(
      * (show time + settle): covers the UDP send, WLED's update and the camera pipeline.
      */
     val settleMillis: Long = 250,
+    /**
+     * If a frame still looks like the previous pattern, keep taking frames for up to this long
+     * (adapts to a slow network or device).
+     */
+    val settleExtensionMillis: Long = 1_500,
     /** Additional camera frames to drop after the settle time (0 = take the first one). */
     val skipFrames: Int = 0,
     /** Downscale camera frames so the longer side is at most this many pixels. */

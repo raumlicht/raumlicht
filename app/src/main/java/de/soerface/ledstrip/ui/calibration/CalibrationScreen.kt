@@ -303,7 +303,11 @@ private fun CapturePanel(state: CalibrationUiState) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (state.frame == 0) "Getting ready…" else "Frame ${state.frame}/${state.totalFrames}",
+                when {
+                    state.analysing -> "Analysing…"
+                    state.frame == 0 -> "Getting ready…"
+                    else -> "Frame ${state.frame}/${state.totalFrames}"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
@@ -315,7 +319,7 @@ private fun CapturePanel(state: CalibrationUiState) {
             color = Amber,
         )
         Text(
-            "Keep the camera still while the strip blinks.",
+            if (state.analysing) "Working out where each LED is." else "Keep the camera still while the strip blinks.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -56,12 +56,23 @@ class CalibrationRunnerTest {
     }
 
     @Test
-    fun tooShortSettleTimeSeesOldPatterns() = runTest {
+    fun shortSettleTimeIsExtendedWhenFramesAreStale() = runTest {
+        // the camera lags 150 ms but the app only waits 30 ms: the change detection must wait
         val (result, _) = calibrate(latencyMillis = 150, config = CalibrationConfig(settleMillis = 30))
-        // the camera always shows the previous pattern: nothing decodes to a consistent strip
+        assertTrue(result.failure?.message, result.success)
+        val acc = accuracy(result, camera(LayoutShape.SPIRAL), 0f to 0f)
+        println("runner, latency 150 ms, settle 30 ms: $acc")
+        assertTrue(acc.foundFraction > 0.95f)
+        assertEquals(0, acc.wrongFound)
+    }
+
+    @Test
+    fun withoutExtensionTooShortSettleTimeFails() = runTest {
+        val (result, _) = calibrate(latencyMillis = 150, config = CalibrationConfig(settleMillis = 30, settleExtensionMillis = 0))
+        // the camera always shows an older pattern: nothing decodes to a consistent strip
         val cam = camera(LayoutShape.SPIRAL)
         val acc = if (result.success) accuracy(result, cam, 0f to 0f) else null
-        println("runner, latency 150 ms, settle 30 ms: ${result.failure ?: acc}")
+        println("runner, latency 150 ms, settle 30 ms, no extension: ${result.failure ?: acc}")
         assertFalse(result.success && acc!!.foundFraction > 0.5f && acc.wrongFound == 0)
     }
 }

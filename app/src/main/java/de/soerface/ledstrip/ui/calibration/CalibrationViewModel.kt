@@ -30,6 +30,8 @@ data class CalibrationUiState(
     val totalFrames: Int = 0,
     /** Motion in pixels: frame to frame while framing, against the reference while capturing. */
     val motion: Float = 0f,
+    /** All frames captured, now decoding. */
+    val analysing: Boolean = false,
     val result: CalibrationResult? = null,
     val error: String? = null,
 ) {
@@ -85,13 +87,14 @@ class CalibrationViewModel : ViewModel() {
                         _state.update { it.copy(frame = p.frame, totalFrames = p.total, motion = p.shift?.magnitude ?: it.motion) }
                     }
                 }
+                _state.update { it.copy(analysing = true) }
                 showFramingFrame(out)
                 val result = withContext(Dispatchers.Default) { runner.decode(captures, System.currentTimeMillis()) }
-                _state.update { it.copy(step = CalibrationStep.CHECK, result = result, error = null) }
+                _state.update { it.copy(step = CalibrationStep.CHECK, result = result, error = null, analysing = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString()) }
+                _state.update { it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false) }
             } finally {
                 finish()
             }
@@ -113,5 +116,4 @@ class CalibrationViewModel : ViewModel() {
     fun cancel() {
         job?.cancel()
     }
-
 }

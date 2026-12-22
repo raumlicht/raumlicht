@@ -35,7 +35,10 @@ class VirtualFrameSource(
     private val periodNanos = 1_000_000_000L / fps
 
     override suspend fun frameAfter(timeNanos: Long): CameraFrame {
-        val slot = Math.floorDiv(timeNanos + periodNanos - 1, periodNanos) * periodNanos
+        // like a real camera, the frame cannot be from the past: if the caller is late, it gets
+        // the next frame from now on
+        val from = maxOf(timeNanos, clock())
+        val slot = Math.floorDiv(from + periodNanos - 1, periodNanos) * periodNanos
         val wait = slot - clock()
         if (wait > 0) delay((wait + 999_999) / 1_000_000)
         val leds = history.at(slot - latencyMillis * 1_000_000)
