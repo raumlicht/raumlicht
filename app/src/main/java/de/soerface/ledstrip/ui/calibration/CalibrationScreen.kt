@@ -1,0 +1,425 @@
+package de.soerface.ledstrip.ui.calibration
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import de.soerface.ledstrip.calibration.CalibrationResult
+import de.soerface.ledstrip.calibration.GrayImage
+import de.soerface.ledstrip.calibration.Stability
+import de.soerface.ledstrip.calibration.StabilityMeter
+import de.soerface.ledstrip.calibration.sim.DemoCamera
+import de.soerface.ledstrip.ui.DeviceViewModel
+import de.soerface.ledstrip.ui.theme.Amber
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+@Composable
+fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
+    val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
+    val session = deviceState.session
+    if (session == null) {
+        LaunchedEffect(Unit) { onDone() }
+        return
+    }
+    val vm: CalibrationViewModel = viewModel()
+    val state by vm.state.collectAsStateWithLifecycle()
+    val output = remember { deviceViewModel.beginCalibration() }
+    DisposableEffect(Unit) {
+        onDispose {
+            vm.cancel()
+            deviceViewModel.endCalibration()
+        }
+    }
+    LaunchedEffect(output) { output?.let { vm.showFramingPattern(it) } }
+    val back = {
+        vm.cancel()
+        onDone()
+    }
+    BackHandler(onBack = back)
+
+    val sim = deviceViewModel.simulatedDevice
+    if (session.demo && sim != null) {
+        val scope = rememberCoroutineScope()
+        val demo = remember(sim) { DemoCamera(sim, scope) }
+        DisposableEffect(demo) { onDispose { demo.close() } }
+        var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(demo, state.step) {
+            if (state.step == CalibrationStep.CHECK) return@LaunchedEffect
+            val meter = StabilityMeter()
+            while (isActive) {
+                val (bitmap, motion) = withContext(Dispatchers.Default) {
+                    val img = demo.previewFrame().image
+                    img.toBitmap() to meter.feed(img)
+                }
+                preview = bitmap
+                vm.onLiveMotion(motion)
+                delay(70)
+            }
+        }
+        CalibrationScreen(
+            state = state,
+            demo = true,
+            onBack = back,
+            onStart = { output?.let { vm.start(it, demo.source) } },
+            onRetry = vm::retry,
+            onSave = { map -> deviceViewModel.saveMap(map); onDone() },
+            camera = {
+                preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            },
+        )
+    } else {
+        CameraPermissionGate(onBack = back) {
+            val context = LocalContext.current
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val capture = remember { CameraCapture(context.applicationContext) }
+            val previewView = remember {
+                PreviewView(context).apply {
+                    scaleType = PreviewView.ScaleType.FIT_CENTER
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                }
+            }
+            var cameraError by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(capture) {
+                try {
+                    capture.bind(lifecycleOwner, previewView.surfaceProvider)
+                } catch (e: Exception) {
+                    cameraError = "Camera unavailable: ${e.message}"
+                }
+            }
+            DisposableEffect(capture) { onDispose { capture.close() } }
+            val motion by capture.motion.collectAsStateWithLifecycle()
+            LaunchedEffect(motion) { vm.onLiveMotion(motion) }
+            CalibrationScreen(
+                state = if (cameraError != null) state.copy(error = cameraError) else state,
+                demo = false,
+                onBack = back,
+                onStart = {
+                    output?.let { vm.start(it, capture.source, prepare = { capture.lock() }, finish = { capture.unlock() }) }
+                },
+                onRetry = vm::retry,
+                onSave = { map -> deviceViewModel.saveMap(map); onDone() },
+                camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
+            )
+        }
+    }
+}
+
+/** Asks for the camera permission, with a rationale, before showing [content]. */
+@Composable
+private fun CameraPermissionGate(onBack: () -> Unit, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var hasPermission by remember { mutableStateOf(granted()) }
+    var denied by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        hasPermission = ok
+        denied = !ok
+    }
+    if (hasPermission) {
+        content()
+        return
+    }
+    CalibrationScaffold(onBack = onBack) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Camera access", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "To learn where each LED is, the app watches the strip with the camera while it " +
+                    "lights up different LEDs. The images are only analysed on this phone and are " +
+                    "not stored or sent anywhere.",
+            )
+            if (denied) {
+                Text(
+                    "Camera access was denied. If Android no longer asks, enable it in the app settings.",
+                    color = MaterialTheme.colorScheme.error,
+                )
+                OutlinedButton(onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                    )
+                }) { Text("Open app settings") }
+            }
+            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CalibrationScaffold(onBack: () -> Unit, content: @Composable () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Calibrate") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) { content() }
+    }
+}
+
+@Composable
+fun CalibrationScreen(
+    state: CalibrationUiState,
+    demo: Boolean,
+    onBack: () -> Unit,
+    onStart: () -> Unit,
+    onRetry: () -> Unit,
+    onSave: (de.soerface.ledstrip.calibration.LedMap) -> Unit,
+    camera: @Composable () -> Unit,
+) {
+    CalibrationScaffold(onBack = onBack) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            StepIndicator(state.step)
+            val result = state.result
+            val refAspect = result?.reference?.let { it.width.toFloat() / it.height } ?: 3f / 4f
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .aspectRatio(refAspect, matchHeightConstraintsFirst = true)
+                    .align(Alignment.CenterHorizontally)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black),
+            ) {
+                if (state.step == CalibrationStep.CHECK && result != null) {
+                    CheckView(result)
+                } else {
+                    camera()
+                    CornerGuides(active = state.step == CalibrationStep.CAPTURE)
+                }
+            }
+            when (state.step) {
+                CalibrationStep.FRAME -> FramePanel(state, demo, onStart)
+                CalibrationStep.CAPTURE -> CapturePanel(state)
+                CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepIndicator(step: CalibrationStep) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf("Frame", "Capture", "Check").forEachIndexed { i, label ->
+            val active = i == step.ordinal
+            val done = i < step.ordinal
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (active || done) Amber else MaterialTheme.colorScheme.outline),
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (active) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Fit the whole strip inside the corners.", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (demo) "Demo mode: a virtual camera looks at the simulated strip."
+            else "Prop the phone up or hold it still. A dim room works best.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StabilityChip(state.stability)
+            Spacer(Modifier.weight(1f))
+            Button(onClick = onStart) { Text("Start") }
+        }
+    }
+}
+
+@Composable
+private fun CapturePanel(state: CalibrationUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (state.frame == 0) "Getting ready…" else "Frame ${state.frame}/${state.totalFrames}",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            StabilityChip(state.stability)
+        }
+        LinearProgressIndicator(
+            progress = { if (state.totalFrames == 0) 0f else state.frame.toFloat() / state.totalFrames },
+            modifier = Modifier.fillMaxWidth(),
+            color = Amber,
+        )
+        Text(
+            "Keep the camera still while the strip blinks.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (de.soerface.ledstrip.calibration.LedMap) -> Unit) {
+    val result = state.result ?: return
+    val map = result.map
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (map != null) {
+            Text("${map.foundCount} of ${map.ledCount} LEDs found", style = MaterialTheme.typography.titleMedium)
+            Text(
+                buildString {
+                    if (map.estimatedCount > 0) append("${map.estimatedCount} estimated from their neighbours (circles). ")
+                    append("Colors run from LED 0 (red) along the strip; check they follow it.")
+                    if (result.stats.saturation > 0.4f) append(" The LEDs look overexposed; a darker room may give a better map.")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text("Calibration failed", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            Text(result.failure?.message ?: "", style = MaterialTheme.typography.bodyMedium)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Retry") }
+            Button(onClick = { map?.let(onSave) }, enabled = map != null, modifier = Modifier.weight(1f)) { Text("Save map") }
+        }
+    }
+}
+
+@Composable
+private fun StabilityChip(stability: Stability) {
+    val (label, color) = when (stability) {
+        Stability.STEADY -> "Steady" to Color(0xFF6FCF7F)
+        Stability.SLIGHT -> "Slight movement" to Amber
+        Stability.MOVING -> "Moving" to Color(0xFFFF6B5E)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Text(label, style = MaterialTheme.typography.labelLarge, color = color)
+    }
+}
+
+/** Amber corner brackets over the camera image. */
+@Composable
+private fun CornerGuides(active: Boolean) {
+    Canvas(Modifier.fillMaxSize()) {
+        val inset = size.minDimension * 0.06f
+        val len = size.minDimension * 0.12f
+        val stroke = Stroke(width = 3.dp.toPx())
+        val c = if (active) Amber else Amber.copy(alpha = 0.8f)
+        fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+            drawLine(c, Offset(x, y), Offset(x + dx * len, y), stroke.width)
+            drawLine(c, Offset(x, y), Offset(x, y + dy * len), stroke.width)
+        }
+        corner(inset, inset, 1f, 1f)
+        corner(size.width - inset, inset, -1f, 1f)
+        corner(inset, size.height - inset, 1f, -1f)
+        corner(size.width - inset, size.height - inset, -1f, -1f)
+    }
+}
+
+/** The reference frame, dimmed, with every LED drawn in a hue running along the strip. */
+@Composable
+private fun CheckView(result: CalibrationResult) {
+    val bitmap = remember(result) { result.reference.toBitmap(dim = 0.45f) }
+    Box(Modifier.fillMaxSize()) {
+        Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+        Canvas(Modifier.fillMaxSize()) { drawLeds(result) }
+    }
+}
+
+private fun DrawScope.drawLeds(result: CalibrationResult) {
+    val ref = result.reference
+    val sx = size.width / ref.width
+    val sy = size.height / ref.height
+    val spacing = result.stats.medianSpacingPx.takeIf { it > 0f } ?: 6f
+    val r = (spacing * sx * 0.38f).coerceIn(2.5f, 14f)
+    val n = result.leds.size
+    for (led in result.leds) {
+        val color = hueColor(led.index, n)
+        val c = Offset((led.x + 0.5f) * sx, (led.y + 0.5f) * sy)
+        if (led.estimated) {
+            drawCircle(color, radius = r, center = c, style = Stroke(width = 1.5.dp.toPx()))
+        } else {
+            drawCircle(Color.Black.copy(alpha = 0.5f), radius = r * 1.25f, center = c)
+            drawCircle(color, radius = r, center = c)
+        }
+    }
+}
+
+/** Hue from red (index 0) around the color wheel to violet (last index). */
+fun hueColor(index: Int, count: Int): Color =
+    Color.hsv(300f * index / (count - 1).coerceAtLeast(1), 0.85f, 1f)
+
+/** Grayscale image to a bitmap; [dim] scales the brightness. */
+fun GrayImage.toBitmap(dim: Float = 1f): ImageBitmap {
+    val px = IntArray(width * height)
+    for (i in px.indices) {
+        val v = (data[i] * dim).toInt().coerceIn(0, 255)
+        px[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+    }
+    return Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+}

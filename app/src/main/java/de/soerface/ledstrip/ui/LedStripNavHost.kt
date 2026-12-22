@@ -8,12 +8,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import de.soerface.ledstrip.ui.calibration.CalibrationRoute
 import de.soerface.ledstrip.ui.test.TestRoute
 
 object Routes {
     const val CONNECT = "connect"
     const val TEST = "test"
-    // Later: CALIBRATE, MAP, VISUALIZE
+    const val CALIBRATE = "calibrate"
+    // Later: MAP, VISUALIZE
 }
 
 @Composable
@@ -40,6 +42,13 @@ fun LedStripNavHost() {
                     deviceViewModel.disconnect()
                     navController.popBackStack(Routes.CONNECT, inclusive = false)
                 },
+                onCalibrate = { navController.navigate(Routes.CALIBRATE) },
+            )
+        }
+        composable(Routes.CALIBRATE) {
+            CalibrationRoute(
+                deviceViewModel = deviceViewModel,
+                onDone = { navController.popBackStack(Routes.TEST, inclusive = false) },
             )
         }
     }

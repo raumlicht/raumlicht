@@ -3,6 +3,8 @@ package de.soerface.ledstrip.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import de.soerface.ledstrip.calibration.LedMap
+import de.soerface.ledstrip.data.LedMapRepository
 import de.soerface.ledstrip.data.SettingsRepository
 import de.soerface.ledstrip.ui.test.TestPattern
 import de.soerface.ledstrip.ui.test.TestPatterns
@@ -37,6 +39,8 @@ data class Session(
     val demo: Boolean,
     /** Ground-truth layout of the simulated strip; null for real hardware. */
     val layout: VirtualLayout?,
+    /** Key under which this device's LED map is stored. */
+    val mapKey: String,
 )
 
 data class DeviceUiState(
@@ -46,6 +50,8 @@ data class DeviceUiState(
     val session: Session? = null,
     /** Pattern currently streamed, null when the app is not streaming. */
     val pattern: TestPattern? = null,
+    /** The calibrated LED map of the connected device, if there is one. */
+    val ledMap: LedMap? = null,
 )
 
 /**
@@ -53,6 +59,7 @@ data class DeviceUiState(
  */
 class DeviceViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = SettingsRepository(application)
+    private val maps = LedMapRepository(application)
     private val _state = MutableStateFlow(DeviceUiState())
     val state: StateFlow<DeviceUiState> = _state.asStateFlow()
 
@@ -86,17 +93,17 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun connect() {
         val host = _state.value.host.trim()
         if (host.isEmpty()) return
-        open(demo = false) {
+        open(demo = false, mapKey = host) {
             settings.setHost(host)
             RealWledDevice(host)
         }
     }
 
     fun connectDemo() {
-        open(demo = true) { SimulatedWledDevice() }
+        open(demo = true, mapKey = DEMO_MAP_KEY) { SimulatedWledDevice() }
     }
 
-    private fun open(demo: Boolean, create: suspend () -> WledDevice) {
+    private fun open(demo: Boolean, mapKey: String, create: suspend () -> WledDevice) {
         disconnect()
         viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
@@ -116,8 +123,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     on = st.on,
                     demo = demo,
                     layout = (d as? SimulatedWledDevice)?.layout,
+                    mapKey = mapKey,
                 )
-                _state.update { it.copy(loading = false, session = session, pattern = null) }
+                val map = maps.load(mapKey)?.takeIf { it.ledCount == info.leds.count }
+                _state.update { it.copy(loading = false, session = session, pattern = null, ledMap = map) }
             } catch (e: Exception) {
                 d?.close()
                 _state.update { it.copy(loading = false, session = null, error = e.message ?: e.toString()) }
@@ -133,7 +142,44 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         device?.close()
         device = null
         previewSource.value = null
-        _state.update { it.copy(session = null, pattern = null) }
+        _state.update { it.copy(session = null, pattern = null, ledMap = null) }
+    }
+
+    /** The simulated device in demo mode (for the virtual camera), else null. */
+    val simulatedDevice: SimulatedWledDevice? get() = device as? SimulatedWledDevice
+
+    /**
+     * Hands the LED output to the calibration: stops any test pattern. The caller shows its own
+     * frames and calls [endCalibration] when done.
+     */
+    fun beginCalibration(): LedOutput? {
+        patternJob?.cancel()
+        patternJob = null
+        _state.update { it.copy(pattern = null) }
+        return output
+    }
+
+    /** Stops streaming, so WLED resumes its own effect. */
+    fun endCalibration() {
+        output?.release()
+    }
+
+    fun saveMap(map: LedMap) {
+        val key = _state.value.session?.mapKey ?: return
+        _state.update { it.copy(ledMap = map) }
+        viewModelScope.launch {
+            try {
+                maps.save(key, map)
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Could not save the map: ${e.message}") }
+            }
+        }
+    }
+
+    fun deleteMap() {
+        val key = _state.value.session?.mapKey ?: return
+        _state.update { it.copy(ledMap = null) }
+        viewModelScope.launch { maps.delete(key) }
     }
 
     fun setOn(on: Boolean) {
@@ -183,5 +229,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         disconnect()
+    }
+
+    companion object {
+        const val DEMO_MAP_KEY = "demo"
     }
 }

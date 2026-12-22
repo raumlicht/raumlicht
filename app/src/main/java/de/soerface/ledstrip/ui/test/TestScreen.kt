@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -40,12 +41,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.soerface.ledstrip.ui.DeviceUiState
 import de.soerface.ledstrip.ui.DeviceViewModel
 import de.soerface.ledstrip.ui.Session
+import de.soerface.ledstrip.ui.map.LedMapView
 import de.soerface.ledstrip.ui.theme.LedStripTheme
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.sim.VirtualLayout
 
 @Composable
-fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit) {
+fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
@@ -55,6 +57,7 @@ fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit) {
         onBack = onBack,
         onToggle = viewModel::setOn,
         onPattern = viewModel::setPattern,
+        onCalibrate = onCalibrate,
     )
 }
 
@@ -66,6 +69,7 @@ fun TestScreen(
     onBack: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onPattern: (TestPattern?) -> Unit,
+    onCalibrate: () -> Unit,
 ) {
     val session = state.session
     Scaffold(
@@ -89,6 +93,32 @@ fun TestScreen(
                 return@Column
             }
             DeviceCard(session = session, onToggle = onToggle)
+
+            val map = state.ledMap
+            if (map != null) {
+                Text("Map", style = MaterialTheme.typography.titleMedium)
+                LedMapView(map, preview)
+                Text(
+                    "${map.foundCount} of ${map.ledCount} LEDs located" +
+                        (if (map.estimatedCount > 0) ", ${map.estimatedCount} estimated (rings)" else "") +
+                        ". Colors are live.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onCalibrate) { Text("Recalibrate") }
+            } else {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Map the strip", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Point the camera at the strip; the app blinks the LEDs to learn where each one is.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(onClick = onCalibrate) { Text("Calibrate") }
+                    }
+                }
+            }
 
             Text("Strip", style = MaterialTheme.typography.titleMedium)
             StripPreview(preview)
@@ -126,7 +156,7 @@ fun TestScreen(
                 LayoutPreview(layout, preview)
                 Text(
                     "${layout.shape.label}, ${layout.size} LEDs, " +
-                        "%.0f × %.0f cm. The calibration will later learn this shape.".format(layout.width, layout.height),
+                        "%.0f × %.0f cm: the ground truth the calibration should find.".format(layout.width, layout.height),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -201,13 +231,14 @@ private fun TestScreenPreview() {
     LedStripTheme {
         TestScreen(
             state = DeviceUiState(
-                session = Session(1, "Demo device", de.soerface.ledstrip.wled.WledInfo(name = "Demo", leds = de.soerface.ledstrip.wled.WledInfo.Leds(150)), true, true, layout),
+                session = Session(1, "Demo device", de.soerface.ledstrip.wled.WledInfo(name = "Demo", leds = de.soerface.ledstrip.wled.WledInfo.Leds(150)), true, true, layout, "demo"),
                 pattern = TestPattern.RAINBOW,
             ),
             preview = TestPatterns.rainbow(150),
             onBack = {},
             onToggle = {},
             onPattern = {},
+            onCalibrate = {},
         )
     }
 }
