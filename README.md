@@ -5,8 +5,12 @@ let the app light LEDs one by one to learn where each LED is in the picture, and
 strip through an on-screen map in its real physical shape (tap to toggle LEDs, later shape-aware
 effects).
 
-Current state: connect to a WLED device by host/IP, show its name, LED count and version, and
-switch it on and off.
+Current state: connect to a WLED device by host/IP (or to the built-in **demo device**, a
+simulated 150-LED strip, no hardware needed), show its name, LED count and version, switch it on
+and off, and stream test patterns (off, dim white, rainbow, chase) to the LEDs.
+
+LED output goes only through WLED's realtime **DDP** stream (UDP port 4048); the JSON API is used
+for `/json/info` and power only. On Android 17+ the app asks for the local network permission.
 
 ## Download
 
@@ -63,9 +67,12 @@ keystore/debug.keystore        public debug signing key
 scripts/publish-apk.sh         build + upload to the "latest" release
 app/src/main/java/de/soerface/ledstrip/
   MainActivity.kt              single activity, hosts Compose
-  wled/                        WLED JSON API client and models
+  wled/                        WLED JSON API client, LedFrame/LedOutput, DDP encoder + DdpOutput
+  wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts)
   calibration/                 camera calibration (LED position mapping), to come
   data/                        persisted settings (DataStore)
-  ui/                          Compose screens, navigation, theme
-app/src/test/                  JVM unit tests (WledClient against sample payloads / MockWebServer)
+  ui/                          Compose screens, navigation, theme; DeviceViewModel owns the device
+  ui/test/                     LED test screen and patterns
+app/src/test/                  JVM unit tests (WledClient, DDP bytes and timing, simulator incl.
+                               DDP over loopback UDP, layouts, patterns)
 ```

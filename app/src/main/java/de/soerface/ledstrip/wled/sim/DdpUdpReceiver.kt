@@ -44,8 +44,8 @@ class DdpUdpReceiver(
         start()
     }
 
+    /** Closes the socket; the receiver thread ends on its own (no join, safe on the main thread). */
     override fun close() {
         socket.close()
-        thread.join(1000)
     }
 }
