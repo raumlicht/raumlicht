@@ -1,0 +1,38 @@
+package de.soerface.ledstrip.wled
+
+import kotlinx.serialization.Serializable
+
+/** Subset of WLED's `/json/info` response. Unknown fields are ignored. */
+@Serializable
+data class WledInfo(
+    val ver: String = "",
+    val vid: Long = 0,
+    val name: String = "",
+    val leds: Leds = Leds(),
+    val arch: String = "",
+    val mac: String = "",
+    val ip: String = "",
+    val brand: String = "",
+    val product: String = "",
+) {
+    @Serializable
+    data class Leds(
+        /** Total number of LEDs across all segments. */
+        val count: Int = 0,
+        /** Whether the strip has an RGBW (white) channel. */
+        val rgbw: Boolean = false,
+        val fps: Int = 0,
+        /** Estimated current draw in mA. */
+        val pwr: Int = 0,
+        /** Configured current limit in mA (0 = disabled). */
+        val maxpwr: Int = 0,
+    )
+}
+
+/** Subset of WLED's `/json/state` response. */
+@Serializable
+data class WledState(
+    val on: Boolean = false,
+    /** Master brightness 0..255. */
+    val bri: Int = 0,
+)
