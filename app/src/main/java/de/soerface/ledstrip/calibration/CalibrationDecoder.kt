@@ -1,0 +1,659 @@
+package de.soerface.ledstrip.calibration
+
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Tunables of the calibration. Defaults are what the app uses. */
+data class CalibrationConfig(
+    /** White level (0..255) of lit LEDs during the capture. */
+    val ledLevel: Int = CalibrationPatterns.DEFAULT_LEVEL,
+    /**
+     * After showing a pattern, wait this long and then take the next camera frame captured after
+     * (show time + settle): covers the UDP send, WLED's update and the camera pipeline.
+     */
+    val settleMillis: Long = 250,
+    /** Additional camera frames to drop after the settle time (0 = take the first one). */
+    val skipFrames: Int = 0,
+    /** Downscale camera frames so the longer side is at most this many pixels. */
+    val maxSide: Int = 640,
+    /** Compensate small camera translations (hand shake) by registering every frame. */
+    val tolerateShake: Boolean = true,
+    /** With [tolerateShake]: largest accepted shift, as a fraction of the longer image side. */
+    val maxShiftFraction: Float = 0.04f,
+    /** Without [tolerateShake]: largest accepted shift in pixels. */
+    val steadyShiftPx: Float = 1.5f,
+    /** Below this NCC score a frame's registration is considered unreliable (shift ignored). */
+    val minRegistrationScore: Float = 0.3f,
+    /** Per pixel, every bit must be decided by at least this fraction of the LED brightness. */
+    val minMargin: Float = 0.3f,
+    /** Light every k-th LED in k extra frames to refine positions (0 = off). */
+    val refineEvery: Int = CalibrationPatterns.DEFAULT_REFINE_EVERY,
+    /** Fail if fewer than this fraction of the LEDs were detected. */
+    val minFoundFraction: Float = 0.3f,
+)
+
+enum class FailureReason { MOTION, NOT_ENOUGH_LEDS }
+
+data class CalibrationFailure(val reason: FailureReason, val message: String)
+
+data class CalibrationStats(
+    val ledCount: Int,
+    val found: Int,
+    val estimated: Int,
+    val outliersRemoved: Int,
+    /** Largest camera shift of any frame against the first reference frame, in pixels. */
+    val maxShiftPx: Float,
+    /** Shift of the repeated reference frame at the end against the first one, in pixels. */
+    val endShiftPx: Float,
+    /** Median image distance between consecutive LEDs, in pixels. */
+    val medianSpacingPx: Float,
+    /** LEDs whose position the sparse refinement frames corrected or found. */
+    val refined: Int = 0,
+    /** Fraction of the LED pixels that are clipped (255) in the all-on frame: overexposure. */
+    val saturation: Float = 0f,
+)
+
+/** Pixel position of one LED in the reference frame, before normalization. */
+data class DetectedLed(
+    val index: Int,
+    val x: Float,
+    val y: Float,
+    val confidence: Float,
+    val estimated: Boolean,
+)
+
+class CalibrationResult(
+    /** Null if the calibration failed, see [failure]. */
+    val map: LedMap?,
+    val failure: CalibrationFailure?,
+    val stats: CalibrationStats,
+    /** Per LED in pixel coordinates of [reference]; empty on failure. */
+    val leds: List<DetectedLed>,
+    /** The all-on reference frame, for display. */
+    val reference: GrayImage,
+    /** Shift of each captured frame against the reference (for diagnostics). */
+    val shifts: Map<PatternStep, Shift>,
+) {
+    val success: Boolean get() = map != null
+}
+
+/**
+ * Decodes the captured structured-light frames (see [CalibrationPatterns]) into LED positions.
+ *
+ * 1. Every frame is registered (translation) against the all-on reference; too much motion fails.
+ * 2. D = all-on - all-off: where LEDs are. For every bit, E = pattern - inverse; per pixel the
+ *    bit is the sign of E, and |E| / D is its margin (ambient light cancels in both differences).
+ * 3. Every pixel that is bright in D and decided in every bit votes for its (Gray-decoded) LED
+ *    index, weighted by brightness and margin. Each LED's position is the weighted centroid of
+ *    its votes around their peak.
+ * 4. Outliers are dropped using the strip prior: LEDs with nearby indices must be near each
+ *    other in the image (relative to the median LED spacing).
+ * 5. Missing LEDs are interpolated along the strip from their found neighbours.
+ * 6. Optionally every k-th LED is lit alone (k frames) and its isolated glow's centroid refines
+ *    the position; this fixes the bias where neighbouring LEDs bloom into each other.
+ */
+class CalibrationDecoder(private val ledCount: Int, private val config: CalibrationConfig = CalibrationConfig()) {
+    private val patterns = CalibrationPatterns(ledCount, config.ledLevel, config.refineEvery)
+
+    fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0): CalibrationResult {
+        val on = requireNotNull(captures[PatternStep.AllOn]) { "missing all-on frame" }
+        for (step in patterns.steps) requireNotNull(captures[step]) { "missing frame $step" }
+        val w = on.width
+        val h = on.height
+        val maxShift = max(2, (config.maxShiftFraction * max(w, h)).roundToInt())
+        val limit = if (config.tolerateShake) maxShift - 1f else config.steadyShiftPx
+
+        // Pass 1: coarse registration by content that should be identical, then locate.
+        var shifts = coarseShifts(captures, maxShift)
+        motionFailure(shifts, limit)?.let { return failed(it, shifts, on, null) }
+        var located = locate(align(captures, shifts))
+
+        // Pass 2 (hand shake): now that we know where every LED is, register each frame on its
+        // own against a synthetic image of exactly the LEDs it lights, then locate again.
+        // Skipped if pass 1 saw no motion at all (it is slightly less exact on overexposed LEDs).
+        val moved = shifts.values.any { it.score >= config.minRegistrationScore && it.magnitude > FINE_PASS_MIN_SHIFT }
+        if (config.tolerateShake && moved && located.failure == null) {
+            shifts = fineShifts(captures, shifts, located, maxShift)
+            motionFailure(shifts, limit)?.let { return failed(it, shifts, on, located) }
+            val second = locate(align(captures, shifts))
+            if (second.failure == null) located = second
+        }
+        located.failure?.let { return failed(it, shifts, on, located) }
+
+        val leds = (0 until ledCount).map { i ->
+            DetectedLed(i, located.xs[i], located.ys[i], if (located.found[i]) located.conf[i] else 0f, !located.found[i])
+        }
+        val map = LedMap(
+            ledCount = ledCount,
+            imageWidth = w,
+            imageHeight = h,
+            leds = leds.map { MappedLed(it.index, (it.x + 0.5f) / w, (it.y + 0.5f) / h, it.confidence, it.estimated) },
+            createdAtMillis = createdAtMillis,
+        )
+        return CalibrationResult(map, null, stats(shifts, located), leds, on, shifts)
+    }
+
+    private fun stats(shifts: Map<PatternStep, Shift>, located: Located?): CalibrationStats {
+        val reliable = shifts.values.filter { it.score >= config.minRegistrationScore }
+        val end = shifts[PatternStep.AllOnAgain]
+        val found = located?.found?.count { it } ?: 0
+        return CalibrationStats(
+            ledCount = ledCount,
+            found = found,
+            estimated = if (located?.failure == null && located != null) ledCount - found else 0,
+            outliersRemoved = located?.outliers ?: 0,
+            maxShiftPx = reliable.maxOfOrNull { it.magnitude } ?: 0f,
+            endShiftPx = if (end != null && end.score >= config.minRegistrationScore) end.magnitude else -1f,
+            medianSpacingPx = located?.spacing ?: 0f,
+            refined = located?.refined ?: 0,
+            saturation = located?.saturation ?: 0f,
+        )
+    }
+
+    private fun failed(f: CalibrationFailure, shifts: Map<PatternStep, Shift>, on: GrayImage, located: Located?) =
+        CalibrationResult(null, f, stats(shifts, located), emptyList(), on, shifts)
+
+    private fun motionFailure(shifts: Map<PatternStep, Shift>, limit: Float): CalibrationFailure? {
+        val reliable = shifts.values.filter { it.score >= config.minRegistrationScore }
+        val end = shifts.getValue(PatternStep.AllOnAgain)
+        val endShift = if (end.score >= config.minRegistrationScore) end.magnitude else Float.MAX_VALUE
+        val maxSeen = reliable.maxOfOrNull { it.magnitude } ?: 0f
+        if (maxSeen <= limit && endShift <= limit) return null
+        return CalibrationFailure(
+            FailureReason.MOTION,
+            "The camera moved during the capture. Prop the phone up or hold it still, then retry.",
+        )
+    }
+
+    private val sparseSteps: List<PatternStep.Sparse> =
+        if (patterns.refineEvery >= 2) (0 until patterns.refineEvery).map { PatternStep.Sparse(it, patterns.refineEvery) } else emptyList()
+
+    /**
+     * Shifts from content that should be identical without motion: the repeated all-on frame
+     * against the first; the sum of each pattern and its inverse (every LED lit once, plus twice
+     * the ambient) against all-on + all-off, likewise the sum of the sparse frames. Frames of a
+     * group share the shift. All-off is registered by the background against all-on (if the
+     * room is dark that fails, but then misaligning it does not matter).
+     */
+    private fun coarseShifts(captures: Map<PatternStep, GrayImage>, maxShift: Int): Map<PatternStep, Shift> {
+        val on = captures.getValue(PatternStep.AllOn)
+        val off = captures.getValue(PatternStep.AllOff)
+        val shifts = LinkedHashMap<PatternStep, Shift>()
+        shifts[PatternStep.AllOn] = Shift.ZERO
+        shifts[PatternStep.AllOff] = Registration.estimate(on, off, maxShift).let { if (it.score >= config.minRegistrationScore) it else Shift(0f, 0f, it.score) }
+        val onOff = on + off
+        for (b in 0 until patterns.bits) {
+            val p = PatternStep.Bit(b, false)
+            val n = PatternStep.Bit(b, true)
+            val s = Registration.estimate(onOff, captures.getValue(p) + captures.getValue(n), maxShift)
+            shifts[p] = s
+            shifts[n] = s
+        }
+        if (sparseSteps.isNotEmpty()) {
+            var sum = captures.getValue(sparseSteps[0])
+            for (st in sparseSteps.drop(1)) sum += captures.getValue(st)
+            var refSum = on
+            repeat(sparseSteps.size - 1) { refSum += off }
+            val s = Registration.estimate(refSum, sum, maxShift)
+            for (st in sparseSteps) shifts[st] = s
+        }
+        shifts[PatternStep.AllOnAgain] = Registration.estimate(on, captures.getValue(PatternStep.AllOnAgain), maxShift)
+        return shifts
+    }
+
+    /** Per-frame shifts against a synthetic image of the LEDs each frame lights. */
+    private fun fineShifts(
+        captures: Map<PatternStep, GrayImage>,
+        coarse: Map<PatternStep, Shift>,
+        located: Located,
+        maxShift: Int,
+    ): Map<PatternStep, Shift> {
+        val on = captures.getValue(PatternStep.AllOn)
+        val sigma = (0.3f * located.spacing).coerceIn(1f, 3f)
+        val shifts = LinkedHashMap(coarse)
+        // the ambient light, in reference coordinates; each frame minus it (moved along with
+        // the frame) leaves only its LEDs
+        val offShift = coarse.getValue(PatternStep.AllOff)
+        val off = captures.getValue(PatternStep.AllOff).let { if (offShift.magnitude > 0.05f) it.shifted(offShift.dx, offShift.dy) else it }
+        fun register(step: PatternStep): Shift {
+            val frame = patterns.frame(step)
+            val synthetic = GrayImage(on.width, on.height)
+            // decoded positions: the sparse refinement used frames that may be misaligned
+            for (i in 0 until ledCount) {
+                if (located.decodedFound[i] && frame[i] != 0) splat(synthetic, located.decodedXs[i], located.decodedYs[i], sigma)
+            }
+            val c = coarse.getValue(step)
+            // the ambient moved to where it is in this frame (approximately, by the coarse shift)
+            val ambient = if (c.magnitude > 0.05f) off.shifted(-c.dx, -c.dy) else off
+            return Registration.estimate(synthetic, captures.getValue(step) - ambient, maxShift)
+        }
+        // The LED positions from pass 1 may be off as a whole; the all-on frame is the reference
+        // by definition, so measure that offset on it and remove it from every frame's shift.
+        val anchor = register(PatternStep.AllOn)
+        if (anchor.score < config.minRegistrationScore) return coarse
+        for (step in patterns.steps) {
+            if (step == PatternStep.AllOn || step == PatternStep.AllOff || step == PatternStep.AllOnAgain) continue
+            val s = register(step)
+            // keep the coarse shift if this frame shows too little to register on
+            if (s.score >= config.minRegistrationScore) shifts[step] = Shift(s.dx - anchor.dx, s.dy - anchor.dy, s.score)
+        }
+        return shifts
+    }
+
+    private fun splat(img: GrayImage, cx: Float, cy: Float, sigma: Float) {
+        val r = (3 * sigma).toInt() + 1
+        val s2 = 2 * sigma * sigma
+        for (y in max(0, cy.toInt() - r)..min(img.height - 1, cy.toInt() + r)) {
+            for (x in max(0, cx.toInt() - r)..min(img.width - 1, cx.toInt() + r)) {
+                val dx = x - cx
+                val dy = y - cy
+                img.data[y * img.width + x] += 100f * exp(-(dx * dx + dy * dy) / s2)
+            }
+        }
+    }
+
+    private fun align(captures: Map<PatternStep, GrayImage>, shifts: Map<PatternStep, Shift>): Map<PatternStep, GrayImage> =
+        captures.mapValues { (step, img) ->
+            val s = shifts[step] ?: Shift.ZERO
+            if (s.score >= config.minRegistrationScore && s.magnitude > 0.05f) img.shifted(s.dx, s.dy) else img
+        }
+
+    /** LED positions found in aligned frames. Arrays are indexed by LED. */
+    private class Located(
+        val xs: FloatArray,
+        val ys: FloatArray,
+        val found: BooleanArray,
+        val conf: FloatArray,
+        val spacing: Float,
+        val outliers: Int,
+        val refined: Int,
+        val saturation: Float,
+        val failure: CalibrationFailure? = null,
+        /** Decoded positions before the sparse refinement (for registration). */
+        val decodedXs: FloatArray = xs,
+        val decodedYs: FloatArray = ys,
+        val decodedFound: BooleanArray = found,
+    )
+
+    private fun locate(aligned: Map<PatternStep, GrayImage>): Located {
+        val on = aligned.getValue(PatternStep.AllOn)
+        val off = aligned.getValue(PatternStep.AllOff)
+        val w = on.width
+        val h = on.height
+
+        // 2. differences
+        val d = (on - off).blurred(0.8f)
+        val e = Array(patterns.bits) { b ->
+            (aligned.getValue(PatternStep.Bit(b, false)) - aligned.getValue(PatternStep.Bit(b, true))).blurred(0.8f)
+        }
+        val noise = robustSigma(d.data)
+        val peak = percentile(d.data, 0.999f)
+        val threshold = max(6f * noise, 0.08f * peak).coerceAtLeast(2f)
+        var lit = 0
+        var clipped = 0
+        for (p in d.data.indices) if (d.data[p] > threshold) {
+            lit++
+            if (on.data[p] >= 250f) clipped++
+        }
+        val saturation = if (lit == 0) 0f else clipped.toFloat() / lit
+
+        // 3. per-pixel votes
+        val votes = Array(ledCount) { ArrayList<Vote>() }
+        val mm = config.minMargin
+        for (y in 0 until h) for (x in 0 until w) {
+            val p = y * w + x
+            val dv = d.data[p]
+            if (dv <= threshold) continue
+            var code = 0
+            var margin = Float.MAX_VALUE
+            for (b in 0 until patterns.bits) {
+                val r = e[b].data[p] / dv
+                if (r > 0f) code = code or (1 shl b)
+                margin = min(margin, abs(r))
+            }
+            if (margin < mm) continue
+            val index = CalibrationPatterns.fromGray(code)
+            if (index >= ledCount) continue
+            val m = min(margin, 1f)
+            val weight = (dv - threshold) * ((m - mm) / (1f - mm) + 0.05f)
+            votes[index] += Vote(x.toFloat(), y.toFloat(), weight, m)
+        }
+
+        // first pass with a generous radius to learn the LED spacing, then a tighter one
+        val r1 = max(3f, 0.03f * max(w, h))
+        var clusters = cluster(votes, r1)
+        val spacing1 = medianSpacing(clusters)
+        if (spacing1 > 0f) clusters = cluster(votes, (0.7f * spacing1).coerceIn(1.5f, r1))
+
+        val strengths = clusters.filterNotNull().map { it.strength }.sorted()
+        val medianStrength = if (strengths.isEmpty()) 0f else strengths[strengths.size / 2]
+        for (i in clusters.indices) {
+            val c = clusters[i] ?: continue
+            if (c.strength < 0.1f * medianStrength) clusters[i] = null
+        }
+
+        // 4. outliers by the adjacency prior
+        var outliers = 0
+        var spacing = medianSpacing(clusters)
+        val support = FloatArray(ledCount) { 1f }
+        if (spacing > 0f) {
+            for (iteration in 0 until 4) {
+                var removed = false
+                for (i in 0 until ledCount) {
+                    val c = clusters[i] ?: continue
+                    var neighbours = 0
+                    var consistent = 0
+                    for (j in max(0, i - WINDOW)..min(ledCount - 1, i + WINDOW)) {
+                        if (j == i) continue
+                        val o = clusters[j] ?: continue
+                        neighbours++
+                        val dist = hypot(c.x - o.x, c.y - o.y)
+                        if (dist <= abs(j - i) * spacing * 2.5f + spacing) consistent++
+                    }
+                    support[i] = if (neighbours == 0) 0.5f else consistent.toFloat() / neighbours
+                    if (neighbours >= 2 && consistent == 0) {
+                        clusters[i] = null
+                        outliers++
+                        removed = true
+                    }
+                }
+                if (!removed) break
+            }
+            spacing = medianSpacing(clusters)
+        }
+
+        val xs = FloatArray(ledCount)
+        val ys = FloatArray(ledCount)
+        val conf = FloatArray(ledCount)
+        val isFound = BooleanArray(ledCount)
+        for (i in 0 until ledCount) {
+            val c = clusters[i] ?: continue
+            xs[i] = c.x
+            ys[i] = c.y
+            isFound[i] = true
+            val strength = (c.strength / (0.5f * medianStrength)).coerceIn(0f, 1f)
+            conf[i] = (strength * c.margin * (0.5f + 0.5f * support[i])).coerceIn(0f, 1f)
+        }
+        val foundCount = isFound.count { it }
+        if (foundCount < max(2f, config.minFoundFraction * ledCount)) {
+            return Located(
+                xs, ys, isFound, conf, spacing, outliers, 0, saturation,
+                CalibrationFailure(
+                    FailureReason.NOT_ENOUGH_LEDS,
+                    "Only $foundCount of $ledCount LEDs were found. Make sure the whole strip is " +
+                        "inside the frame and the room is not too bright, then retry.",
+                ),
+            )
+        }
+
+        val decodedXs = xs.copyOf()
+        val decodedYs = ys.copyOf()
+        val decodedFound = isFound.copyOf()
+
+        // 5. interpolation of the missing LEDs, 6. refinement with the sparse frames
+        interpolateMissing(xs, ys, isFound, w, h)
+        var refined = 0
+        if (sparseSteps.isNotEmpty() && spacing > 0f) {
+            val sparse = sparseSteps.map { (aligned.getValue(it) - off).blurred(0.6f) }
+            refined = refine(sparse, xs, ys, isFound, conf, spacing, max(6f * noise, 2f), max(w, h))
+            interpolateMissing(xs, ys, isFound, w, h)
+            spacing = medianSpacing(xs, ys, isFound)
+        }
+        return Located(xs, ys, isFound, conf, spacing, outliers, refined, saturation, null, decodedXs, decodedYs, decodedFound)
+    }
+
+    private class Vote(val x: Float, val y: Float, val w: Float, val margin: Float)
+    private class Cluster(val x: Float, val y: Float, val strength: Float, val margin: Float)
+
+    /** Per index: weighted centroid of the votes within [radius] of the strongest vote. */
+    private fun cluster(votes: Array<ArrayList<Vote>>, radius: Float): Array<Cluster?> = Array(votes.size) { i ->
+        val v = votes[i]
+        if (v.isEmpty()) return@Array null
+        // the peak: the vote with the most weight in its neighbourhood (robust against single noisy pixels)
+        var best: Vote = v[0]
+        var bestScore = -1f
+        val r2 = radius * radius
+        val candidates = if (v.size > 400) v.sortedByDescending { it.w }.take(400) else v
+        for (a in candidates) {
+            var s = 0f
+            for (b in v) {
+                val dx = a.x - b.x
+                val dy = a.y - b.y
+                if (dx * dx + dy * dy <= r2) s += b.w
+            }
+            if (s > bestScore) {
+                bestScore = s
+                best = a
+            }
+        }
+        var sw = 0f
+        var sx = 0f
+        var sy = 0f
+        var sm = 0f
+        for (b in v) {
+            val dx = best.x - b.x
+            val dy = best.y - b.y
+            if (dx * dx + dy * dy > r2) continue
+            sw += b.w
+            sx += b.w * b.x
+            sy += b.w * b.y
+            sm += b.w * b.margin
+        }
+        if (sw <= 0f) null else Cluster(sx / sw, sy / sw, sw, sm / sw)
+    }
+
+    private fun medianSpacing(clusters: Array<Cluster?>): Float {
+        val d = ArrayList<Float>()
+        for (i in 0 until clusters.size - 1) {
+            val a = clusters[i] ?: continue
+            val b = clusters[i + 1] ?: continue
+            d += hypot(a.x - b.x, a.y - b.y)
+        }
+        if (d.isEmpty()) return 0f
+        d.sort()
+        return d[d.size / 2]
+    }
+
+    private fun medianSpacing(xs: FloatArray, ys: FloatArray, found: BooleanArray): Float {
+        val d = ArrayList<Float>()
+        for (i in 0 until xs.size - 1) if (found[i] && found[i + 1]) d += hypot(xs[i] - xs[i + 1], ys[i] - ys[i + 1])
+        if (d.isEmpty()) return 0f
+        d.sort()
+        return d[d.size / 2]
+    }
+
+    /**
+     * Fills in the positions of LEDs that were not found: linearly between the nearest found
+     * neighbours by index, and at the ends of the strip continuing its last direction.
+     */
+    private fun interpolateMissing(xs: FloatArray, ys: FloatArray, found: BooleanArray, w: Int, h: Int) {
+        val f = (0 until xs.size).filter { found[it] }
+        if (f.isEmpty()) return
+        for (i in xs.indices) {
+            if (found[i]) continue
+            val pos = -(f.binarySearch(i) + 1)
+            val before = f.getOrNull(pos - 1)
+            val after = f.getOrNull(pos)
+            var x: Float
+            var y: Float
+            if (before != null && after != null) {
+                val t = (i - before).toFloat() / (after - before)
+                x = xs[before] + (xs[after] - xs[before]) * t
+                y = ys[before] + (ys[after] - ys[before]) * t
+            } else {
+                val a = before ?: after!!
+                val b = if (before != null) f.getOrNull(pos - 2) else f.getOrNull(pos + 1)
+                x = xs[a]
+                y = ys[a]
+                if (b != null) {
+                    val steps = (i - a).toFloat() / (a - b)
+                    x += (xs[a] - xs[b]) * steps
+                    y += (ys[a] - ys[b]) * steps
+                }
+            }
+            xs[i] = x.coerceIn(0f, w - 1f)
+            ys[i] = y.coerceIn(0f, h - 1f)
+        }
+    }
+
+    /**
+     * Refines positions with the sparse frames (every k-th LED lit, so each glow is isolated
+     * even when the LEDs bloom into each other in the all-on frame): the centroid of the glow
+     * around the current estimate, within a radius that cannot reach the next lit LED.
+     * LEDs that were not found by decoding but show up clearly here count as found.
+     * Returns the number of LEDs changed.
+     */
+    private fun refine(
+        sparse: List<GrayImage>,
+        xs: FloatArray, ys: FloatArray, found: BooleanArray, conf: FloatArray,
+        spacing: Float, noiseThreshold: Float, maxSide: Int,
+    ): Int {
+        val k = sparse.size
+        val n = xs.size
+        val results = arrayOfNulls<FloatArray>(n)
+        for (i in 0 until n) {
+            var nearest = Float.MAX_VALUE
+            var j = i % k
+            while (j < n) {
+                if (j != i) nearest = min(nearest, hypot(xs[i] - xs[j], ys[i] - ys[j]))
+                j += k
+            }
+            val radius = min(0.45f * k * spacing, 0.5f * nearest).coerceIn(1.5f, 0.05f * maxSide)
+            results[i] = glowCentroid(sparse[i % k], xs[i], ys[i], radius, noiseThreshold)
+        }
+        val peaks = (0 until n).filter { found[it] }.mapNotNull { results[it]?.get(2) }.sorted()
+        if (peaks.isEmpty()) return 0
+        val refPeak = peaks[peaks.size / 2]
+        var changed = 0
+        for (i in 0 until n) {
+            val r = results[i] ?: continue
+            val moved = hypot(r[0] - xs[i], r[1] - ys[i])
+            // the glow must be closer to this LED's estimate than to any other LED of the phase
+            var j = i % k
+            var closerToOther = false
+            while (j < n) {
+                if (j != i && hypot(r[0] - xs[j], r[1] - ys[j]) < moved) closerToOther = true
+                j += k
+            }
+            if (closerToOther) continue
+            if (found[i]) {
+                if (r[2] >= 0.3f * refPeak) {
+                    if (moved > 0.05f) changed++
+                    xs[i] = r[0]
+                    ys[i] = r[1]
+                }
+            } else if (r[2] >= 0.4f * refPeak && moved <= spacing) {
+                xs[i] = r[0]
+                ys[i] = r[1]
+                found[i] = true
+                conf[i] = (0.5f * r[2] / refPeak).coerceIn(0.1f, 0.5f)
+                changed++
+            }
+        }
+        // grow along the strip into stretches that could not be decoded at all (e.g. beyond the
+        // last decoded LED, where extrapolating far is unreliable): predict one LED ahead from its
+        // two found predecessors and look for its glow there
+        var grew = true
+        var rounds = 0
+        while (grew && rounds++ < n) {
+            grew = false
+            for (i in 0 until n) {
+                if (found[i]) continue
+                val prev = if (i >= 2 && found[i - 1] && found[i - 2]) intArrayOf(i - 1, i - 2)
+                else if (i + 2 < n && found[i + 1] && found[i + 2]) intArrayOf(i + 1, i + 2)
+                else continue
+                val px = 2 * xs[prev[0]] - xs[prev[1]]
+                val py = 2 * ys[prev[0]] - ys[prev[1]]
+                val r = glowCentroid(sparse[i % k], px, py, (0.6f * spacing).coerceAtLeast(1.5f), noiseThreshold) ?: continue
+                val moved = hypot(r[0] - px, r[1] - py)
+                if (r[2] < 0.4f * refPeak || moved > 0.6f * spacing) continue
+                var closerToOther = false
+                var j = i % k
+                while (j < n) {
+                    if (j != i && found[j] && hypot(r[0] - xs[j], r[1] - ys[j]) < 0.5f * spacing) closerToOther = true
+                    j += k
+                }
+                if (closerToOther) continue
+                xs[i] = r[0]
+                ys[i] = r[1]
+                found[i] = true
+                conf[i] = (0.4f * r[2] / refPeak).coerceIn(0.1f, 0.4f)
+                changed++
+                grew = true
+            }
+        }
+        return changed
+    }
+
+    /** Mean-shift style centroid of the bright glow near (x, y): [x, y, peak], null if dark. */
+    private fun glowCentroid(img: GrayImage, x0: Float, y0: Float, radius: Float, noiseThreshold: Float): FloatArray? {
+        var cx = x0
+        var cy = y0
+        var peak = 0f
+        val r2 = radius * radius
+        repeat(4) {
+            val xa = max(0, (cx - radius).toInt())
+            val xb = min(img.width - 1, (cx + radius).toInt() + 1)
+            val ya = max(0, (cy - radius).toInt())
+            val yb = min(img.height - 1, (cy + radius).toInt() + 1)
+            peak = 0f
+            for (y in ya..yb) for (x in xa..xb) {
+                val dx = x - cx
+                val dy = y - cy
+                if (dx * dx + dy * dy <= r2) peak = max(peak, img[x, y])
+            }
+            if (peak <= noiseThreshold) return null
+            val t = max(0.3f * peak, noiseThreshold)
+            var sw = 0f
+            var sx = 0f
+            var sy = 0f
+            for (y in ya..yb) for (x in xa..xb) {
+                val dx = x - cx
+                val dy = y - cy
+                if (dx * dx + dy * dy > r2) continue
+                val v = img[x, y] - t
+                if (v <= 0f) continue
+                sw += v
+                sx += v * x
+                sy += v * y
+            }
+            if (sw <= 0f) return null
+            cx = sx / sw
+            cy = sy / sw
+        }
+        return floatArrayOf(cx, cy, peak)
+    }
+
+    companion object {
+        /** Index distance for the adjacency check. */
+        private const val WINDOW = 3
+
+        /** Pixels of coarse motion above which the per-frame registration pass runs. */
+        private const val FINE_PASS_MIN_SHIFT = 0.4f
+
+        /** Noise level of the mostly-background difference image (MAD based). */
+        fun robustSigma(values: FloatArray): Float {
+            val sample = sampleOf(values)
+            sample.sort()
+            val med = sample[sample.size / 2]
+            for (k in sample.indices) sample[k] = abs(sample[k] - med)
+            sample.sort()
+            return 1.4826f * sample[sample.size / 2]
+        }
+
+        fun percentile(values: FloatArray, q: Float): Float {
+            val sample = values.copyOf()
+            sample.sort()
+            return sample[((sample.size - 1) * q).toInt()]
+        }
+
+        private fun sampleOf(values: FloatArray): FloatArray {
+            val step = max(1, values.size / 50_000)
+            return FloatArray(values.size / step) { values[it * step] }
+        }
+    }
+}
