@@ -335,8 +335,11 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
             Text("${map.foundCount} of ${map.ledCount} LEDs found", style = MaterialTheme.typography.titleMedium)
             Text(
                 buildString {
-                    if (map.estimatedCount > 0) append("${map.estimatedCount} estimated from their neighbours (circles). ")
-                    append("Colors run from LED 0 (red) along the strip; check they follow it.")
+                    if (map.estimatedCount > 0) append(
+                        "Hollow circles: ${map.estimatedCount} LEDs the camera did not see; their position " +
+                            "is guessed from their neighbours (they are not broken). ",
+                    )
+                    append("Filled dots were seen. Colors run from LED 0 (red) along the strip; check they follow it.")
                     if (result.stats.saturation > 0.4f) append(" The LEDs look overexposed; a darker room may give a better map.")
                 },
                 style = MaterialTheme.typography.bodyMedium,

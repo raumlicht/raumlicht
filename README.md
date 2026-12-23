@@ -19,7 +19,8 @@ for `/json/info` and power only. On Android 17+ the app asks for the local netwo
 Three steps: **Frame** (fit the strip inside the corner guides; a stability indicator shows if
 the camera is steady), **Capture** (about 23 frames, ~6 s) and **Check** (the detected LEDs,
 coloured by index from red to violet so you can see the order follows the strip; LEDs that were
-not seen are estimated from their neighbours and drawn as circles; Retry or Save map).
+not seen by the camera are estimated from their neighbours and drawn as hollow circles; at the
+ends of the strip at most 3 LEDs are extrapolated, the rest stay at the last position; Retry or Save map).
 
 How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
 

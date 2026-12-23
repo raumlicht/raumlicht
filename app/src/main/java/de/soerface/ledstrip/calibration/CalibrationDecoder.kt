@@ -346,21 +346,49 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         var spacing = medianSpacing(clusters)
         val support = FloatArray(ledCount) { 1f }
         if (spacing > 0f) {
+            fun consistent(i: Int, j: Int): Boolean {
+                val a = clusters[i]!!
+                val b = clusters[j]!!
+                return hypot(a.x - b.x, a.y - b.y) <= abs(j - i) * spacing * 2.5f + spacing
+            }
+            /** Found LEDs within the index window around [i] consistent with it, and how many there are. */
+            fun windowSupport(i: Int): Pair<Int, Int> {
+                var neighbours = 0
+                var ok = 0
+                for (j in max(0, i - WINDOW)..min(ledCount - 1, i + WINDOW)) {
+                    if (j == i || clusters[j] == null) continue
+                    neighbours++
+                    if (consistent(i, j)) ok++
+                }
+                return neighbours to ok
+            }
             for (iteration in 0 until 4) {
                 var removed = false
                 for (i in 0 until ledCount) {
                     val c = clusters[i] ?: continue
-                    var neighbours = 0
-                    var consistent = 0
-                    for (j in max(0, i - WINDOW)..min(ledCount - 1, i + WINDOW)) {
-                        if (j == i) continue
-                        val o = clusters[j] ?: continue
-                        neighbours++
-                        val dist = hypot(c.x - o.x, c.y - o.y)
-                        if (dist <= abs(j - i) * spacing * 2.5f + spacing) consistent++
+                    val (neighbours, ok) = windowSupport(i)
+                    support[i] = if (neighbours == 0) 0.5f else ok.toFloat() / neighbours
+                    var outlier = neighbours >= 2 && ok == 0
+                    if (!outlier && neighbours < 2) {
+                        // Few neighbours by index (e.g. next to a hidden stretch): check against
+                        // the nearest found LEDs on both sides, however far by index.
+                        val far = nearestFound(clusters, i, 2)
+                        if (far.isNotEmpty() && far.none { consistent(i, it) }) outlier = true
                     }
-                    support[i] = if (neighbours == 0) 0.5f else consistent.toFloat() / neighbours
-                    if (neighbours >= 2 && consistent == 0) {
+                    if (!outlier && ok == 0) {
+                        // Unsupported and sitting on a well supported LED of a far-off index: most
+                        // likely light of two overlapping LEDs (coils) decoding to a mixed code.
+                        for (j in 0 until ledCount) {
+                            if (abs(j - i) <= 2 * WINDOW) continue
+                            val o = clusters[j] ?: continue
+                            if (hypot(c.x - o.x, c.y - o.y) > 0.75f * spacing) continue
+                            if (windowSupport(j).second >= 2) {
+                                outlier = true
+                                break
+                            }
+                        }
+                    }
+                    if (outlier) {
                         clusters[i] = null
                         outliers++
                         removed = true
@@ -471,13 +499,29 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         return d[d.size / 2]
     }
 
+    /** Up to [perSide] nearest found LEDs by index below and above [i] (outside the window too). */
+    private fun nearestFound(clusters: Array<Cluster?>, i: Int, perSide: Int): List<Int> {
+        val out = ArrayList<Int>()
+        var j = i - 1
+        while (j >= 0 && out.size < perSide) { if (clusters[j] != null) out += j; j-- }
+        val below = out.size
+        j = i + 1
+        while (j < clusters.size && out.size - below < perSide) { if (clusters[j] != null) out += j; j++ }
+        return out
+    }
+
     /**
      * Fills in the positions of LEDs that were not found: linearly between the nearest found
-     * neighbours by index, and at the ends of the strip continuing its last direction.
+     * neighbours by index. Beyond the first or last found LED the strip is continued only
+     * conservatively (the end may be hidden, rolled up or simply not there): at most
+     * [MAX_EXTRAPOLATED] LEDs in its last direction, with steps no longer than the median
+     * spacing; LEDs further out stay at the last extrapolated position. Everything is clamped
+     * to the image.
      */
     private fun interpolateMissing(xs: FloatArray, ys: FloatArray, found: BooleanArray, w: Int, h: Int) {
         val f = (0 until xs.size).filter { found[it] }
         if (f.isEmpty()) return
+        val median = medianSpacing(xs, ys, found)
         for (i in xs.indices) {
             if (found[i]) continue
             val pos = -(f.binarySearch(i) + 1)
@@ -490,14 +534,24 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
                 x = xs[before] + (xs[after] - xs[before]) * t
                 y = ys[before] + (ys[after] - ys[before]) * t
             } else {
-                val a = before ?: after!!
-                val b = if (before != null) f.getOrNull(pos - 2) else f.getOrNull(pos + 1)
-                x = xs[a]
-                y = ys[a]
-                if (b != null) {
-                    val steps = (i - a).toFloat() / (a - b)
-                    x += (xs[a] - xs[b]) * steps
-                    y += (ys[a] - ys[b]) * steps
+                // the end: direction from the last found LED to one a few indices inward
+                val end = before ?: after!!
+                val inward = if (before != null) -1 else 1
+                x = xs[end]
+                y = ys[end]
+                val ref = (1..4).map { end + inward * it }.lastOrNull { it in xs.indices && found[it] }
+                if (ref != null && median > 0f) {
+                    val dx = xs[end] - xs[ref]
+                    val dy = ys[end] - ys[ref]
+                    val len = hypot(dx, dy)
+                    val gap = abs(end - ref)
+                    // local spacing of the last stretch, but never more than the median spacing
+                    val step = min(len / gap, median)
+                    if (len > 0f && step > 0f) {
+                        val k = min(abs(i - end), MAX_EXTRAPOLATED)
+                        x += dx / len * step * k
+                        y += dy / len * step * k
+                    }
                 }
             }
             xs[i] = x.coerceIn(0f, w - 1f)
@@ -636,6 +690,9 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
     companion object {
         /** Index distance for the adjacency check. */
         private const val WINDOW = 3
+
+        /** At the ends of the strip, continue at most this many LEDs past the last found one. */
+        const val MAX_EXTRAPOLATED = 3
 
         /** Pixels of coarse motion above which the per-frame registration pass runs. */
         private const val FINE_PASS_MIN_SHIFT = 0.4f

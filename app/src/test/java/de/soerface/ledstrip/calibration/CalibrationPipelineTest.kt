@@ -6,6 +6,7 @@ import de.soerface.ledstrip.calibration.CalibrationTestSupport.capture
 import de.soerface.ledstrip.calibration.sim.VirtualCamera
 import de.soerface.ledstrip.calibration.sim.VirtualCameraConfig
 import de.soerface.ledstrip.wled.sim.LayoutShape
+import de.soerface.ledstrip.wled.sim.VirtualLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -112,6 +113,72 @@ class CalibrationPipelineTest {
             assertTrue("LED $i off by $err", err < 1.5f * spacing)
         }
         assertEquals(hidden.size, result.map!!.estimatedCount)
+    }
+
+    /**
+     * The end of the strip is hidden (e.g. still on its reel): the hidden LEDs must not be
+     * extrapolated far out into the picture, only a few LED spacings past the last found one.
+     */
+    @Test
+    fun occludedStripEndIsExtrapolatedConservatively() {
+        for (shape in listOf(LayoutShape.S_CURVE, LayoutShape.FREEFORM)) {
+            val hiddenEnd = (130 until 150).toSet()
+            val hiddenStart = (0 until 6).toSet()
+            val cam = camera(shape, VirtualCameraConfig(occluded = hiddenEnd + hiddenStart, noise = 3f))
+            val (captures, refShift) = capture(cam)
+            val result = CalibrationDecoder(150).decode(captures)
+            assertTrue(result.success)
+            assertEquals(0, accuracy(result, cam, refShift).wrongFound)
+            val spacing = result.stats.medianSpacingPx
+            val leds = result.leds
+            assertEquals(hiddenEnd + hiddenStart, leds.filter { it.estimated }.map { it.index }.toSet())
+            fun dist(a: DetectedLed, b: DetectedLed) = hypot(a.x - b.x, a.y - b.y)
+            val last = leds[129]
+            val first = leds[6]
+            for (i in hiddenEnd) {
+                val k = minOf(i - 129, CalibrationDecoder.MAX_EXTRAPOLATED)
+                assertTrue("$shape LED $i: ${dist(leds[i], last)} px from the last found", dist(leds[i], last) <= k * spacing * 1.05f + 0.5f)
+            }
+            for (i in hiddenStart) {
+                val k = minOf(6 - i, CalibrationDecoder.MAX_EXTRAPOLATED)
+                assertTrue("$shape LED $i: ${dist(leds[i], first)} px from the first found", dist(leds[i], first) <= k * spacing * 1.05f + 0.5f)
+            }
+            // all further LEDs pile up at the last extrapolated position
+            assertEquals(leds[132].x, leds[149].x, 1e-3f)
+            assertEquals(leds[132].y, leds[149].y, 1e-3f)
+            for (led in leds) assertTrue(led.x in 0f..cam.config.width - 1f && led.y in 0f..cam.config.height - 1f)
+        }
+    }
+
+    /**
+     * A single LED of a far-off index lit up in the middle of another part of the strip (as when
+     * overlapping coils of a reel mix their light) with its own neighbours not visible: the strip
+     * prior must reject it, so it ends up estimated instead of found at a wrong place.
+     */
+    @Test
+    fun singleFarOffLedIsRejected() {
+        for (offsetSpacings in listOf(0.5f, 4f)) {
+            val base = VirtualLayout.create(LayoutShape.S_CURVE, 150)
+            val p = base.positions.toMutableList()
+            // LED 140 sits next to LED 40, perpendicular to the strip there
+            val dx = p[41].x - p[39].x
+            val dy = p[41].y - p[39].y
+            val len = hypot(dx, dy)
+            val off = offsetSpacings * base.spacingCm
+            p[140] = VirtualLayout.Point(p[40].x - dy / len * off, p[40].y + dx / len * off)
+            val layout = VirtualLayout(LayoutShape.S_CURVE, p, base.spacingCm)
+            val hidden = (134 until 150).toSet() - 140
+            val cam = VirtualCamera(layout, VirtualCameraConfig(occluded = hidden, noise = 3f))
+            val (captures, refShift) = capture(cam)
+            val result = CalibrationDecoder(150).decode(captures)
+            assertTrue(result.success)
+            println("far-off LED at $offsetSpacings spacings: outliers ${result.stats.outliersRemoved}, ${accuracy(result, cam, refShift, (0 until 134).toSet())}")
+            assertTrue("LED 140 must not count as found", result.leds[140].estimated)
+            assertEquals(0, accuracy(result, cam, refShift, (0 until 134).toSet()).wrongFound)
+            // and it is placed near the end of the visible strip, not next to LED 40
+            val d = hypot(result.leds[140].x - result.leds[133].x, result.leds[140].y - result.leds[133].y)
+            assertTrue("LED 140 $d px from LED 133", d <= CalibrationDecoder.MAX_EXTRAPOLATED * result.stats.medianSpacingPx * 1.05f + 0.5f)
+        }
     }
 
     @Test
