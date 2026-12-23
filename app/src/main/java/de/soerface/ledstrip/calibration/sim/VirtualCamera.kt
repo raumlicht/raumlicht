@@ -43,6 +43,8 @@ data class VirtualCameraConfig(
     /** Std deviation of the random per-frame camera shift (hand shake), in pixels. */
     val jitterPx: Float = 0f,
     val seed: Long = 1,
+    /** Cheaper sensor noise (table lookup) for the demo mode; the tests keep the exact random sequence. */
+    val fastNoise: Boolean = false,
 )
 
 /**
@@ -53,9 +55,21 @@ data class VirtualCameraConfig(
  */
 class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig = VirtualCameraConfig()) {
     private val random = Random(config.seed)
+    private val noiseSeeds = Random(config.seed * 31 + 17)
 
     /** Ground truth: image position of every LED in an unshifted frame. */
     val positions: List<Pair<Float, Float>> = project()
+
+    /** The static background, rendered once (it is the expensive part); shifted frames sample it. */
+    private val backgroundImage: FloatArray by lazy {
+        FloatArray(config.width * config.height) { k -> background((k % config.width).toFloat(), (k / config.width).toFloat()) }
+    }
+
+    /** Standard normal samples for the sensor noise (a table lookup is much cheaper per pixel). */
+    private val gaussians: FloatArray by lazy {
+        val r = Random(config.seed xor 0x5DEECE66DL)
+        FloatArray(NOISE_TABLE) { r.nextGaussian().toFloat() }
+    }
 
     class Rendered(val image: GrayImage, val dx: Float, val dy: Float)
 
@@ -94,11 +108,12 @@ class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig =
         val cy0 = h / 2f
         val cr = cos(pose.roll)
         val sr = sin(pose.roll)
+        val bg = backgroundImage
         for (y in 0 until h) for (x in 0 until w) {
             // image (x, y) back to scene coordinates: undo the shift, then the roll
             val ux = x - pose.dx - cx0
             val uy = y - pose.dy - cy0
-            d[y * w + x] += weight * background(cr * ux + sr * uy + cx0, -sr * ux + cr * uy + cy0)
+            d[y * w + x] += weight * sample(bg, cr * ux + sr * uy + cx0, -sr * ux + cr * uy + cy0)
         }
 
         val core2 = 2f * c.ledSigma * c.ledSigma
@@ -126,10 +141,40 @@ class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig =
 
     private fun finish(d: FloatArray) {
         val c = config
+        val g = gaussians
+        // fast: xorshift into a table, seeded once per frame, instead of the shared, synchronized
+        // Random per pixel (slow, and contended when the preview renders at the same time)
+        var s = if (c.fastNoise) noiseSeeds.nextLong() or 1L else 0L
         for (k in d.indices) {
-            val v = d[k] + if (c.noise > 0f) (random.nextGaussian() * c.noise).toFloat() else 0f
+            var v = d[k]
+            if (c.noise > 0f) {
+                if (c.fastNoise) {
+                    s = s xor (s shl 13)
+                    s = s xor (s ushr 7)
+                    s = s xor (s shl 17)
+                    v += g[(s ushr 40).toInt() and (NOISE_TABLE - 1)] * c.noise
+                } else {
+                    v += (random.nextGaussian() * c.noise).toFloat()
+                }
+            }
             d[k] = v.coerceIn(0f, 255f).roundToInt().toFloat()
         }
+    }
+
+    /** Bilinear sample of the cached background at scene (x, y), clamped at the edges. */
+    private fun sample(bg: FloatArray, x: Float, y: Float): Float {
+        val w = config.width
+        val h = config.height
+        val cx = x.coerceIn(0f, w - 1f)
+        val cy = y.coerceIn(0f, h - 1f)
+        val x0 = min(cx.toInt(), w - 2)
+        val y0 = min(cy.toInt(), h - 2)
+        val fx = cx - x0
+        val fy = cy - y0
+        val i = y0 * w + x0
+        val a = bg[i] + (bg[i + 1] - bg[i]) * fx
+        val b = bg[i + w] + (bg[i + w + 1] - bg[i + w]) * fx
+        return a + (b - a) * fy
     }
 
     /** Static scene behind the strip, at scene coordinates (x, y). */
@@ -154,6 +199,10 @@ class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig =
             v += 110f * exp(-(lx * lx + ly * ly) / (2f * ls * ls))
         }
         return v
+    }
+
+    private companion object {
+        const val NOISE_TABLE = 1 shl 16
     }
 
     private fun smooth(t: Float): Float = 1f / (1f + exp(-t))
