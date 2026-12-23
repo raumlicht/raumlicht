@@ -41,7 +41,27 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   sparse refinement frames (every 4th LED in 4 frames), above 35 % also each bit's inverse (the
   "robust" sequence of up to 0.1.47, 23 frames; `CalibrationConfig.robust()`). Measured in the
   simulation the sparse frames improve the mean error by only ~0.05-0.2 px unless the LEDs bloom,
-  so the fast sequence leaves them out.
+  so the fast sequence leaves them out. Fast against robust through the whole runner, all four
+  layouts (`CaptureModeComparisonTest`; time = simulated capture, 30 fps camera, 75 ms latency):
+
+  | condition | mode | found % (min) | mean err px | max err px | wrong | frames | time s |
+  |---|---|---|---|---|---|---|---|
+  | noise 8 | fast | 100.0 (100.0) | 0.09 | 0.48 | 0 | 11.3 | 1.9 |
+  | noise 8 | robust | 100.0 (100.0) | 0.07 | 0.28 | 0 | 23.3 | 3.9 |
+  | bloom | fast | 100.0 (100.0) | 0.16 | 0.83 | 0 | 12.3 | 2.3 |
+  | bloom | robust | 100.0 (100.0) | 0.05 | 0.20 | 0 | 24.8 | 4.8 |
+  | bright room | fast | 100.0 (100.0) | 0.12 | 0.49 | 0 | 11.0 | 1.8 |
+  | bright room | robust | 100.0 (100.0) | 0.11 | 0.28 | 0 | 23.0 | 3.8 |
+  | dark room | fast | 100.0 (100.0) | 0.10 | 0.94 | 0 | 11.0 | 1.8 |
+  | dark room | robust | 100.0 (100.0) | 0.08 | 0.30 | 0 | 23.0 | 3.8 |
+  | shake + drift | fast | 100.0 (100.0) | 0.09 | 1.42 | 0 | 11.3 | 1.9 |
+  | shake + drift | robust | 100.0 (100.0) | 0.11 | 0.43 | 0 | 23.3 | 3.9 |
+  | occlusion | fast | 100.0 (100.0) | 0.08 | 0.61 | 0 | 11.0 | 1.8 |
+  | occlusion | robust | 100.0 (100.0) | 0.02 | 0.07 | 0 | 23.0 | 3.8 |
+  | LED lag 60-250 ms | fast | 100.0 (100.0) | 0.12 | 0.60 | 0 | 11.0 | 3.3 |
+  | LED lag 60-250 ms | robust | 100.0 (100.0) | 0.02 | 0.06 | 0 | 23.0 | 6.8 |
+  | flickering LEDs | fast | 97.8 (97.3) | 0.09 | 1.46 | 0 | 11.0 | 1.8 |
+  | flickering LEDs | robust | 99.3 (99.3) | 0.02 | 0.07 | 0 | 23.0 | 3.8 |
 - Timing: after showing a pattern, frames from before `settleMillis` (70 ms) or exposed before the
   show are skipped; then the first frame whose LED pixels changed (tolerating a few pixels of
   motion) is taken. If the next frame differs from it, it was exposed while the LEDs switched,
