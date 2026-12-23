@@ -110,7 +110,16 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
     val sim = deviceViewModel.simulatedDevice
     if (session.demo && sim != null) {
         val scope = rememberCoroutineScope()
-        val demo = remember(sim) { DemoCamera(sim, scope) }
+        // colour patterns: the virtual camera renders colour (slower), else luma only
+        val demo = remember(sim, state.colorPatterns) {
+            DemoCamera(
+                sim, scope,
+                de.soerface.ledstrip.calibration.sim.VirtualCameraConfig(
+                    jitterPx = 0.3f, noise = 3f, fastNoise = true,
+                    color = if (state.colorPatterns) de.soerface.ledstrip.calibration.sim.ColorCameraConfig() else null,
+                ),
+            )
+        }
         DisposableEffect(demo) { onDispose { demo.close() } }
         var preview by remember { mutableStateOf<ImageBitmap?>(null) }
         val cameraOn = state.step != CalibrationStep.CHECK && !state.captured
@@ -138,6 +147,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             onRetry = vm::retry,
             onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
             onShake = demo::shake,
+            onColorPatterns = vm::setColorPatterns,
             camera = {
                 preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             },
@@ -203,11 +213,15 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                         vm.start(
                             it, capture.source, monitor,
                             prepare = {
+                                capture.colorFrames = state.colorPatterns
                                 capture.lock()
                                 capture.resetDiagnostics()
                             },
                             onCaptured = { capture.unbind() },
-                            finish = { capture.unlock() },
+                            finish = {
+                                capture.unlock()
+                                capture.colorFrames = false
+                            },
                             diagnostics = {
                                 "${capture.diagnostics()}\nMotion: ${sensor.describe()}, ${monitor.describeEvents()}, %.1f px per degree".format(
                                     monitor.pxPerRad * (Math.PI / 180).toFloat(),
@@ -220,6 +234,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                 },
                 onRetry = vm::retry,
                 onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
+                onColorPatterns = vm::setColorPatterns,
                 camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
             )
         }
@@ -289,6 +304,7 @@ fun CalibrationScreen(
     onRetry: () -> Unit,
     onSave: (de.soerface.ledstrip.calibration.LedMap) -> Unit,
     onShake: (() -> Unit)? = null,
+    onColorPatterns: ((Boolean) -> Unit)? = null,
     camera: @Composable () -> Unit,
 ) {
     val view = LocalView.current
@@ -326,7 +342,7 @@ fun CalibrationScreen(
                 }
             }
             when (state.step) {
-                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake)
+                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onColorPatterns)
                 CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
                 CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave)
             }
@@ -356,7 +372,7 @@ private fun StepIndicator(step: CalibrationStep) {
 }
 
 @Composable
-private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> Unit, onShake: (() -> Unit)?) {
+private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> Unit, onShake: (() -> Unit)?, onColorPatterns: ((Boolean) -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Fit the whole strip inside the corners.", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -372,6 +388,7 @@ private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> 
         state.motionNote?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = Amber)
         }
+        onColorPatterns?.let { ColorPatternsSwitch(state.colorPatterns, it) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             StabilityChip(state.stability, onShake)
             Spacer(Modifier.weight(1f))
@@ -485,6 +502,19 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
             Button(onClick = { map?.let(onSave) }, enabled = map != null, modifier = Modifier.weight(1f)) { Text("Save map") }
         }
         state.details?.let { DetailsToggle(it) }
+    }
+}
+
+/** The switch for the experimental colour patterns (2D and 3D). */
+@Composable
+fun ColorPatternsSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "Experimental: colour patterns (faster)",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

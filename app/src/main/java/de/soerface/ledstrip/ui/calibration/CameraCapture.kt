@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.google.common.util.concurrent.ListenableFuture
 import de.soerface.ledstrip.calibration.CameraFrame
+import de.soerface.ledstrip.calibration.ColorImage
 import de.soerface.ledstrip.calibration.GrayImage
 import de.soerface.ledstrip.calibration.StabilityMeter
 import de.soerface.ledstrip.calibration.StreamFrameSource
@@ -62,6 +63,13 @@ class CameraCapture(
     /** Field of view along the longer image side, from the bound camera's lens and sensor. */
     var fieldOfViewDegrees: Float? = null
         private set
+
+    /**
+     * Experimental colour patterns: convert the chroma planes too (YUV to RGB at the analysis
+     * resolution) and deliver colour frames. Set it before [lock], which then also lowers the
+     * exposure a little more (saturated channels cannot be unmixed).
+     */
+    @Volatile var colorFrames: Boolean = false
 
     /** CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE of the bound camera (null: unknown). */
     @Volatile private var timestampSource: Int? = null
@@ -119,11 +127,20 @@ class CameraCapture(
                         streamInfo = StreamInfo(image.width, image.height, image.imageInfo.rotationDegrees)
                     }
                 }
-                val gray = GrayImage.fromLumaPlane(
-                    plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
-                    image.imageInfo.rotationDegrees, maxSide,
-                )
-                source.push(CameraFrame(gray, arrived, exposure))
+                val planes = image.planes
+                val (gray, color) = if (colorFrames && planes.size >= 3) {
+                    ColorImage.fromYuv(
+                        plane.buffer, planes[1].buffer, planes[2].buffer, image.width, image.height,
+                        plane.rowStride, plane.pixelStride, planes[1].rowStride, planes[1].pixelStride,
+                        image.imageInfo.rotationDegrees, maxSide,
+                    )
+                } else {
+                    GrayImage.fromLumaPlane(
+                        plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
+                        image.imageInfo.rotationDegrees, maxSide,
+                    ) to null
+                }
+                source.push(CameraFrame(gray, arrived, exposure, color))
                 _imageSpeed.value = stabilityMeter.feed(gray, arrived)
                 stats.add(arrived, exposure, System.nanoTime())
             } catch (e: Exception) {
@@ -248,14 +265,14 @@ class CameraCapture(
         camera = null
     }
 
-    /** About -1.5 EV, so the LEDs are not blown out. */
-    private fun lowerExposure() {
+    /** About -1.5 EV, so the LEDs are not blown out (-2 EV for colour patterns). */
+    private fun lowerExposure(ev: Float = -1.5f) {
         val cam = camera ?: return
         val state = cam.cameraInfo.exposureState
         if (!state.isExposureCompensationSupported) return
         val step = state.exposureCompensationStep.toFloat()
         if (step <= 0f) return
-        val index = (-1.5f / step).roundToInt().coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper)
+        val index = (ev / step).roundToInt().coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper)
         cam.cameraControl.setExposureCompensationIndex(index)
     }
 
@@ -264,6 +281,11 @@ class CameraCapture(
     @OptIn(ExperimentalCamera2Interop::class)
     suspend fun lock() {
         val cam = camera ?: return
+        if (colorFrames) {
+            lowerExposure(-2f)
+            // let the exposure settle at the lower value before it is locked
+            kotlinx.coroutines.delay(300)
+        }
         try {
             val point = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
             val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
@@ -292,6 +314,7 @@ class CameraCapture(
         try {
             cam.cameraControl.cancelFocusAndMetering()
             Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
+            lowerExposure()
         } catch (e: Exception) {
             Log.w(TAG, "unlock failed", e)
         }

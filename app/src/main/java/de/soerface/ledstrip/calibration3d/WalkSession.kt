@@ -199,6 +199,9 @@ class WalkSession(
     private val _state = MutableStateFlow(WalkState())
     val state: StateFlow<WalkState> = _state.asStateFlow()
 
+    /** Experimental colour patterns for the next captures (see [CalibrationConfig.colorPatterns]). */
+    @Volatile var colorPatterns: Boolean = false
+
     private val _preview = MutableStateFlow<CameraFrame?>(null)
     /** The latest live frame (the demo mode shows it as the preview). */
     val preview: StateFlow<CameraFrame?> = _preview.asStateFlow()
@@ -473,7 +476,7 @@ class WalkSession(
         while (true) {
             val orientation = sensors.orientation()
             val start = clock()
-            val runner = CalibrationRunner(output, camera, config.decoder, clock, sensors.motion.takeIf { it.available }, config.motion, link)
+            val runner = CalibrationRunner(output, camera, config.decoder.copy(colorPatterns = colorPatterns), clock, sensors.motion.takeIf { it.available }, config.motion, link)
             runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
             _state.update { it.copy(captureTotal = runner.totalFrames) }
             val linkJob = link?.let { l -> scope.launch { l.run() } }

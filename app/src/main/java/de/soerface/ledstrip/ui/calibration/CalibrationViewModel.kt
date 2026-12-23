@@ -57,6 +57,8 @@ data class CalibrationUiState(
     val details: String? = null,
     /** Set by the screen: the motion sensor sends no data, the image alone judges motion. */
     val motionNote: String? = null,
+    /** Experimental: colour patterns (3 bits per frame, fewer frames). */
+    val colorPatterns: Boolean = false,
 )
 
 /** The three-step calibration flow: frame the strip, capture the patterns, check and save. */
@@ -66,7 +68,12 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
 
     private var job: Job? = null
     private var output: LedOutput? = null
-    val config = CalibrationConfig()
+    private val baseConfig = CalibrationConfig()
+
+    /** The settings of the next capture (with the colour patterns if switched on). */
+    val config: CalibrationConfig get() = baseConfig.copy(colorPatterns = _state.value.colorPatterns)
+
+    fun setColorPatterns(on: Boolean) = _state.update { it.copy(colorPatterns = on) }
     val motionConfig = MotionConfig()
     private val indicator = StabilityIndicator(motionConfig)
 
@@ -119,7 +126,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         val runner = CalibrationRunner(out, source, config, motion = motion, motionConfig = motionConfig, link = link)
         runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
         _state.update {
-            CalibrationUiState(step = CalibrationStep.CAPTURE, totalFrames = runner.totalFrames, stability = it.stability, speed = it.speed)
+            CalibrationUiState(step = CalibrationStep.CAPTURE, totalFrames = runner.totalFrames, stability = it.stability, speed = it.speed, colorPatterns = it.colorPatterns)
         }
         deviceInfo = ""
         job = viewModelScope.launch {
@@ -187,7 +194,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     fun retry() {
         job?.cancel()
         indicator.reset()
-        _state.value = CalibrationUiState()
+        _state.value = CalibrationUiState(colorPatterns = _state.value.colorPatterns)
         output?.let { showFramingPattern(it) }
     }
 

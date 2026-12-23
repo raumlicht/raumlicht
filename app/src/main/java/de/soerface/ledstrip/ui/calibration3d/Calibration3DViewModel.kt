@@ -58,6 +58,8 @@ data class Calibration3DUi(
     /** Demo: orbit angles (degrees) of the captured views, for the walk ring. */
     val demoViewAngles: List<Double> = emptyList(),
     val demo: Boolean = false,
+    /** Experimental colour patterns for the captures. */
+    val colorPatterns: Boolean = false,
 )
 
 /**
@@ -152,12 +154,19 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         val link = linkFactory()
         val session = if (w != null) WalkSession(ledCount, out, w, w, viewModelScope, link = link, streamInfo = streamInfo)
         else WalkSession(ledCount, out, PhoneCamera(), PhoneSensors(), viewModelScope, link = link, streamInfo = streamInfo)
+        session.colorPatterns = _ui.value.colorPatterns
         _session.value = session
         _ui.update { it.copy(screen = Screen3D.WALK, result = null, restored = restore.size) }
         viewModelScope.launch {
             session.restore(restore)
             session.start()
         }
+    }
+
+    /** Experimental colour patterns for the next captures. */
+    fun setColorPatterns(on: Boolean) {
+        _session.value?.colorPatterns = on
+        _ui.update { it.copy(colorPatterns = on) }
     }
 
     /** Throws away all views and starts again. */
@@ -222,11 +231,13 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         override suspend fun nextPreview(afterNanos: Long): CameraFrame = frames.latest.first { it.timestampNanos > afterNanos }
 
         override suspend fun lock() {
+            capture?.colorFrames = _ui.value.colorPatterns
             capture?.lock()
         }
 
         override fun unlock() {
             capture?.unlock()
+            capture?.colorFrames = false
         }
 
         override fun intrinsics(image: GrayImage): CameraIntrinsics = camera3D?.intrinsics(image) ?: run {
