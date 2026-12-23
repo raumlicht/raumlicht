@@ -56,6 +56,8 @@ class CaptureTimings(
     var unchangedFrames = 0
     /** Frames that showed the pattern change only partly (exposed while the LEDs switched): the next one was taken. */
     var partialFrames = 0
+    /** Several devices: largest time between the first and the last device showing a pattern, ms (null: one device). */
+    var deviceSpreadMs: Double? = null
     /** Image motion estimates above the retake speed that were not trusted (see CalibrationRunner.ImageMotion). */
     var imageIgnored = 0
     private val brightness = ArrayList<String>()
@@ -154,6 +156,7 @@ class CaptureTimings(
             }
             colorDecoding?.let { appendLine(it) }
             appendLine("Retakes $retakes (gyro $retakesByGyro, image $retakesByImage), stale timeouts $staleTimeouts, unchanged $unchangedFrames, partial frames $partialFrames")
+            deviceSpreadMs?.let { appendLine("Devices: largest switch time spread %.0f ms".format(it)) }
             if (imageIgnored > 0) appendLine("Image motion not trusted $imageIgnored times (no texture or weak match, gyro decides)")
             gyroAtRest()?.let { appendLine("Gyro while steady: median %.0f px/s (retake above %.0f)".format(it, retakeSpeed)) }
             if (maxDriftPx >= 0f) appendLine("Drift from first frame: max %.0f px (limit %.0f)".format(maxDriftPx, driftLimitPx))

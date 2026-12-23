@@ -201,6 +201,8 @@ class CalibrationRunner(
         var unchangedRun = 0
         // slowest time from showing a pattern to the frame that showed it, so far
         var maxLatency = 0L
+        // several devices: largest time between the first and the last device showing a pattern (-1: not measured)
+        var deviceSpread = -1L
         steps@ while (k < steps.size) {
             val step = steps[k]
             var firstFailure: Long? = null
@@ -309,6 +311,42 @@ class CalibrationRunner(
                     frame = next
                     next = frameAfter(frame.timestampNanos + 1)
                     timings.partialFrames++
+                }
+                if (changed && config.waitForSlowestDevice && previous != null) {
+                    // Several devices switch at different times (each its own Wi-Fi path): the
+                    // first change may be one device only. Watch the frames after it: at least
+                    // the largest spread between the devices seen so far (until that is measured
+                    // on frames that show all LEDs, SPREAD_PROBE_NANOS), and take the first one
+                    // after that which no longer changes.
+                    val firstChange = frame.timestampNanos
+                    val known = ledMask != null && deviceSpread >= 0
+                    val minEnd = firstChange + if (known) deviceSpread + SPREAD_MARGIN_NANOS else SPREAD_PROBE_NANOS
+                    val limit = firstChange + config.settleExtensionMillis * 1_000_000
+                    val window = arrayListOf(frame)
+                    while (next.timestampNanos < limit) {
+                        if (next.timestampNanos >= minEnd &&
+                            sameLeds(step, frame.image, next.image, reference, previous, ledMask, lastShift ?: Shift.ZERO, lastRoll, frame.color, next.color, previousColor)
+                        ) break
+                        frame = next
+                        window += frame
+                        next = frameAfter(frame.timestampNanos + 1)
+                    }
+                    // When did the last device switch? The window's frames against its last one,
+                    // on the LED pixels (before all-on/all-off are known: those that changed from
+                    // the previous pattern to the last frame, which by now shows every device).
+                    val last = frame.image
+                    val prev = previous!!
+                    val mask = ledMask ?: if (step == PatternStep.AllOff) LedMask.of(prev, last) else LedMask.of(last, prev)
+                    if (mask != null) {
+                        val sh = if (mask === ledMask) lastShift ?: Shift.ZERO else Shift.ZERO
+                        val ro = if (mask === ledMask) lastRoll else 0f
+                        var settled = firstChange
+                        for (w in 0 until window.size - 1) {
+                            if ((mask.difference(window[w].image, last, sh, ro, 1) ?: 0f) >= SAME) settled = window[w + 1].timestampNanos
+                        }
+                        deviceSpread = max(deviceSpread, settled - firstChange)
+                        timings.deviceSpreadMs = deviceSpread / 1e6
+                    }
                 }
                 val image = imageMotion(frame, next)
                 val gyroSpeed = motion?.takeIf { it.available }?.let { m ->
@@ -922,6 +960,10 @@ class CalibrationRunner(
         private const val CHANGE_TOLERANCE_PX = 1
         /** After the first changes: wait for a change at most 2x the slowest one so far plus this. */
         private const val UNCHANGED_MARGIN_NANOS = 100_000_000L
+        /** Several devices, spread not measured yet: watch this long after the first change. */
+        private const val SPREAD_PROBE_NANOS = 300_000_000L
+        /** Several devices: wait this much longer than the largest spread measured. */
+        private const val SPREAD_MARGIN_NANOS = 40_000_000L
         private const val MIN_UNCHANGED_WAIT_NANOS = 350_000_000L
         /** Bit frames in a row that may show no change before the strip counts as frozen. */
         private const val MAX_UNCHANGED_RUN = 2

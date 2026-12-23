@@ -71,7 +71,14 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     private val baseConfig = CalibrationConfig()
 
     /** The settings of the next capture (with the colour patterns if switched on). */
-    val config: CalibrationConfig get() = baseConfig.copy(colorPatterns = _state.value.colorPatterns)
+    /** Several strips (a room): where each begins in the LED index; empty for one. */
+    var stripBreaks: List<Int> = emptyList()
+
+    val config: CalibrationConfig get() = baseConfig.copy(
+        colorPatterns = _state.value.colorPatterns,
+        stripBreaks = stripBreaks,
+        waitForSlowestDevice = stripBreaks.isNotEmpty(),
+    )
 
     fun setColorPatterns(on: Boolean) = _state.update { it.copy(colorPatterns = on) }
     val motionConfig = MotionConfig()

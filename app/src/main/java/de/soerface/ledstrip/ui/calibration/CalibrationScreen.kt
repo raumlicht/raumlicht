@@ -92,6 +92,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
         return
     }
     val vm: CalibrationViewModel = viewModel()
+    vm.stripBreaks = session.addressing.breaks.sorted()
     val state by vm.state.collectAsStateWithLifecycle()
     val output = remember { deviceViewModel.beginCalibration() }
     DisposableEffect(Unit) {

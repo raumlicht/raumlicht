@@ -86,6 +86,17 @@ data class CalibrationConfig(
      * by [minMargin], the capture adds the grayscale bit frames (and decodes those).
      */
     val colorFallbackFraction: Float = 0.25f,
+    /**
+     * Several strips in one capture (a room): the LED indices where a new strip begins. LEDs
+     * across such a boundary are not neighbours, so the strip prior (outliers, interpolation,
+     * spacing) works per strip.
+     */
+    val stripBreaks: List<Int> = emptyList(),
+    /**
+     * Several devices: they show a pattern at slightly different times (each its own network
+     * path); every frame is taken only once the slowest has switched (see [CalibrationRunner]).
+     */
+    val waitForSlowestDevice: Boolean = false,
 ) {
     /** The same settings with the robust sequence: inverse frames and sparse refinement frames. */
     fun robust(): CalibrationConfig = copy(inverseFrames = true, refineEvery = CalibrationPatterns.DEFAULT_REFINE_EVERY)
@@ -164,6 +175,30 @@ class CalibrationResult(
  */
 class CalibrationDecoder(private val ledCount: Int, private val config: CalibrationConfig = CalibrationConfig()) {
     private val patterns = CalibrationPatterns(ledCount, config)
+
+    /** Strip number of every LED (see [CalibrationConfig.stripBreaks]). */
+    private val stripOf = IntArray(ledCount).also { s ->
+        val breaks = config.stripBreaks.filter { it in 1 until ledCount }.toSortedSet()
+        var strip = 0
+        for (i in 0 until ledCount) {
+            if (i in breaks) strip++
+            s[i] = strip
+        }
+    }
+
+    /** LEDs [i] and [j] are on the same strip. */
+    private fun same(i: Int, j: Int): Boolean = stripOf[i] == stripOf[j]
+
+    /** Index ranges of the strips. */
+    private val strips: List<IntRange> = run {
+        val out = ArrayList<IntRange>()
+        var start = 0
+        for (i in 1..ledCount) if (i == ledCount || stripOf[i] != stripOf[i - 1]) {
+            out += start until i
+            start = i
+        }
+        out
+    }
 
     /**
      * [hints]: per-frame shifts against the all-on frame measured during the capture (see
@@ -480,7 +515,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
                 var neighbours = 0
                 var ok = 0
                 for (j in max(0, i - WINDOW)..min(ledCount - 1, i + WINDOW)) {
-                    if (j == i || clusters[j] == null) continue
+                    if (j == i || clusters[j] == null || !same(i, j)) continue
                     neighbours++
                     if (consistent(i, j)) ok++
                 }
@@ -503,7 +538,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
                         // Unsupported and sitting on a well supported LED of a far-off index: most
                         // likely light of two overlapping LEDs (coils) decoding to a mixed code.
                         for (j in 0 until ledCount) {
-                            if (abs(j - i) <= 2 * WINDOW) continue
+                            if (same(i, j) && abs(j - i) <= 2 * WINDOW) continue
                             val o = clusters[j] ?: continue
                             if (hypot(c.x - o.x, c.y - o.y) > 0.75f * spacing) continue
                             if (windowSupport(j).second >= 2) {
@@ -656,6 +691,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
     private fun medianSpacing(clusters: Array<Cluster?>): Float {
         val d = ArrayList<Float>()
         for (i in 0 until clusters.size - 1) {
+            if (!same(i, i + 1)) continue
             val a = clusters[i] ?: continue
             val b = clusters[i + 1] ?: continue
             d += hypot(a.x - b.x, a.y - b.y)
@@ -667,7 +703,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
 
     private fun medianSpacing(xs: FloatArray, ys: FloatArray, found: BooleanArray): Float {
         val d = ArrayList<Float>()
-        for (i in 0 until xs.size - 1) if (found[i] && found[i + 1]) d += hypot(xs[i] - xs[i + 1], ys[i] - ys[i + 1])
+        for (i in 0 until xs.size - 1) if (found[i] && found[i + 1] && same(i, i + 1)) d += hypot(xs[i] - xs[i + 1], ys[i] - ys[i + 1])
         if (d.isEmpty()) return 0f
         d.sort()
         return d[d.size / 2]
@@ -677,10 +713,10 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
     private fun nearestFound(clusters: Array<Cluster?>, i: Int, perSide: Int): List<Int> {
         val out = ArrayList<Int>()
         var j = i - 1
-        while (j >= 0 && out.size < perSide) { if (clusters[j] != null) out += j; j-- }
+        while (j >= 0 && same(i, j) && out.size < perSide) { if (clusters[j] != null) out += j; j-- }
         val below = out.size
         j = i + 1
-        while (j < clusters.size && out.size - below < perSide) { if (clusters[j] != null) out += j; j++ }
+        while (j < clusters.size && same(i, j) && out.size - below < perSide) { if (clusters[j] != null) out += j; j++ }
         return out
     }
 
@@ -693,10 +729,15 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
      * to the image.
      */
     private fun interpolateMissing(xs: FloatArray, ys: FloatArray, found: BooleanArray, w: Int, h: Int) {
-        val f = (0 until xs.size).filter { found[it] }
-        if (f.isEmpty()) return
         val median = medianSpacing(xs, ys, found)
-        for (i in xs.indices) {
+        // each strip on its own; a strip with no LED found at all keeps its (0, 0) estimates
+        for (r in strips) interpolateMissing(xs, ys, found, w, h, r, median)
+    }
+
+    private fun interpolateMissing(xs: FloatArray, ys: FloatArray, found: BooleanArray, w: Int, h: Int, range: IntRange, median: Float) {
+        val f = range.filter { found[it] }
+        if (f.isEmpty()) return
+        for (i in range) {
             if (found[i]) continue
             val pos = -(f.binarySearch(i) + 1)
             val before = f.getOrNull(pos - 1)
@@ -713,7 +754,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
                 val inward = if (before != null) -1 else 1
                 x = xs[end]
                 y = ys[end]
-                val ref = (1..4).map { end + inward * it }.lastOrNull { it in xs.indices && found[it] }
+                val ref = (1..4).map { end + inward * it }.lastOrNull { it in range && found[it] }
                 if (ref != null && median > 0f) {
                     val dx = xs[end] - xs[ref]
                     val dy = ys[end] - ys[ref]
@@ -796,8 +837,8 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             grew = false
             for (i in 0 until n) {
                 if (found[i]) continue
-                val prev = if (i >= 2 && found[i - 1] && found[i - 2]) intArrayOf(i - 1, i - 2)
-                else if (i + 2 < n && found[i + 1] && found[i + 2]) intArrayOf(i + 1, i + 2)
+                val prev = if (i >= 2 && found[i - 1] && found[i - 2] && same(i, i - 2)) intArrayOf(i - 1, i - 2)
+                else if (i + 2 < n && found[i + 1] && found[i + 2] && same(i, i + 2)) intArrayOf(i + 1, i + 2)
                 else continue
                 val px = 2 * xs[prev[0]] - xs[prev[1]]
                 val py = 2 * ys[prev[0]] - ys[prev[1]]
