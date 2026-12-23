@@ -122,7 +122,42 @@ data class ViewInfo(
     val reprojectionErrorPx: Double?,
     /** Why it is pending (null if linked). */
     val problem: LinkProblem?,
+    /** Robust residual scale of its detections, px per axis (linked views only). */
+    val residualSigmaPx: Double? = null,
+    /** Fraction of its detections that lie close to a non-neighbouring LED in the image (self-overlap). */
+    val crowdedFraction: Double = 0.0,
 )
+
+/** One line per kind of problem, for the result screen and the details: "5 LEDs need a wider angle". */
+fun issueSummary(issues: List<LedIssue>): List<String> {
+    val n = issues.groupingBy { it }.eachCount()
+    fun leds(k: Int) = if (k == 1) "1 LED" else "$k LEDs"
+    return listOfNotNull(
+        n[LedIssue.NEEDS_SECOND_VIEW]?.let { "${leds(it)} need a second view" },
+        n[LedIssue.NEEDS_WIDER_ANGLE]?.let { "${leds(it)} need a wider angle" },
+        n[LedIssue.IMPRECISE]?.let { "${leds(it)} are blurry or far away in their views" },
+        n[LedIssue.INCONSISTENT]?.let { "${leds(it)} have inconsistent views" },
+        n[LedIssue.ONLY_IN_UNLINKED_VIEW]?.let { "${leds(it)} are only in views that aren't connected" },
+        n[LedIssue.NOT_SEEN]?.let { "${leds(it)} were not seen" },
+    )
+}
+
+/**
+ * Fraction of the detections that lie closer than [factor] × the median neighbour spacing (in
+ * the image) to an LED at least 3 indices away: the strip overlaps itself in this view (a rolled
+ * up reel, a dense bundle). 0 with fewer than 10 detections.
+ */
+fun crowdedFraction(detections: List<Detection>, factor: Double = 0.5): Double {
+    if (detections.size < 10) return 0.0
+    val byIndex = detections.associateBy { it.index }
+    val steps = detections.mapNotNull { d -> byIndex[d.index + 1]?.let { kotlin.math.hypot(it.x - d.x, it.y - d.y) } }.sorted()
+    if (steps.size < 5) return 0.0
+    val limit = factor * steps[steps.size / 2]
+    val crowded = detections.count { d ->
+        detections.any { o -> abs(o.index - d.index) >= 3 && kotlin.math.hypot(o.x - d.x, o.y - d.y) < limit }
+    }
+    return crowded.toDouble() / detections.size
+}
 
 sealed interface ReconstructionMessage {
     /** Short UI text. */
@@ -135,7 +170,7 @@ sealed interface ReconstructionMessage {
     data class ViewPending(val viewId: Int, val problem: LinkProblem) : ReconstructionMessage {
         override val text get() = when (problem) {
             LinkProblem.NO_GRAVITY -> "This view has no gravity reading and can't be used."
-            else -> "Couldn't connect this view yet – step back towards your last position."
+            else -> "Couldn't connect this view – include some green LEDs in the picture."
         }
     }
 
@@ -155,6 +190,11 @@ sealed interface ReconstructionMessage {
     data object AllLocated : ReconstructionMessage {
         override val text get() = "Every LED is located."
     }
+
+    /** Many LEDs overlap in the image, or many have inconsistent views. */
+    data object HeavyOverlap : ReconstructionMessage {
+        override val text get() = "This shape overlaps itself a lot – the 2D map may work better."
+    }
 }
 
 data class ReconstructionUpdate(
@@ -171,7 +211,12 @@ data class ReconstructionUpdate(
     val flatness: Double,
     /** Wall time of the update (diagnostics). */
     val millis: Double,
+    /** The strip overlaps itself a lot (see [ReconstructionMessage.HeavyOverlap]). */
+    val heavyOverlap: Boolean = false,
 ) {
+    /** "n LEDs need a wider angle", … for the LEDs that are not located. */
+    val issueSummary: List<String> get() = issueSummary(leds.map { it.issue }.filter { it != LedIssue.NONE })
+
     val statuses: List<LedStatus> get() = leds.map { it.status }
     val linkedViews: List<Int> get() = views.filter { it.linked }.map { it.id }
     val pendingViews: List<Int> get() = views.filter { !it.linked }.map { it.id }
@@ -209,6 +254,7 @@ class Reconstructor(
         var rms: Double? = null
         /** Robust residual scale of its detections, px per axis. */
         var sigma: Double = 1.0
+        val crowded = crowdedFraction(obs.detections)
 
         fun uses(i: Int) = linked && i in det && i !in outliers
     }
@@ -257,6 +303,8 @@ class Reconstructor(
         val flat = flatness(states)
         if (initialized && counts.located >= 10 && flat < LedMap3D.FLAT_THRESHOLD) messages += ReconstructionMessage.FlatSetup
         if (counts.needy == 0) messages += ReconstructionMessage.AllLocated
+        val overlap = heavyOverlap(states)
+        if (overlap) messages += ReconstructionMessage.HeavyOverlap
         return ReconstructionUpdate(
             viewId = observation.id,
             leds = states,
@@ -268,6 +316,7 @@ class Reconstructor(
             meanReprojectionErrorPx = meanReprojection(),
             flatness = flat,
             millis = (System.nanoTime() - started) / 1e6,
+            heavyOverlap = overlap,
         )
     }
 
@@ -287,6 +336,7 @@ class Reconstructor(
         initialized = false
         reference = null
         focal = 1.0
+        clusterKey = null
     }
 
     // --- geometry helpers -------------------------------------------------------------------
@@ -739,7 +789,23 @@ class Reconstructor(
     }
 
     private fun viewInfos() = views.map { v ->
-        ViewInfo(v.obs.id, v.linked, v.det.size, v.sharedKnown, if (v.linked) v.rms else null, if (v.linked) null else (v.problem ?: LinkProblem.TOO_FEW_SHARED))
+        ViewInfo(
+            v.obs.id, v.linked, v.det.size, v.sharedKnown, if (v.linked) v.rms else null,
+            if (v.linked) null else (v.problem ?: LinkProblem.TOO_FEW_SHARED),
+            if (v.linked) v.sigma else null, v.crowded,
+        )
+    }
+
+    /**
+     * The strip overlaps itself: in a view with ≥ 20 detections at least [OVERLAP_CROWDED] of
+     * them are crowded, or at least [OVERLAP_INCONSISTENT] of the measured LEDs (≥ 8) have
+     * inconsistent views.
+     */
+    private fun heavyOverlap(states: List<LedState>): Boolean {
+        if (views.any { it.det.size >= 20 && it.crowded >= OVERLAP_CROWDED }) return true
+        val measured = states.count { it.views >= 1 }
+        val inconsistent = states.count { it.issue == LedIssue.INCONSISTENT }
+        return inconsistent >= 8 && inconsistent >= OVERLAP_INCONSISTENT * measured
     }
 
     private fun meanReprojection(): Double {
@@ -854,6 +920,10 @@ class Reconstructor(
     companion object {
         /** Median of |e| for a 2D gaussian error with σ = 1 per axis (√(2 ln 2)). */
         private const val MEDIAN_2D = 1.1774
+
+        /** Heavy overlap: crowded fraction of a view, fraction of inconsistent LEDs. */
+        internal const val OVERLAP_CROWDED = 0.2
+        internal const val OVERLAP_INCONSISTENT = 0.15
 
         /** Normalized χ² above which an LED's views count as inconsistent. */
         internal const val INCONSISTENT_CHI2 = 9.0

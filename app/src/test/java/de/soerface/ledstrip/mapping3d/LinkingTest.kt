@@ -151,4 +151,31 @@ class LinkingTest {
         assertTrue("mean ${locErr.average()}", locErr.average() < 1.5)
         assertTrue("max ${locErr.max()}", locErr.max() < 5.0)
     }
+
+    @Test
+    fun aRolledUpReelIsFlaggedAsHeavyOverlap() {
+        // a reel: a flat spiral with 1.2 cm between windings (spacing 3.3 cm), seen from the front
+        val pts = ArrayList<Vec3>()
+        var a = 0.0
+        val spacing = 100.0 / 30
+        while (pts.size < 139) {
+            val r = 6.0 + 1.2 * a / (2 * Math.PI)
+            pts += Vec3(r * kotlin.math.cos(a), 100 + r * kotlin.math.sin(a), 0.0)
+            a += spacing / r
+        }
+        val reel = VirtualLayout3D(Layout3DShape.FREEFORM, pts, pts.map { Vec3(0.0, 0.0, 1.0) }, spacing, null, 0.0)
+        fun reelView(id: Int, az: Double): ViewObservation {
+            val p = CameraPose3D.orbit(reel.centroid, 60.0, az, reel.centroid.y + 5, target = reel.centroid)
+            val dets = pts.indices.mapNotNull { i -> INTRINSICS.project(p.toCamera(pts[i]))?.let { Detection(i, it.first, it.second) } }
+            return ViewObservation(id, INTRINSICS, dets, p.gravityCam)
+        }
+        val v = reelView(0, 0.0)
+        assertTrue("crowded ${crowdedFraction(v.detections)}", crowdedFraction(v.detections) > 0.5)
+        val u = Reconstructor(139).addView(v)
+        assertTrue(u.heavyOverlap)
+        assertTrue(u.messages.contains(ReconstructionMessage.HeavyOverlap))
+        // a tree view is not crowded
+        val t = view(0, pose(0.0), 0..138)
+        assertTrue("tree crowded ${crowdedFraction(t.detections)}", crowdedFraction(t.detections) < 0.1)
+    }
 }
