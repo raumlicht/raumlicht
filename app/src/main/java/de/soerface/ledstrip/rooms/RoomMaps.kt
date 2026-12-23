@@ -1,0 +1,79 @@
+package de.soerface.ledstrip.rooms
+
+import de.soerface.ledstrip.calibration.LedMap
+import de.soerface.ledstrip.mapping3d.LedMap3D
+
+/**
+ * Fitting saved room maps (and painted colours) to the room's current devices, and cutting out
+ * one device's part for the single-strip view.
+ */
+object RoomMaps {
+    /**
+     * The saved addressing of something stored with [segments] (null = made by the single-device
+     * app, valid if the room has one device and the LED count matches).
+     */
+    private fun savedAddressing(segments: List<MapSegment>?, ledCount: Int, current: RoomAddressing): RoomAddressing? = when {
+        segments != null -> RoomAddressing(segments)
+        current.size == 1 && current.total == ledCount -> current
+        else -> null
+    }
+
+    /**
+     * Index of each current LED in the saved order, or null if some current LED has no saved
+     * counterpart (a new device, or one whose LED count changed: it must be calibrated).
+     */
+    private fun mapping(segments: List<MapSegment>?, ledCount: Int, current: RoomAddressing): IntArray? {
+        val saved = savedAddressing(segments, ledCount, current) ?: return null
+        if (saved.total != ledCount) return null
+        val m = RoomAddressing.remap(saved, current)
+        return if (m.any { it < 0 }) null else m
+    }
+
+    /** [map] in the order of [current] (devices reordered or removed), or null if it does not cover all LEDs. */
+    fun adapt(map: LedMap, current: RoomAddressing): LedMap? {
+        val m = mapping(map.segments, map.ledCount, current) ?: return null
+        if (m.size == map.ledCount && m.indices.all { m[it] == it }) return map
+        return map.copy(
+            ledCount = m.size,
+            leds = m.mapIndexed { i, from -> map.leds[from].copy(index = i) },
+            segments = current.segments,
+        )
+    }
+
+    fun adapt(map: LedMap3D, current: RoomAddressing): LedMap3D? {
+        val m = mapping(map.segments, map.ledCount, current) ?: return null
+        if (m.size == map.ledCount && m.indices.all { m[it] == it }) return map
+        return map.copy(
+            ledCount = m.size,
+            leds = m.mapIndexed { i, from -> map.leds[from].copy(index = i) },
+            segments = current.segments,
+        )
+    }
+
+    /** Painted colours in the order of [current]; LEDs of devices that were not there are off. */
+    fun adaptColors(colors: List<Int>, segments: List<MapSegment>?, current: RoomAddressing): IntArray? {
+        val saved = savedAddressing(segments, colors.size, current) ?: return null
+        if (saved.total != colors.size) return null
+        val m = RoomAddressing.remap(saved, current)
+        return IntArray(m.size) { i -> if (m[i] >= 0) colors[m[i]] else 0 }
+    }
+
+    /** The LEDs of device number [device] of [addressing], as a map of their own (single-strip view). */
+    fun subset(map: LedMap, addressing: RoomAddressing, device: Int): LedMap {
+        val r = addressing.range(device)
+        return map.copy(
+            ledCount = r.count(),
+            leds = r.map { g -> map.leds[g].copy(index = g - r.first) },
+            segments = listOf(addressing.segments[device]),
+        )
+    }
+
+    fun subset(map: LedMap3D, addressing: RoomAddressing, device: Int): LedMap3D {
+        val r = addressing.range(device)
+        return map.copy(
+            ledCount = r.count(),
+            leds = r.map { g -> map.leds[g].copy(index = g - r.first) },
+            segments = listOf(addressing.segments[device]),
+        )
+    }
+}

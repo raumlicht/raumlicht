@@ -43,6 +43,8 @@ data class LedMap3D(
     /** RMS distance of the located LEDs from their best-fit plane, divided by their extent. */
     val flatness: Double,
     val createdAtMillis: Long = 0,
+    /** The room's devices when the map was made (see [de.soerface.ledstrip.calibration.LedMap.segments]). */
+    val segments: List<de.soerface.ledstrip.rooms.MapSegment>? = null,
 ) {
     val locatedCount: Int get() = leds.count { it.status == LedStatus.LOCATED }
     val oneViewCount: Int get() = leds.count { it.status == LedStatus.ONE_VIEW }

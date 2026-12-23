@@ -15,6 +15,11 @@ data class LedMap(
     /** One entry per LED index 0 until [ledCount], in index order. */
     val leds: List<MappedLed>,
     val createdAtMillis: Long = 0,
+    /**
+     * The room's devices (LED index order) when the map was made; null for maps of the
+     * single-device app. Lets a room map survive reordering or removing devices.
+     */
+    val segments: List<de.soerface.ledstrip.rooms.MapSegment>? = null,
 ) {
     val aspect: Float get() = imageWidth.toFloat() / imageHeight
 

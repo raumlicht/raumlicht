@@ -28,6 +28,8 @@ data class SavedPaint(
     val effect: String? = null,
     /** Parameters per effect kind name. */
     val effectParams: Map<String, EffectParams> = emptyMap(),
+    /** The room's devices [colors] are indexed by; null for the single-device app. */
+    val segments: List<de.soerface.ledstrip.rooms.MapSegment>? = null,
 )
 
 /** Painted states, one JSON file per device (same keys as [LedMapRepository]). */

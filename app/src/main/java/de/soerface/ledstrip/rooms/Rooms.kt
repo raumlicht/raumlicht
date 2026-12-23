@@ -1,0 +1,236 @@
+package de.soerface.ledstrip.rooms
+
+import de.soerface.ledstrip.wled.WledInfo
+import kotlinx.serialization.Serializable
+
+/**
+ * A saved WLED device. It belongs to exactly one [Room] (it is stored inside it).
+ *
+ * @property id stable id: the MAC address (12 lowercase hex digits) when known, else a generated
+ *   one; a device added by IP gets its MAC on the first answer and keeps its id.
+ * @property host IP address or host name; updated when the finder sees the same MAC elsewhere.
+ * @property ledCount last known LED count (from `/json/info`), so the room's LED addressing
+ *   stays the same while the device is offline.
+ * @property rgbw the strip has a white channel: frames are sent as DDP RGBW (4 bytes per LED).
+ */
+@Serializable
+data class RoomDevice(
+    val id: String,
+    val host: String,
+    val name: String? = null,
+    val mac: String? = null,
+    val ledCount: Int = 0,
+    val rgbw: Boolean = false,
+    /** WLED's own name of the device (`/json/info` name), shown when [name] is not set. */
+    val wledName: String? = null,
+    /** In-app simulated device (demo rooms only, never saved). */
+    val simulated: Boolean = false,
+) {
+    /** What to call the device in the UI. */
+    val label: String get() = name?.takeIf { it.isNotBlank() } ?: wledName?.takeIf { it.isNotBlank() } ?: host
+
+    /** Channels per LED in the DDP stream. */
+    val channels: Int get() = if (rgbw) 4 else 3
+}
+
+/**
+ * A room (setup): several WLED devices used together, with one shared LED map (the room's LEDs
+ * are addressed by a global index over its devices in list order, see [RoomAddressing]).
+ *
+ * @property storageKey key of the room's map and paint files. A room migrated from the
+ *   single-device app keeps the old device key (its host), so its files are used as they are.
+ */
+@Serializable
+data class Room(
+    val id: String,
+    val name: String? = null,
+    val devices: List<RoomDevice> = emptyList(),
+    val storageKey: String = "room-$id",
+    /** Built-in demo room with simulated devices (never saved). */
+    val demo: Boolean = false,
+) {
+    fun label(index: Int = 0): String = name?.takeIf { it.isNotBlank() } ?: if (demo) "Demo room" else "Room ${index + 1}"
+
+    val ledCount: Int get() = devices.sumOf { it.ledCount }
+
+    val addressing: RoomAddressing get() = RoomAddressing.of(devices)
+
+    fun device(id: String): RoomDevice? = devices.firstOrNull { it.id == id }
+}
+
+/** All saved rooms and which one was used last. */
+@Serializable
+data class RoomsData(
+    val rooms: List<Room> = emptyList(),
+    val currentRoomId: String? = null,
+    val version: Int = 1,
+) {
+    fun room(id: String?): Room? = rooms.firstOrNull { it.id == id }
+
+    /** The room that holds the device [deviceId], with the device. */
+    fun findDevice(deviceId: String): Pair<Room, RoomDevice>? =
+        rooms.firstNotNullOfOrNull { r -> r.device(deviceId)?.let { r to it } }
+
+    /** The room that holds a device with [mac] (any form), with the device. */
+    fun findByMac(mac: String?): Pair<Room, RoomDevice>? {
+        val m = Mac.normalize(mac) ?: return null
+        return rooms.firstNotNullOfOrNull { r -> r.devices.firstOrNull { it.mac == m || it.id == m }?.let { r to it } }
+    }
+}
+
+/** MAC address handling: WLED reports it as 12 hex digits without separators ("a8032a1b2c3d"). */
+object Mac {
+    /** 12 lowercase hex digits, or null if [mac] is not a usable MAC (empty, all zero). */
+    fun normalize(mac: String?): String? {
+        val hex = mac?.lowercase()?.filter { it in '0'..'9' || it in 'a'..'f' } ?: return null
+        if (hex.length != 12 || hex.all { it == '0' }) return null
+        return hex
+    }
+
+    /** "a8:03:2a:1b:2c:3d" */
+    fun pretty(mac: String): String = mac.chunked(2).joinToString(":")
+}
+
+/**
+ * Edits of [RoomsData]. Pure functions, so the rules (one room per device, de-duplication by MAC,
+ * IP updates) are unit-tested without Android.
+ */
+object RoomsEditor {
+    class DeviceInOtherRoom(val room: Room, val device: RoomDevice) :
+        IllegalStateException("\"${device.label}\" is already in ${room.name?.takeIf { it.isNotBlank() } ?: "another room"}")
+
+    fun createRoom(data: RoomsData, id: String, name: String?): RoomsData =
+        data.copy(rooms = data.rooms + Room(id = id, name = name?.trim()?.ifEmpty { null }))
+
+    fun renameRoom(data: RoomsData, roomId: String, name: String?): RoomsData =
+        updateRoom(data, roomId) { it.copy(name = name?.trim()?.ifEmpty { null }) }
+
+    fun deleteRoom(data: RoomsData, roomId: String): RoomsData = data.copy(
+        rooms = data.rooms.filterNot { it.id == roomId },
+        currentRoomId = data.currentRoomId.takeIf { it != roomId },
+    )
+
+    fun select(data: RoomsData, roomId: String?): RoomsData = data.copy(currentRoomId = roomId)
+
+    /**
+     * Adds a device to [roomId]. A device is identified by its MAC: if one with the same MAC is
+     * already in this room, its host and info are updated instead; if it is in another room,
+     * [DeviceInOtherRoom] is thrown (a device belongs to exactly one room). Without a MAC, a
+     * device with the same host in this room is updated.
+     *
+     * @param newId id for a device without a MAC.
+     */
+    fun addDevice(
+        data: RoomsData,
+        roomId: String,
+        host: String,
+        info: WledInfo?,
+        newId: () -> String,
+        name: String? = null,
+    ): RoomsData {
+        val room = data.room(roomId) ?: throw IllegalArgumentException("No room $roomId")
+        val mac = Mac.normalize(info?.mac)
+        val h = host.trim()
+        val existing = data.findByMac(mac)
+        if (existing != null && existing.first.id != roomId) throw DeviceInOtherRoom(existing.first, existing.second)
+        val same = existing?.second ?: room.devices.firstOrNull { mac == null && it.host.equals(h, ignoreCase = true) }
+        if (same != null) {
+            return updateDevice(data, same.id) { d ->
+                d.copy(host = h, name = name?.trim()?.ifEmpty { null } ?: d.name).withInfo(info)
+            }
+        }
+        val device = RoomDevice(
+            id = mac ?: newId(),
+            host = h,
+            name = name?.trim()?.ifEmpty { null },
+        ).withInfo(info)
+        return updateRoom(data, roomId) { it.copy(devices = it.devices + device) }
+    }
+
+    fun renameDevice(data: RoomsData, deviceId: String, name: String?): RoomsData =
+        updateDevice(data, deviceId) { it.copy(name = name?.trim()?.ifEmpty { null }) }
+
+    fun removeDevice(data: RoomsData, deviceId: String): RoomsData =
+        data.copy(rooms = data.rooms.map { r -> r.copy(devices = r.devices.filterNot { it.id == deviceId }) })
+
+    /** Moves [deviceId] one place up (-1) or down (+1) in its room (changes the LED addressing). */
+    fun moveDevice(data: RoomsData, deviceId: String, by: Int): RoomsData {
+        val (room, _) = data.findDevice(deviceId) ?: return data
+        val list = room.devices.toMutableList()
+        val i = list.indexOfFirst { it.id == deviceId }
+        val j = (i + by).coerceIn(0, list.size - 1)
+        if (i == j) return data
+        list.add(j, list.removeAt(i))
+        return updateRoom(data, room.id) { it.copy(devices = list) }
+    }
+
+    /**
+     * The device answered `/json/info` with [info]: remember its MAC, LED count, colour channels
+     * and WLED name. Returns [data] itself if nothing changed (so callers can skip saving).
+     */
+    fun updateFromInfo(data: RoomsData, deviceId: String, info: WledInfo): RoomsData {
+        val (_, d) = data.findDevice(deviceId) ?: return data
+        val updated = d.withInfo(info)
+        if (updated == d) return data
+        // a MAC that already belongs to another saved device: keep this one's MAC unknown
+        val mac = updated.mac
+        val clash = mac != null && data.rooms.any { r -> r.devices.any { it.id != deviceId && (it.mac == mac || it.id == mac) } }
+        return updateDevice(data, deviceId) { if (clash) updated.copy(mac = d.mac) else updated }
+    }
+
+    /**
+     * The finder saw devices (MAC to host): saved devices with one of these MACs whose host
+     * differs get the new address (a DHCP change). Returns [data] itself if nothing changed.
+     */
+    fun applyDiscovered(data: RoomsData, hostsByMac: Map<String, String>): RoomsData {
+        var changed = false
+        val rooms = data.rooms.map { r ->
+            r.copy(devices = r.devices.map { d ->
+                val mac = d.mac ?: Mac.normalize(d.id)
+                val host = mac?.let { hostsByMac[it] }
+                if (host != null && !host.equals(d.host, ignoreCase = true) && !d.simulated) {
+                    changed = true
+                    d.copy(host = host)
+                } else d
+            })
+        }
+        return if (changed) data.copy(rooms = rooms) else data
+    }
+
+    private fun RoomDevice.withInfo(info: WledInfo?): RoomDevice {
+        if (info == null) return this
+        return copy(
+            mac = Mac.normalize(info.mac) ?: mac,
+            ledCount = info.leds.count.takeIf { it > 0 } ?: ledCount,
+            rgbw = info.leds.rgbw,
+            wledName = info.name.takeIf { it.isNotBlank() } ?: wledName,
+        )
+    }
+
+    private fun updateRoom(data: RoomsData, roomId: String, f: (Room) -> Room): RoomsData =
+        data.copy(rooms = data.rooms.map { if (it.id == roomId) f(it) else it })
+
+    private fun updateDevice(data: RoomsData, deviceId: String, f: (RoomDevice) -> RoomDevice): RoomsData =
+        data.copy(rooms = data.rooms.map { r -> r.copy(devices = r.devices.map { if (it.id == deviceId) f(it) else it }) })
+}
+
+/**
+ * Migration from the single-device app (one host in the settings, maps and paint keyed by that
+ * host): the host becomes the only device of a first room whose storage key is the host, so the
+ * existing map, photo, 3D map and paint files are used as they are.
+ */
+object RoomsMigration {
+    const val FIRST_ROOM_ID = "1"
+
+    fun fromLegacyHost(host: String?): RoomsData {
+        val h = host?.trim().orEmpty()
+        if (h.isEmpty()) return RoomsData()
+        val room = Room(
+            id = FIRST_ROOM_ID,
+            name = null,
+            devices = listOf(RoomDevice(id = "host-$h", host = h)),
+            storageKey = h,
+        )
+        return RoomsData(rooms = listOf(room), currentRoomId = room.id)
+    }
+}
