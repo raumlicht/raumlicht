@@ -38,6 +38,8 @@ data class VirtualCameraConfig(
     val brightSpots: Boolean = true,
     /** Sensor noise sigma (luma units). */
     val noise: Float = 2.5f,
+    /** LEDs that flicker: each frame they shine at a random 25..100 % of their brightness. */
+    val flicker: Set<Int> = emptySet(),
     /** LED indices hidden from the camera (e.g. behind furniture). */
     val occluded: Set<Int> = emptySet(),
     /** Std deviation of the random per-frame camera shift (hand shake), in pixels. */
@@ -90,7 +92,7 @@ class VirtualCamera(
         val jx = dx ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
         val jy = dy ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
         val img = GrayImage(c.width, c.height)
-        draw(leds, CameraPose(jx, jy, roll), img.data, 1f)
+        draw(leds, CameraPose(jx, jy, roll), img.data, 1f, flickerGains())
         finish(img.data)
         return Rendered(img, jx, jy)
     }
@@ -101,13 +103,28 @@ class VirtualCamera(
      */
     fun renderMoving(leds: LedFrame, poses: List<CameraPose>): GrayImage {
         require(poses.isNotEmpty())
+        return renderMix(poses.map { Triple(leds, it, 1f / poses.size) })
+    }
+
+    /**
+     * Renders an exposure made of [parts] (what the LEDs showed, where the camera pointed, the
+     * fraction of the exposure): motion blur, or LEDs that switched while the frame was exposed.
+     * Sensor noise is added once.
+     */
+    fun renderMix(parts: List<Triple<LedFrame, CameraPose, Float>>): GrayImage {
+        require(parts.isNotEmpty())
         val img = GrayImage(config.width, config.height)
-        for (p in poses) draw(leds, p, img.data, 1f / poses.size)
+        val gains = flickerGains()
+        for ((leds, pose, weight) in parts) draw(leds, pose, img.data, weight, gains)
         finish(img.data)
         return img
     }
 
-    private fun draw(leds: LedFrame, pose: CameraPose, d: FloatArray, weight: Float) {
+    /** This frame's brightness of each flickering LED (one draw per frame). */
+    private fun flickerGains(): Map<Int, Float>? =
+        if (config.flicker.isEmpty()) null else config.flicker.associateWith { 0.25f + 0.75f * random.nextFloat() }
+
+    private fun draw(leds: LedFrame, pose: CameraPose, d: FloatArray, weight: Float, flicker: Map<Int, Float>? = null) {
         val c = config
         val w = c.width
         val h = c.height
@@ -131,7 +148,7 @@ class VirtualCamera(
             val rgb = leds[i]
             val luma = (0.299f * (rgb shr 16 and 0xFF) + 0.587f * (rgb shr 8 and 0xFF) + 0.114f * (rgb and 0xFF)) / 255f
             if (luma <= 0f) continue
-            val peak = weight * luma * c.ledBrightness * (ledGains?.getOrNull(i) ?: 1f)
+            val peak = weight * luma * c.ledBrightness * (ledGains?.getOrNull(i) ?: 1f) * (flicker?.get(i) ?: 1f)
             val (px0, py0) = positions[i]
             val px = cr * (px0 - cx0) - sr * (py0 - cy0) + cx0 + pose.dx
             val py = sr * (px0 - cx0) + cr * (py0 - cy0) + cy0 + pose.dy

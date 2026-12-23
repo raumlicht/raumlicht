@@ -20,6 +20,27 @@ class LedHistory(initial: LedFrame, private val clock: () -> Long, private val k
         while (entries.size > 2 && entries[1].first < now - keepNanos) entries.removeFirst()
     }
 
+    /**
+     * What the LEDs showed during [from]..[to]: each state with the fraction of that time
+     * (one entry if nothing changed).
+     */
+    @Synchronized
+    fun during(from: Long, to: Long): List<Pair<LedFrame, Float>> {
+        if (to <= from) return listOf(at(to) to 1f)
+        val out = ArrayList<Pair<LedFrame, Float>>()
+        var t = from
+        var state = at(from)
+        for ((start, frame) in entries) {
+            if (start <= from) continue
+            if (start >= to) break
+            out += state to (start - t).toFloat() / (to - from)
+            t = start
+            state = frame
+        }
+        out += state to (to - t).toFloat() / (to - from)
+        return out.filter { it.second > 0f }
+    }
+
     /** The LED state at time [timeNanos]. */
     @Synchronized
     fun at(timeNanos: Long): LedFrame = entries.lastOrNull { it.first <= timeNanos }?.second ?: entries.first().second
@@ -29,7 +50,9 @@ class LedHistory(initial: LedFrame, private val clock: () -> Long, private val k
  * Camera frames from a [VirtualCamera], at [fps], showing the LED state from [history] as it was
  * [latencyMillis] before each frame's timestamp (the camera pipeline lag of a real phone).
  * With [motion], the camera follows its pose; frames exposed ([exposureMillis], ending
- * [latencyMillis] before the timestamp) while it moves are blurred.
+ * [latencyMillis] before the timestamp) while it moves are blurred. LEDs that switch during the
+ * exposure show both states, weighted by time. With [reportExposure] the frames carry their
+ * exposure start, as on phones whose camera timestamps can be converted.
  */
 class VirtualFrameSource(
     private val camera: VirtualCamera,
@@ -39,6 +62,7 @@ class VirtualFrameSource(
     private val latencyMillis: Long = 60,
     private val motion: SimulatedMotion? = null,
     private val exposureMillis: Long = 25,
+    private val reportExposure: Boolean = true,
 ) : FrameSource {
     private val periodNanos = 1_000_000_000L / fps
 
@@ -69,7 +93,8 @@ class VirtualFrameSource(
             renderSumMillis += took
             renderMaxMillis = maxOf(renderMaxMillis, took)
         }
-        return CameraFrame(image, slot).also { last = it }
+        val exposureStart = slot - (latencyMillis + exposureMillis) * 1_000_000
+        return CameraFrame(image, slot, if (reportExposure) exposureStart else null).also { last = it }
     }
 
     fun resetStats() = synchronized(this) {
@@ -86,11 +111,24 @@ class VirtualFrameSource(
 
     private fun render(timeNanos: Long): GrayImage {
         val exposed = timeNanos - latencyMillis * 1_000_000
-        val leds = history.at(exposed)
-        val m = motion ?: return camera.render(leds).image
+        val start = exposed - exposureMillis * 1_000_000
+        val states = history.during(start, exposed)
+        val m = motion
+        if (states.size > 1) {
+            // the LEDs switched during the exposure: each state for its share of the time
+            var t = start
+            val parts = states.map { (leds, w) ->
+                val mid = t + (w * (exposed - start) / 2).toLong()
+                t += (w * (exposed - start)).toLong()
+                Triple(leds, m?.pose(mid) ?: CameraPose.ZERO, w)
+            }
+            return camera.renderMix(parts)
+        }
+        val leds = states.first().first
+        m ?: return camera.render(leds).image
         val end = m.pose(exposed)
-        val start = m.pose(exposed - exposureMillis * 1_000_000)
-        val travel = hypot(end.dx - start.dx, end.dy - start.dy) + abs(end.roll - start.roll) * camera.config.height / 2
+        val begin = m.pose(start)
+        val travel = hypot(end.dx - begin.dx, end.dy - begin.dy) + abs(end.roll - begin.roll) * camera.config.height / 2
         val n = ceil(travel / 1.5f).toInt().coerceIn(1, 8)
         if (n == 1) return camera.render(leds, end.dx, end.dy, end.roll).image
         val poses = (0 until n).map { m.pose(exposed - exposureMillis * 1_000_000 * (n - 1 - it) / (n - 1)) }
