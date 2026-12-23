@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 class DemoCamera(
     device: SimulatedWledDevice,
     scope: CoroutineScope,
-    config: VirtualCameraConfig = VirtualCameraConfig(jitterPx = 0.3f, noise = 3f),
+    config: VirtualCameraConfig = VirtualCameraConfig(jitterPx = 0.3f, noise = 3f, fastNoise = true),
     latencyMillis: Long = 80,
     /** Simulated hand motion (none by default; [SimulatedMotion.shake] to try the re-takes). */
     val motion: SimulatedMotion = SimulatedMotion(),
@@ -36,8 +36,22 @@ class DemoCamera(
 
     val source: FrameSource = virtual
 
-    /** What the camera sees right now. */
-    fun previewFrame(): CameraFrame = virtual.current()
+    /**
+     * What the camera sees right now: the capture's latest frame while it runs (rendering a
+     * second one at the same time would only slow the capture down), else a fresh one.
+     */
+    fun previewFrame(): CameraFrame {
+        val last = virtual.last
+        return if (last != null && clock() - last.timestampNanos < 200_000_000) last else virtual.current()
+    }
+
+    fun resetDiagnostics() = virtual.resetStats()
+
+    /** Demo lines for the calibration details. */
+    fun diagnostics(): String = if (virtual.renderCount == 0) "Demo: virtual camera, simulated gyro"
+    else "Demo: virtual camera render avg %.0f ms, max %.0f ms (%d frames); simulated gyro".format(
+        virtual.renderSumMillis / virtual.renderCount, virtual.renderMaxMillis, virtual.renderCount,
+    )
 
     fun close() {
         job.cancel()

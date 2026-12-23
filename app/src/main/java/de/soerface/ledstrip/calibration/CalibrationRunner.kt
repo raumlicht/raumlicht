@@ -6,12 +6,20 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** A camera frame, downscaled and upright, with the time it was taken ([System.nanoTime] base). */
-class CameraFrame(val image: GrayImage, val timestampNanos: Long)
+/**
+ * A camera frame, downscaled and upright. [timestampNanos]: when it arrived ([System.nanoTime]
+ * base); [exposureNanos]: when its exposure started, on the same base, if the camera's sensor
+ * timestamps could be converted (see CameraCapture), else null.
+ */
+class CameraFrame(val image: GrayImage, val timestampNanos: Long, val exposureNanos: Long? = null)
+
+/** The camera delivered no frame for [CalibrationRunner.FRAME_TIMEOUT_MILLIS]. */
+class NoCameraFramesException : Exception("The camera stopped delivering pictures. Try again.")
 
 /** Where the calibration gets its camera frames from: the real camera or the virtual one. */
 fun interface FrameSource {
@@ -81,6 +89,15 @@ class CalibrationRunner(
     val patterns = CalibrationPatterns(output.ledCount, config.ledLevel, config.refineEvery)
     val totalFrames: Int get() = patterns.steps.size
 
+    /** Where the time went (diagnostics), filled by [capture]. */
+    val timings = CaptureTimings(motionConfig.retakeSpeed)
+
+    /** [FrameSource.frameAfter], bounded: a camera that stopped delivering ends the capture. */
+    private suspend fun frameAfter(timeNanos: Long): CameraFrame =
+        withTimeoutOrNull(FRAME_TIMEOUT_MILLIS) { source.frameAfter(timeNanos) } ?: throw NoCameraFramesException()
+
+    private fun ms(fromNanos: Long, toNanos: Long): Double = (toNanos - fromNanos) / 1e6
+
     suspend fun capture(onProgress: (CaptureProgress) -> Unit = {}): CaptureOutcome {
         val result = LinkedHashMap<PatternStep, GrayImage>()
         var reference: GrayImage? = null
@@ -92,34 +109,45 @@ class CalibrationRunner(
         onProgress(CaptureProgress(0, totalFrames, null))
         patterns.steps.forEachIndexed { k, step ->
             var firstFailure: Long? = null
+            val stepStart = clock()
             while (true) {
                 val shownAt = clock()
+                if (firstFailure != null && shownAt > firstFailure!! + motionConfig.maxRetakeMillis * 1_000_000) {
+                    // steady again in between, but every attempt was blurred: give up
+                    return CaptureOutcome.Aborted(MotionAbort.SHAKING, MOVED_TOO_MUCH, k, retakes)
+                }
                 output.show(patterns.frame(step))
                 delay(config.settleMillis)
-                var frame = source.frameAfter(shownAt + config.settleMillis * 1_000_000)
-                repeat(config.skipFrames) { frame = source.frameAfter(frame.timestampNanos + 1) }
+                var frame = frameAfter(shownAt + config.settleMillis * 1_000_000)
+                repeat(config.skipFrames) { frame = frameAfter(frame.timestampNanos + 1) }
+                val gotFrame = clock()
                 // If the frame still shows the previous pattern (WLED or the network were slow),
                 // wait for further frames, up to settleExtensionMillis.
                 val deadline = frame.timestampNanos + config.settleExtensionMillis * 1_000_000
-                while (frame.timestampNanos < deadline) {
-                    val changed = when {
+                var changed = false
+                while (true) {
+                    changed = when {
                         step == PatternStep.AllOff -> reference?.let { LedMask.of(it, frame.image) } != null
                         ledMask != null && previous != null -> ledMask!!.changed(previous!!, frame.image)
                         else -> true
                     }
-                    if (changed) break
-                    frame = source.frameAfter(frame.timestampNanos + 1)
+                    if (changed || frame.timestampNanos >= deadline) break
+                    frame = frameAfter(frame.timestampNanos + 1)
                 }
+                val staleDone = clock()
                 // the next camera frame shows the same pattern: how far did the image move?
-                val next = source.frameAfter(frame.timestampNanos + 1)
+                val next = frameAfter(frame.timestampNanos + 1)
                 val imageSpeed = imageSpeed(frame, next)
                 val gyroSpeed = motion?.takeIf { it.available }?.let { m ->
-                    val from = frame.timestampNanos - motionConfig.exposureWindowMillis * 1_000_000
-                    m.pathPx(from, next.timestampNanos) / ((next.timestampNanos - from) / 1e9f)
+                    // over the exposure if the camera tells when that was, else a window before arrival
+                    val from = frame.exposureNanos?.let { it - EXPOSURE_MARGIN_NANOS } ?: (frame.timestampNanos - motionConfig.exposureWindowMillis * 1_000_000)
+                    val to = next.exposureNanos ?: next.timestampNanos
+                    if (to > from) m.pathPx(from, to) / ((to - from) / 1e9f) else 0f
                 }
-                val shaky = (gyroSpeed ?: 0f) > motionConfig.retakeSpeed || (imageSpeed ?: 0f) > motionConfig.retakeSpeed
+                val gyroShaky = (gyroSpeed ?: 0f) > motionConfig.retakeSpeed
+                val imageShaky = (imageSpeed ?: 0f) > motionConfig.retakeSpeed
 
-                if (!shaky) {
+                if (!gyroShaky && !imageShaky) {
                     val image = frame.image
                     val ref = reference
                     val shift = if (ref == null) {
@@ -140,12 +168,23 @@ class CalibrationRunner(
                     if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image) }
                     previous = image
                     lastShift = shift
+                    if (!changed && k > 0) timings.staleTimeouts++
+                    gyroSpeed?.let { timings.addGyroSpeed(it) }
+                    timings.addStep(
+                        waitMs = ms(shownAt, gotFrame),
+                        staleMs = ms(gotFrame, staleDone),
+                        retakeMs = ms(stepStart, shownAt),
+                        processMs = ms(staleDone, clock()),
+                    )
                     onProgress(CaptureProgress(k + 1, totalFrames, shift, retakes, false, imageSpeed))
                     break
                 }
 
                 // blurred by motion: wait until steady, then show the same pattern again
                 retakes++
+                timings.retakes = retakes
+                if (gyroShaky) timings.retakesByGyro++
+                if (imageShaky) timings.retakesByImage++
                 val failedAt = firstFailure ?: frame.timestampNanos.also { firstFailure = it }
                 onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, true, imageSpeed))
                 if (!waitUntilSteady(failedAt + motionConfig.maxRetakeMillis * 1_000_000)) {
@@ -177,9 +216,9 @@ class CalibrationRunner(
     private suspend fun waitUntilSteady(deadlineNanos: Long): Boolean {
         val c = motionConfig
         var steadySince: Long? = null
-        var prev = source.frameAfter(clock())
+        var prev = frameAfter(clock())
         while (true) {
-            val cur = source.frameAfter(prev.timestampNanos + 1)
+            val cur = frameAfter(prev.timestampNanos + 1)
             val t = cur.timestampNanos
             val gyro = motion?.takeIf { it.available }
             val window = 100_000_000L
@@ -252,5 +291,9 @@ class CalibrationRunner(
     companion object {
         const val MOVED_TOO_MUCH = "The phone moved too much. Prop it up or hold it steadier, then try again."
         private const val IMAGE_SPEED_MIN_SCORE = 0.4f
+        /** Longest wait for a single camera frame. */
+        const val FRAME_TIMEOUT_MILLIS = 3_000L
+        /** Gyro window starts this long before the exposure (sensor/camera clock jitter). */
+        private const val EXPOSURE_MARGIN_NANOS = 20_000_000L
     }
 }

@@ -33,6 +33,9 @@ class MotionSensor(context: Context, private val monitor: MotionMonitor) : Senso
         }
     }
 
+    /** The sensor in use, for diagnostics. */
+    fun describe(): String = sensor?.let { "${kind.name.lowercase()} \"${it.name}\" (${it.vendor})" } ?: "no motion sensor"
+
     private var lastTime = 0L
     private var lastQ: FloatArray? = null
     private var gravity: FloatArray? = null

@@ -42,6 +42,18 @@ class VirtualFrameSource(
 ) : FrameSource {
     private val periodNanos = 1_000_000_000L / fps
 
+    /** The last frame rendered for [frameAfter] (the demo preview shows it instead of rendering again). */
+    @Volatile var last: CameraFrame? = null
+        private set
+
+    /** Render time per frame (diagnostics), in ms. */
+    @Volatile var renderCount = 0
+        private set
+    @Volatile var renderSumMillis = 0.0
+        private set
+    @Volatile var renderMaxMillis = 0.0
+        private set
+
     override suspend fun frameAfter(timeNanos: Long): CameraFrame {
         // like a real camera, the frame cannot be from the past: if the caller is late, it gets
         // the next frame from now on
@@ -49,7 +61,21 @@ class VirtualFrameSource(
         val slot = Math.floorDiv(from + periodNanos - 1, periodNanos) * periodNanos
         val wait = slot - clock()
         if (wait > 0) delay((wait + 999_999) / 1_000_000)
-        return CameraFrame(render(slot), slot)
+        val started = System.nanoTime()
+        val image = render(slot)
+        val took = (System.nanoTime() - started) / 1e6
+        synchronized(this) {
+            renderCount++
+            renderSumMillis += took
+            renderMaxMillis = maxOf(renderMaxMillis, took)
+        }
+        return CameraFrame(image, slot).also { last = it }
+    }
+
+    fun resetStats() = synchronized(this) {
+        renderCount = 0
+        renderSumMillis = 0.0
+        renderMaxMillis = 0.0
     }
 
     /** A frame of what the camera sees right now (for a live preview). */

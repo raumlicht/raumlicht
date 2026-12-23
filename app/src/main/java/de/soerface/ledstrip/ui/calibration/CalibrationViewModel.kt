@@ -49,6 +49,8 @@ data class CalibrationUiState(
     val aborted: String? = null,
     val result: CalibrationResult? = null,
     val error: String? = null,
+    /** Diagnostics of the last capture (timings, sensors), shown under "Details". */
+    val details: String? = null,
 )
 
 /** The three-step calibration flow: frame the strip, capture the patterns, check and save. */
@@ -100,6 +102,7 @@ class CalibrationViewModel : ViewModel() {
         prepare: suspend () -> Unit = {},
         onCaptured: () -> Unit = {},
         finish: () -> Unit = {},
+        diagnostics: () -> String = { "" },
     ) {
         if (job?.isActive == true) return
         output = out
@@ -121,26 +124,36 @@ class CalibrationViewModel : ViewModel() {
                 }
                 when (outcome) {
                     is CaptureOutcome.Aborted -> {
-                        _state.update { it.copy(aborted = outcome.message, holdStill = false) }
+                        _state.update { it.copy(aborted = outcome.message, holdStill = false, details = details(runner, diagnostics)) }
                         showFramingFrame(out)
                     }
                     is CaptureOutcome.Completed -> {
-                        _state.update { it.copy(captured = true, analysing = true, holdStill = false, reference = outcome.reference) }
+                        val details = details(runner, diagnostics)
+                        _state.update { it.copy(captured = true, analysing = true, holdStill = false, reference = outcome.reference, details = details) }
                         onCaptured()
                         showFramingFrame(out)
+                        val decodeStart = System.nanoTime()
                         val result = withContext(Dispatchers.Default) { runner.decode(outcome.captures, System.currentTimeMillis()) }
-                        _state.update { it.copy(step = CalibrationStep.CHECK, result = result, error = null, analysing = false) }
+                        val decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
+                        _state.update {
+                            it.copy(step = CalibrationStep.CHECK, result = result, error = null, analysing = false, details = "$details\nAnalysis $decodeMs ms")
+                        }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false) }
+                _state.update {
+                    it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false, details = details(runner, diagnostics))
+                }
             } finally {
                 finish()
             }
         }
     }
+
+    private fun details(runner: CalibrationRunner, diagnostics: () -> String): String =
+        listOf(runner.timings.summary(), runCatching(diagnostics).getOrDefault("")).filter { it.isNotBlank() }.joinToString("\n")
 
     private suspend fun showFramingFrame(out: LedOutput) {
         val level = config.ledLevel

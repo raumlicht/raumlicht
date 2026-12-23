@@ -15,6 +15,12 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -120,7 +126,12 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             state = state,
             demo = true,
             onBack = back,
-            onStart = { output?.let { vm.start(it, demo.source, demo.monitor) } },
+            onStart = {
+                output?.let {
+                    demo.resetDiagnostics()
+                    vm.start(it, demo.source, demo.monitor, diagnostics = demo::diagnostics)
+                }
+            },
             onRetry = vm::retry,
             onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
             onShake = demo::shake,
@@ -180,9 +191,17 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                     output?.let {
                         vm.start(
                             it, capture.source, monitor,
-                            prepare = { capture.lock() },
+                            prepare = {
+                                capture.lock()
+                                capture.resetDiagnostics()
+                            },
                             onCaptured = { capture.unbind() },
                             finish = { capture.unlock() },
+                            diagnostics = {
+                                "${capture.diagnostics()}\nMotion: ${sensor.describe()}, %.1f px per degree".format(
+                                    monitor.pxPerRad * (Math.PI / 180).toFloat(),
+                                )
+                            },
                         )
                     }
                 },
@@ -333,7 +352,10 @@ private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> 
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
+            state.details?.let { d -> DetailsToggle(d) }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             StabilityChip(state.stability, onShake)
             Spacer(Modifier.weight(1f))
@@ -349,6 +371,7 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Capture stopped", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
             Text(aborted, style = MaterialTheme.typography.bodyMedium)
+            state.details?.let { DetailsToggle(it) }
             Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Retry") }
         }
         return
@@ -437,6 +460,31 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Retry") }
             Button(onClick = { map?.let(onSave) }, enabled = map != null, modifier = Modifier.weight(1f)) { Text("Save map") }
+        }
+        state.details?.let { DetailsToggle(it) }
+    }
+}
+
+/** A collapsed "Details" line with the capture diagnostics (timings, sensors) under it. */
+@Composable
+private fun DetailsToggle(details: String) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        Text(
+            if (open) "Hide details" else "Details",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clickable { open = !open }.padding(vertical = 4.dp),
+        )
+        if (open) {
+            SelectionContainer {
+                Text(
+                    details,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                )
+            }
         }
     }
 }
