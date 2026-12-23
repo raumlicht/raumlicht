@@ -120,7 +120,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             onBack = back,
             onStart = { output?.let { vm.start(it, demo.source) } },
             onRetry = vm::retry,
-            onSave = { map -> deviceViewModel.saveMap(map); onDone() },
+            onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
             camera = {
                 preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             },
@@ -155,7 +155,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                     output?.let { vm.start(it, capture.source, prepare = { capture.lock() }, finish = { capture.unlock() }) }
                 },
                 onRetry = vm::retry,
-                onSave = { map -> deviceViewModel.saveMap(map); onDone() },
+                onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
                 camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
             )
         }

@@ -47,7 +47,7 @@ import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.sim.VirtualLayout
 
 @Composable
-fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () -> Unit) {
+fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () -> Unit, backLabel: String = "Disconnect") {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
@@ -58,6 +58,7 @@ fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () ->
         onToggle = viewModel::setOn,
         onPattern = viewModel::setPattern,
         onCalibrate = onCalibrate,
+        backLabel = backLabel,
     )
 }
 
@@ -70,13 +71,14 @@ fun TestScreen(
     onToggle: (Boolean) -> Unit,
     onPattern: (TestPattern?) -> Unit,
     onCalibrate: () -> Unit,
+    backLabel: String = "Disconnect",
 ) {
     val session = state.session
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(session?.info?.name?.ifEmpty { null } ?: "LED test") },
-                actions = { TextButton(onClick = onBack) { Text("Disconnect") } },
+                actions = { TextButton(onClick = onBack) { Text(backLabel) } },
             )
         },
     ) { padding ->

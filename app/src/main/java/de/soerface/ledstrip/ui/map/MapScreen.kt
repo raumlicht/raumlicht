@@ -1,0 +1,555 @@
+package de.soerface.ledstrip.ui.map
+
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.soerface.ledstrip.calibration.LedMap
+import de.soerface.ledstrip.map.MapGeometry
+import de.soerface.ledstrip.map.MapPainter
+import de.soerface.ledstrip.map.PaintTool
+import de.soerface.ledstrip.map.Viewport
+import de.soerface.ledstrip.ui.DeviceUiState
+import de.soerface.ledstrip.ui.DeviceViewModel
+import de.soerface.ledstrip.ui.Palette
+import de.soerface.ledstrip.ui.PaintUiState
+import de.soerface.ledstrip.ui.test.TestPattern
+import de.soerface.ledstrip.ui.test.TestPatterns
+import de.soerface.ledstrip.ui.theme.Amber
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** Touch input of the map, in map coordinates (see [MapGeometry]). */
+interface MapInput {
+    fun brush(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float)
+    fun tap(x: Float, y: Float, hitRadius: Float)
+    fun rangeTap(x: Float, y: Float, hitRadius: Float)
+    fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float)
+    fun lightEnd()
+}
+
+@Composable
+fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: () -> Unit, onTests: () -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val paint by viewModel.paint.collectAsStateWithLifecycle()
+    val geometry by viewModel.geometry.collectAsStateWithLifecycle()
+    val colors by viewModel.mapColors.collectAsStateWithLifecycle()
+    val preview by viewModel.preview.collectAsStateWithLifecycle()
+    BackHandler(onBack = onDisconnect)
+    val input = remember(viewModel) {
+        object : MapInput {
+            override fun brush(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) = viewModel.brush(x0, y0, x1, y1, radius)
+            override fun tap(x: Float, y: Float, hitRadius: Float) = viewModel.tap(x, y, hitRadius)
+            override fun rangeTap(x: Float, y: Float, hitRadius: Float) = viewModel.rangeTap(x, y, hitRadius)
+            override fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) = viewModel.light(x0, y0, x1, y1, radius)
+            override fun lightEnd() = viewModel.lightEnd()
+        }
+    }
+    val map = state.ledMap ?: return
+    val g = geometry ?: return
+    // while a test pattern runs the map shows its live colours, otherwise the painted state
+    val shown: IntArray? = if (state.pattern != null) preview?.toIntArray() else colors
+    MapScreen(
+        state = state,
+        map = map,
+        geometry = g,
+        paint = paint,
+        colors = shown,
+        input = input,
+        onTool = viewModel::setTool,
+        onColor = viewModel::setColor,
+        onHue = viewModel::setHue,
+        onBrightness = viewModel::setBrightness,
+        onShowPhoto = viewModel::setShowPhoto,
+        onFill = viewModel::fillAll,
+        onClear = viewModel::clearAll,
+        onPattern = viewModel::setPattern,
+        onShowPainting = viewModel::showPainting,
+        onPower = viewModel::setOn,
+        onCalibrate = onCalibrate,
+        onTests = onTests,
+        onDisconnect = onDisconnect,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MapScreen(
+    state: DeviceUiState,
+    map: LedMap,
+    geometry: MapGeometry,
+    paint: PaintUiState,
+    colors: IntArray?,
+    input: MapInput,
+    onTool: (PaintTool) -> Unit,
+    onColor: (Int) -> Unit,
+    onHue: (Float) -> Unit,
+    onBrightness: (Float) -> Unit,
+    onShowPhoto: (Boolean) -> Unit,
+    onFill: () -> Unit,
+    onClear: () -> Unit,
+    onPattern: (TestPattern?) -> Unit,
+    onShowPainting: () -> Unit,
+    onPower: (Boolean) -> Unit,
+    onCalibrate: () -> Unit,
+    onTests: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val session = state.session
+    var menu by remember { mutableStateOf(false) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(session?.info?.name?.ifEmpty { null } ?: "LED map", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${map.ledCount} LEDs · ${map.foundCount} seen" + if (session?.demo == true) " · demo" else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                actions = {
+                    Box {
+                        TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 22.sp) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            Text(
+                                "Test patterns",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                            listOf(TestPattern.RAINBOW, TestPattern.CHASE, TestPattern.WHITE).forEach { p ->
+                                DropdownMenuItem(
+                                    text = { Text(p.label + if (state.pattern == p) "  ✓" else "") },
+                                    onClick = { menu = false; onPattern(p) },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Hand back to WLED") },
+                                onClick = { menu = false; onPattern(null) },
+                            )
+                            HorizontalDivider()
+                            if (session?.on != null) {
+                                DropdownMenuItem(
+                                    text = { Text(if (session.on) "Switch WLED off" else "Switch WLED on") },
+                                    onClick = { menu = false; onPower(!session.on) },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (paint.showPhoto) "Hide photo" else "Show photo") },
+                                onClick = { menu = false; onShowPhoto(!paint.showPhoto) },
+                            )
+                            DropdownMenuItem(text = { Text("Device & tests") }, onClick = { menu = false; onTests() })
+                            DropdownMenuItem(text = { Text("Recalibrate") }, onClick = { menu = false; onCalibrate() })
+                            DropdownMenuItem(text = { Text("Disconnect") }, onClick = { menu = false; onDisconnect() })
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                InteractiveMap(
+                    geometry = geometry,
+                    photo = state.mapPhoto.takeIf { paint.showPhoto },
+                    colors = colors,
+                    tool = paint.tool,
+                    rangeStart = paint.rangeStart,
+                    brightness = paint.brightness,
+                    input = input,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                state.pattern?.let { p ->
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp)) {
+                            Text("${p.label} running", style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = onShowPainting) { Text("Stop") }
+                        }
+                    }
+                }
+                if (state.mapPhoto != null) {
+                    FilterChip(
+                        selected = paint.showPhoto,
+                        onClick = { onShowPhoto(!paint.showPhoto) },
+                        label = { Text("Photo") },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                    )
+                }
+            }
+
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                PaintTool.entries.forEachIndexed { i, t ->
+                    SegmentedButton(
+                        selected = paint.tool == t,
+                        onClick = { onTool(t) },
+                        shape = SegmentedButtonDefaults.itemShape(i, PaintTool.entries.size),
+                        icon = {},
+                        label = { Text(t.label) },
+                    )
+                }
+            }
+            Text(
+                hint(paint, map),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ColorRow(paint, onColor, onHue)
+            if (paint.customSelected) HueSlider(paint.hue, onHue)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Brightness", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp))
+                Slider(
+                    value = paint.brightness,
+                    onValueChange = onBrightness,
+                    valueRange = 0.05f..1f,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${(paint.brightness * 100).roundToInt()} %",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.width(44.dp).padding(start = 8.dp),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                OutlinedButton(onClick = onFill, modifier = Modifier.weight(1f)) { Text("Fill all") }
+                OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("Clear all") }
+                OutlinedButton(onClick = onCalibrate, modifier = Modifier.weight(1f)) { Text("Recalibrate", maxLines = 1) }
+            }
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+private fun hint(paint: PaintUiState, map: LedMap): String = when (paint.tool) {
+    PaintTool.BRUSH -> "Drag over the LEDs to paint them. Two fingers zoom and move the map."
+    PaintTool.TAP -> "Tap an LED to switch it on or off."
+    PaintTool.RANGE -> paint.rangeStart?.let { "LED ${it + 1} of ${map.ledCount} selected. Now tap the last LED of the range." }
+        ?: "Tap the first LED, then the last: everything between them along the strip is filled."
+    PaintTool.LIGHT -> "Swipe over the strip: the LEDs under your finger light up and fade out behind it. Nothing is painted."
+}
+
+private fun ledColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
+
+@Composable
+private fun ColorRow(paint: PaintUiState, onColor: (Int) -> Unit, onHue: (Float) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Palette.colors.forEach { c ->
+            Swatch(selected = !paint.customSelected && paint.color == c, onClick = { onColor(c) }) {
+                Box(Modifier.fillMaxSize().background(ledColor(c), CircleShape))
+            }
+        }
+        Swatch(selected = paint.customSelected, onClick = { onHue(paint.hue) }) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.sweepGradient((0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) }),
+                    CircleShape,
+                ),
+            )
+        }
+        Swatch(selected = !paint.customSelected && paint.color == Palette.OFF, onClick = { onColor(Palette.OFF) }) {
+            // eraser: an off LED with a slash
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(Color(0xFF2A2A2F))
+                drawCircle(Color(0xFF6A665F), style = Stroke(1.5.dp.toPx()))
+                val d = size.minDimension * 0.28f
+                drawLine(Color(0xFFB4AFA8), Offset(center.x - d, center.y + d), Offset(center.x + d, center.y - d), 2.dp.toPx())
+            }
+        }
+    }
+}
+
+@Composable
+private fun Swatch(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .border(2.dp, if (selected) Amber else Color.Transparent, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(5.dp)
+            .clip(CircleShape),
+    ) { content() }
+}
+
+@Composable
+private fun HueSlider(hue: Float, onHue: (Float) -> Unit) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Brush.horizontalGradient((0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) })),
+        )
+        Slider(
+            value = hue,
+            onValueChange = onHue,
+            valueRange = 0f..360f,
+            colors = SliderDefaults.colors(
+                thumbColor = ledColor(TestPatterns.hsv(hue, 1f, 1f)),
+                activeTrackColor = Color.Transparent,
+                inactiveTrackColor = Color.Transparent,
+            ),
+        )
+    }
+}
+
+/**
+ * The map: reference photo (dimmed), LEDs with their colour and glow, and touch input for the
+ * tools; two fingers zoom and pan.
+ */
+@Composable
+fun InteractiveMap(
+    geometry: MapGeometry,
+    photo: Bitmap?,
+    colors: IntArray?,
+    tool: PaintTool,
+    rangeStart: Int?,
+    brightness: Float,
+    input: MapInput,
+    modifier: Modifier = Modifier,
+) {
+    var viewport by remember(geometry) { mutableStateOf<Viewport?>(null) }
+    var finger by remember { mutableStateOf<Offset?>(null) }
+    val image: ImageBitmap? = remember(photo) { photo?.asImageBitmap() }
+    val currentTool by rememberUpdatedState(tool)
+    val currentInput by rememberUpdatedState(input)
+    val currentGeometry by rememberUpdatedState(geometry)
+
+    Box(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0A0A0C))
+            .onSizeChanged { s ->
+                val w = s.width.toFloat()
+                val h = s.height.toFloat()
+                viewport = viewport?.withView(w, h) ?: Viewport(geometry.bounds, w, h)
+            }
+            .pointerInput(geometry) {
+                fun vp() = viewport
+                fun radii(v: Viewport): Triple<Float, Float, Float> {
+                    val spacingPx = currentGeometry.spacing * v.scale
+                    val brush = max(1.5f * spacingPx, 12.dp.toPx())
+                    val light = max(2.2f * spacingPx, 32.dp.toPx())
+                    val hit = max(1.0f * spacingPx, 22.dp.toPx())
+                    return Triple(v.toMapDistance(brush), v.toMapDistance(light), v.toMapDistance(hit))
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val t = currentTool
+                    var transform = false
+                    var moved = false
+                    var last = down.position
+                    fun stroke(a: Offset, b: Offset) {
+                        val v = vp() ?: return
+                        val (brushR, lightR, _) = radii(v)
+                        val x0 = v.toMapX(a.x)
+                        val y0 = v.toMapY(a.y)
+                        val x1 = v.toMapX(b.x)
+                        val y1 = v.toMapY(b.y)
+                        when (t) {
+                            PaintTool.BRUSH -> currentInput.brush(x0, y0, x1, y1, brushR)
+                            PaintTool.LIGHT -> currentInput.light(x0, y0, x1, y1, lightR)
+                            else -> {}
+                        }
+                    }
+                    finger = down.position
+                    stroke(last, last)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed == 0) break
+                        if (pressed >= 2 || transform) {
+                            if (!transform) {
+                                transform = true
+                                finger = null
+                                if (t == PaintTool.LIGHT) currentInput.lightEnd()
+                            }
+                            if (pressed >= 2) {
+                                val zoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val c = event.calculateCentroid()
+                                viewport = viewport?.zoomedBy(zoom, c.x, c.y)?.pannedBy(pan.x, pan.y)
+                            }
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            continue
+                        }
+                        val change = event.changes.first { it.pressed }
+                        val pos = change.position
+                        if ((pos - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                        if (pos != last) stroke(last, pos)
+                        last = pos
+                        finger = pos
+                        change.consume()
+                    }
+                    finger = null
+                    if (t == PaintTool.LIGHT) currentInput.lightEnd()
+                    if (!transform && !moved) {
+                        val v = vp()
+                        if (v != null) {
+                            val hit = radii(v).third
+                            val x = v.toMapX(down.position.x)
+                            val y = v.toMapY(down.position.y)
+                            when (t) {
+                                PaintTool.TAP -> currentInput.tap(x, y, hit)
+                                PaintTool.RANGE -> currentInput.rangeTap(x, y, hit)
+                                else -> {}
+                            }
+                        }
+                    }
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val v = viewport ?: return@Canvas
+            if (image != null) {
+                drawImage(
+                    image,
+                    dstOffset = IntOffset(v.toScreenX(0f).roundToInt(), v.toScreenY(0f).roundToInt()),
+                    dstSize = IntSize(
+                        (geometry.imageWidth * v.scale).roundToInt().coerceAtLeast(1),
+                        (geometry.imageHeight * v.scale).roundToInt().coerceAtLeast(1),
+                    ),
+                    alpha = 0.32f,
+                )
+            }
+            drawLeds(geometry, v, colors, brightness)
+            rangeStart?.takeIf { it < geometry.size }?.let { i ->
+                val r = ledRadius(geometry, v)
+                drawCircle(Amber, radius = r * 2f, center = Offset(v.toScreenX(geometry.xs[i]), v.toScreenY(geometry.ys[i])), style = Stroke(2.dp.toPx()))
+            }
+            finger?.let { f ->
+                if (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT) {
+                    val spacingPx = geometry.spacing * v.scale
+                    val r = if (tool == PaintTool.BRUSH) max(1.5f * spacingPx, 12.dp.toPx()) else max(2.2f * spacingPx, 32.dp.toPx())
+                    drawCircle(Color.White.copy(alpha = 0.25f), radius = r, center = f, style = Stroke(1.dp.toPx()))
+                }
+            }
+        }
+        if (viewport?.isFitted == false) {
+            FilterChip(
+                selected = false,
+                onClick = { viewport = viewport?.let { Viewport(geometry.bounds, it.viewWidth, it.viewHeight) } },
+                label = { Text("Fit") },
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            )
+        }
+    }
+}
+
+private fun DrawScope.ledRadius(geometry: MapGeometry, v: Viewport): Float =
+    (geometry.spacing * v.scale * 0.32f).coerceIn(2.5.dp.toPx(), 14.dp.toPx())
+
+private fun DrawScope.drawLeds(geometry: MapGeometry, v: Viewport, colors: IntArray?, brightness: Float) {
+    val r = ledRadius(geometry, v)
+    val glowR = r * 3.2f
+    val glowAlpha = 0.25f + 0.4f * brightness
+    val stroke = Stroke(1.5.dp.toPx())
+    val off = Color(0xFF34343A)
+    val offRing = Color(0xFF6A665F)
+    // glows first (additive), then the LEDs on top
+    for (i in 0 until geometry.size) {
+        val rgb = colors?.getOrNull(i) ?: 0
+        if (rgb == 0) continue
+        val c = Offset(v.toScreenX(geometry.xs[i]), v.toScreenY(geometry.ys[i]))
+        val color = ledColor(rgb)
+        drawCircle(
+            Brush.radialGradient(listOf(color.copy(alpha = glowAlpha), color.copy(alpha = 0f)), center = c, radius = glowR),
+            radius = glowR,
+            center = c,
+            blendMode = BlendMode.Plus,
+        )
+    }
+    for (i in 0 until geometry.size) {
+        val rgb = colors?.getOrNull(i) ?: 0
+        val c = Offset(v.toScreenX(geometry.xs[i]), v.toScreenY(geometry.ys[i]))
+        if (geometry.estimated[i]) {
+            // not seen by the camera: a ring
+            drawCircle(if (rgb != 0) ledColor(rgb) else offRing, radius = r, center = c, style = stroke)
+        } else if (rgb == 0) {
+            drawCircle(off, radius = r * 0.8f, center = c)
+        } else {
+            drawCircle(ledColor(rgb), radius = r, center = c)
+            drawCircle(ledColor(MapPainter.blend(rgb, 0xFFFFFF, 0.55f)), radius = r * 0.45f, center = c)
+        }
+    }
+}

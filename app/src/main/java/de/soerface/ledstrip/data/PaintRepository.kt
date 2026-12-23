@@ -1,0 +1,46 @@
+package de.soerface.ledstrip.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/** What the user painted on a device's map, and the map screen's settings. */
+@Serializable
+data class SavedPaint(
+    /** `0xRRGGBB` per LED, 0 = off. */
+    val colors: List<Int>,
+    val brightness: Float = 1f,
+    val tool: String? = null,
+    val color: Int? = null,
+    val hue: Float? = null,
+    val customSelected: Boolean = false,
+    val showPhoto: Boolean = true,
+)
+
+/** Painted states, one JSON file per device (same keys as [LedMapRepository]). */
+class PaintRepository(context: Context) {
+    private val dir = File(context.filesDir, "paint")
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun file(key: String) = File(dir, LedMapRepository.fileName(key) + ".json")
+
+    suspend fun load(key: String): SavedPaint? = withContext(Dispatchers.IO) {
+        val f = file(key)
+        if (!f.exists()) return@withContext null
+        try {
+            json.decodeFromString(SavedPaint.serializer(), f.readText())
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    suspend fun save(key: String, paint: SavedPaint) = withContext(Dispatchers.IO) {
+        dir.mkdirs()
+        val tmp = File(dir, "${file(key).name}.tmp")
+        tmp.writeText(json.encodeToString(SavedPaint.serializer(), paint))
+        tmp.renameTo(file(key))
+    }
+}

@@ -1,10 +1,18 @@
 package de.soerface.ledstrip.ui
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import de.soerface.ledstrip.calibration.GrayImage
 import de.soerface.ledstrip.calibration.LedMap
 import de.soerface.ledstrip.data.LedMapRepository
+import de.soerface.ledstrip.data.PaintRepository
+import de.soerface.ledstrip.data.SavedPaint
+import de.soerface.ledstrip.map.MapGeometry
+import de.soerface.ledstrip.map.MapPainter
+import de.soerface.ledstrip.map.PaintSession
+import de.soerface.ledstrip.map.PaintTool
 import de.soerface.ledstrip.data.SettingsRepository
 import de.soerface.ledstrip.ui.test.TestPattern
 import de.soerface.ledstrip.ui.test.TestPatterns
@@ -15,8 +23,11 @@ import de.soerface.ledstrip.wled.WledDevice
 import de.soerface.ledstrip.wled.WledInfo
 import de.soerface.ledstrip.wled.sim.SimulatedWledDevice
 import de.soerface.ledstrip.wled.sim.VirtualLayout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -52,7 +63,37 @@ data class DeviceUiState(
     val pattern: TestPattern? = null,
     /** The calibrated LED map of the connected device, if there is one. */
     val ledMap: LedMap? = null,
+    /** The calibration's reference photo (grayscale), if saved with the map. */
+    val mapPhoto: Bitmap? = null,
 )
+
+/** Settings and transient state of the map screen. */
+data class PaintUiState(
+    val tool: PaintTool = PaintTool.BRUSH,
+    /** Colour to paint with, `0xRRGGBB`; 0 is the eraser. */
+    val color: Int = Palette.WARM_WHITE,
+    /** True if [color] comes from the hue slider. */
+    val customSelected: Boolean = false,
+    val hue: Float = 200f,
+    /** Global brightness 0..1, applied when sending. */
+    val brightness: Float = 0.7f,
+    val showPhoto: Boolean = true,
+    /** Range tool: first LED selected, waiting for the second tap. */
+    val rangeStart: Int? = null,
+)
+
+/** The colour row of the map screen. */
+object Palette {
+    const val WARM_WHITE = 0xFFB060
+    const val AMBER = 0xFF8C10
+    const val RED = 0xFF0000
+    const val GREEN = 0x00FF20
+    const val BLUE = 0x0030FF
+    const val VIOLET = 0x9000FF
+    const val OFF = 0
+
+    val colors = listOf(WARM_WHITE, AMBER, RED, GREEN, BLUE, VIOLET)
+}
 
 /**
  * Activity-scoped: owns the active [WledDevice] and its [LedOutput], shared by all screens.
@@ -60,6 +101,9 @@ data class DeviceUiState(
 class DeviceViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = SettingsRepository(application)
     private val maps = LedMapRepository(application)
+    private val paints = PaintRepository(application)
+    /** For writes that must finish even when the ViewModel is cleared. */
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(DeviceUiState())
     val state: StateFlow<DeviceUiState> = _state.asStateFlow()
 
@@ -69,6 +113,24 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var nextSessionId = 1L
 
     private val previewSource = MutableStateFlow<StateFlow<LedFrame>?>(null)
+
+    private val _paint = MutableStateFlow(PaintUiState())
+    val paint: StateFlow<PaintUiState> = _paint.asStateFlow()
+
+    /** Painting on the map of the connected device; null without a map. */
+    private var paintSession: PaintSession? = null
+    private val paintSource = MutableStateFlow<PaintSession?>(null)
+    private var saveJob: Job? = null
+
+    /** The geometry of the current map (for hit-testing in the UI); null without a map. */
+    val geometry: StateFlow<MapGeometry?> get() = _geometry
+    private val _geometry = MutableStateFlow<MapGeometry?>(null)
+
+    /** Colours of the painted state (with the light trail) to draw on the map; null without a map. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val mapColors: StateFlow<IntArray?> = paintSource
+        .flatMapLatest { it?.display ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
      * LED colors to preview: what the simulated strip shows, or for real hardware what we last
@@ -126,7 +188,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     mapKey = mapKey,
                 )
                 val map = maps.load(mapKey)?.takeIf { it.ledCount == info.leds.count }
-                _state.update { it.copy(loading = false, session = session, pattern = null, ledMap = map) }
+                val photo = if (map != null) maps.loadPhoto(mapKey) else null
+                val saved = paints.load(mapKey)
+                _state.update { it.copy(loading = false, session = session, pattern = null, ledMap = map, mapPhoto = photo) }
+                saved?.let { restoreSettings(it) }
+                setupPainting(map, saved?.colors?.toIntArray())
+                // show the painted state again, so the strip looks as it was left
+                if (saved != null && map != null) paintSession?.start()
             } catch (e: Exception) {
                 d?.close()
                 _state.update { it.copy(loading = false, session = null, error = e.message ?: e.toString()) }
@@ -135,6 +203,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun disconnect() {
+        flushSave()
+        setupPainting(null, null)
         patternJob?.cancel()
         patternJob = null
         output?.close()
@@ -142,7 +212,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         device?.close()
         device = null
         previewSource.value = null
-        _state.update { it.copy(session = null, pattern = null, ledMap = null) }
+        _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null) }
     }
 
     /** The simulated device in demo mode (for the virtual camera), else null. */
@@ -153,23 +223,28 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
      * frames and calls [endCalibration] when done.
      */
     fun beginCalibration(): LedOutput? {
+        paintSession?.stop()
         patternJob?.cancel()
         patternJob = null
         _state.update { it.copy(pattern = null) }
         return output
     }
 
-    /** Stops streaming, so WLED resumes its own effect. */
+    /** Shows the painted state again if anything is painted, else stops streaming (WLED resumes its own effect). */
     fun endCalibration() {
-        output?.release()
+        val session = paintSession
+        if (session != null && session.painter.painted().any { it != 0 }) session.start() else output?.release()
     }
 
-    fun saveMap(map: LedMap) {
+    fun saveMap(map: LedMap, photo: GrayImage? = null) {
         val key = _state.value.session?.mapKey ?: return
-        _state.update { it.copy(ledMap = map) }
+        _state.update { it.copy(ledMap = map, mapPhoto = null) }
+        setupPainting(map, paintSession?.painter?.painted())
         viewModelScope.launch {
             try {
-                maps.save(key, map)
+                maps.save(key, map, photo)
+                val bitmap = maps.loadPhoto(key)
+                _state.update { if (it.ledMap === map) it.copy(mapPhoto = bitmap) else it }
             } catch (e: Exception) {
                 _state.update { it.copy(error = "Could not save the map: ${e.message}") }
             }
@@ -178,8 +253,147 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteMap() {
         val key = _state.value.session?.mapKey ?: return
-        _state.update { it.copy(ledMap = null) }
+        _state.update { it.copy(ledMap = null, mapPhoto = null) }
+        setupPainting(null, null)
         viewModelScope.launch { maps.delete(key) }
+    }
+
+    // ---- painting on the map ----
+
+    private fun setupPainting(map: LedMap?, colors: IntArray?) {
+        paintSession?.stop()
+        _paint.update { it.copy(rangeStart = null) }
+        val out = output
+        if (map == null || out == null || map.ledCount != out.ledCount) {
+            paintSession = null
+            paintSource.value = null
+            _geometry.value = null
+            return
+        }
+        val geometry = MapGeometry.of(map)
+        val session = PaintSession(MapPainter(geometry, colors), out, viewModelScope)
+        session.brightness = _paint.value.brightness
+        paintSession = session
+        _geometry.value = geometry
+        paintSource.value = session
+    }
+
+    private fun restoreSettings(saved: SavedPaint) {
+        _paint.update {
+            it.copy(
+                tool = saved.tool?.let { t -> PaintTool.entries.firstOrNull { e -> e.name == t } } ?: it.tool,
+                color = saved.color ?: it.color,
+                hue = saved.hue ?: it.hue,
+                customSelected = saved.customSelected,
+                brightness = saved.brightness,
+                showPhoto = saved.showPhoto,
+            )
+        }
+    }
+
+    /** A paint action happened: stop a test pattern, send, and save soon. */
+    private inline fun painting(action: (MapPainter) -> Unit) {
+        val session = paintSession ?: return
+        if (patternJob != null || _state.value.pattern != null) {
+            patternJob?.cancel()
+            patternJob = null
+            _state.update { it.copy(pattern = null) }
+        }
+        action(session.painter)
+        session.start()
+        scheduleSave()
+    }
+
+    fun setTool(tool: PaintTool) {
+        paintSession?.painter?.cancelRange()
+        _paint.update { it.copy(tool = tool, rangeStart = null) }
+        scheduleSave()
+    }
+
+    fun setColor(color: Int) {
+        _paint.update { it.copy(color = color, customSelected = false) }
+        scheduleSave()
+    }
+
+    fun setHue(hue: Float) {
+        _paint.update { it.copy(hue = hue, customSelected = true, color = TestPatterns.hsv(hue, 1f, 1f)) }
+        scheduleSave()
+    }
+
+    fun setBrightness(brightness: Float) {
+        _paint.update { it.copy(brightness = brightness) }
+        paintSession?.brightness = brightness
+        scheduleSave()
+    }
+
+    fun setShowPhoto(show: Boolean) {
+        _paint.update { it.copy(showPhoto = show) }
+        scheduleSave()
+    }
+
+    /** Brush: the finger moved from (x0, y0) to (x1, y1), map coordinates. */
+    fun brush(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) =
+        painting { it.brush(x0, y0, x1, y1, radius, _paint.value.color) }
+
+    fun tap(x: Float, y: Float, hitRadius: Float) = painting { it.toggle(x, y, hitRadius, _paint.value.color) }
+
+    fun rangeTap(x: Float, y: Float, hitRadius: Float) {
+        painting { it.rangeTap(x, y, hitRadius, _paint.value.color) }
+        _paint.update { it.copy(rangeStart = paintSession?.painter?.rangeStart) }
+    }
+
+    /** Light: the finger moved (or rests, if equal) from (x0, y0) to (x1, y1). Nothing is saved. */
+    fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) {
+        val session = paintSession ?: return
+        if (_state.value.pattern != null) {
+            patternJob?.cancel()
+            patternJob = null
+            _state.update { it.copy(pattern = null) }
+        }
+        session.lightMove(x0, y0, x1, y1, radius, _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
+    }
+
+    fun lightEnd() {
+        paintSession?.lightEnd()
+    }
+
+    fun fillAll() = painting { it.fillAll(_paint.value.color) }
+
+    fun clearAll() = painting { it.clearAll() }
+
+    /** Stops a running test pattern and shows the painted state again. */
+    fun showPainting() = painting { }
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(800)
+            flushSave()
+        }
+    }
+
+    private fun flushSave() {
+        saveJob?.cancel()
+        saveJob = null
+        val key = _state.value.session?.mapKey ?: return
+        val painter = paintSession?.painter ?: return
+        val p = _paint.value
+        val saved = SavedPaint(
+            colors = painter.painted().toList(),
+            brightness = p.brightness,
+            tool = p.tool.name,
+            color = p.color,
+            hue = p.hue,
+            customSelected = p.customSelected,
+            showPhoto = p.showPhoto,
+        )
+        ioScope.launch {
+            try {
+                paints.save(key, saved)
+            } catch (e: Exception) {
+                // best effort
+            }
+        }
     }
 
     fun setOn(on: Boolean) {
@@ -200,6 +414,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** Streams [pattern] to the strip; null stops streaming so WLED resumes its own effect. */
     fun setPattern(pattern: TestPattern?) {
         val out = output ?: return
+        paintSession?.stop()
         patternJob?.cancel()
         _state.update { it.copy(pattern = pattern) }
         if (pattern == null) {
