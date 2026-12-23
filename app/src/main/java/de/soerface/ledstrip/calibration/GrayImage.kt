@@ -123,14 +123,31 @@ class GrayImage(val width: Int, val height: Int, val data: FloatArray = FloatArr
             val h = height / factor
             val src = FloatArray(w * h)
             val inv = 1f / (factor * factor)
-            val base = buffer.position()
-            for (y in 0 until h) for (x in 0 until w) {
-                var s = 0
+            // Bulk-copy each source row once: a ByteBuffer.get(index) per pixel is slow when
+            // the code is not compiled yet.
+            val b = buffer.duplicate()
+            val base = b.position()
+            val rowLen = (w * factor - 1) * pixelStride + 1
+            val row = ByteArray(rowLen)
+            val sums = IntArray(w)
+            for (y in 0 until h) {
+                sums.fill(0)
                 for (yy in 0 until factor) {
-                    val row = base + (y * factor + yy) * rowStride
-                    for (xx in 0 until factor) s += buffer.get(row + (x * factor + xx) * pixelStride).toInt() and 0xFF
+                    val start = base + (y * factor + yy) * rowStride
+                    b.position(start)
+                    b.get(row, 0, minOf(rowLen, b.limit() - start))
+                    var i = 0
+                    for (x in 0 until w) {
+                        var s = 0
+                        for (xx in 0 until factor) {
+                            s += row[i].toInt() and 0xFF
+                            i += pixelStride
+                        }
+                        sums[x] += s
+                    }
                 }
-                src[y * w + x] = s * inv
+                val o = y * w
+                for (x in 0 until w) src[o + x] = sums[x] * inv
             }
             return GrayImage(w, h, src).rotated(rotationDegrees)
         }

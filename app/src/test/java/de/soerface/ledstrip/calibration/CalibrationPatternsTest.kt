@@ -54,4 +54,24 @@ class CalibrationPatternsTest {
         assertEquals(1, small.height)
         assertEquals((0 + 1 + 10 + 11) / 4f, small[0, 0])
     }
+
+    @Test
+    fun lumaPlanePixelStrideAndShortLastRow() {
+        // 6x4 image, pixel stride 2, row stride 14, the last row ends right after its last pixel
+        // (as camera buffers do), buffer position not at 0
+        val w = 6
+        val h = 4
+        val offset = 3
+        val buf = ByteBuffer.allocate(offset + 14 * (h - 1) + (w - 1) * 2 + 1)
+        for (y in 0 until h) for (x in 0 until w) buf.put(offset + y * 14 + x * 2, (x + 10 * y + 100).toByte())
+        buf.position(offset)
+        val full = GrayImage.fromLumaPlane(buf, w, h, rowStride = 14, pixelStride = 2)
+        for (y in 0 until h) for (x in 0 until w) assertEquals((x + 10 * y + 100).toFloat(), full[x, y])
+        assertEquals(offset, buf.position())
+        val half = GrayImage.fromLumaPlane(buf, w, h, rowStride = 14, pixelStride = 2, maxSide = 3)
+        assertEquals(3, half.width)
+        assertEquals(2, half.height)
+        assertEquals((4 + 5 + 14 + 15 + 400) / 4f, half[2, 0])
+        assertEquals((20 + 21 + 30 + 31 + 400) / 4f, half[0, 1])
+    }
 }

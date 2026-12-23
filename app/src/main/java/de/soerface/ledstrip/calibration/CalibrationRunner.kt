@@ -273,14 +273,17 @@ class CalibrationRunner(
                 val peak = CalibrationDecoder.percentile(d.data, 0.999f)
                 if (peak < max(8f * sigma, 10f)) return null
                 val t = max(6f * sigma, 0.2f * peak)
-                val idx = ArrayList<Int>()
+                var count = 0
+                for (v in d.data) if (v > t) count++
+                if (count < 4) return null
+                val idx = IntArray(count)
+                var n = 0
                 var sum = 0f
                 for (p in d.data.indices) if (d.data[p] > t) {
-                    idx += p
+                    idx[n++] = p
                     sum += d.data[p]
                 }
-                if (idx.size < 4) return null
-                return LedMask(idx.toIntArray(), sum / idx.size)
+                return LedMask(idx, sum / count)
             }
         }
     }
