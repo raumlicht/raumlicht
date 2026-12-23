@@ -5,7 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +56,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -62,7 +68,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import de.soerface.ledstrip.calibration.CalibrationResult
 import de.soerface.ledstrip.calibration.GrayImage
 import de.soerface.ledstrip.calibration.Stability
-import de.soerface.ledstrip.calibration.StabilityMeter
+import de.soerface.ledstrip.calibration.MotionMonitor
 import de.soerface.ledstrip.calibration.sim.DemoCamera
 import de.soerface.ledstrip.ui.DeviceViewModel
 import de.soerface.ledstrip.ui.theme.Amber
@@ -101,16 +107,12 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
         val demo = remember(sim) { DemoCamera(sim, scope) }
         DisposableEffect(demo) { onDispose { demo.close() } }
         var preview by remember { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(demo, state.step) {
-            if (state.step == CalibrationStep.CHECK) return@LaunchedEffect
-            val meter = StabilityMeter()
+        val cameraOn = state.step != CalibrationStep.CHECK && !state.captured
+        LaunchedEffect(demo, cameraOn) {
+            if (!cameraOn) return@LaunchedEffect
             while (isActive) {
-                val (bitmap, motion) = withContext(Dispatchers.Default) {
-                    val img = demo.previewFrame().image
-                    img.toBitmap() to meter.feed(img)
-                }
-                preview = bitmap
-                vm.onLiveMotion(motion)
+                preview = withContext(Dispatchers.Default) { demo.previewFrame().image.toBitmap() }
+                vm.onLiveMotion(demo.monitor.speed(), fromSensor = true)
                 delay(70)
             }
         }
@@ -118,9 +120,10 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             state = state,
             demo = true,
             onBack = back,
-            onStart = { output?.let { vm.start(it, demo.source) } },
+            onStart = { output?.let { vm.start(it, demo.source, demo.monitor) } },
             onRetry = vm::retry,
             onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
+            onShake = demo::shake,
             camera = {
                 preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             },
@@ -129,7 +132,13 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
         CameraPermissionGate(onBack = back) {
             val context = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
-            val capture = remember { CameraCapture(context.applicationContext) }
+            val capture = remember { CameraCapture(context.applicationContext, vm.config.maxSide) }
+            val monitor = remember { MotionMonitor() }
+            val sensor = remember { MotionSensor(context.applicationContext, monitor) }
+            DisposableEffect(sensor) {
+                sensor.start()
+                onDispose { sensor.stop() }
+            }
             val previewView = remember {
                 PreviewView(context).apply {
                     scaleType = PreviewView.ScaleType.FIT_CENTER
@@ -137,22 +146,45 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                 }
             }
             var cameraError by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(capture) {
+            // the camera runs while framing and capturing; it is stopped as soon as the last
+            // frame is taken, so it is clear the phone no longer needs to point at the strip
+            val cameraOn = state.step != CalibrationStep.CHECK && !state.captured
+            LaunchedEffect(capture, cameraOn) {
+                if (!cameraOn) {
+                    capture.unbind()
+                    return@LaunchedEffect
+                }
                 try {
                     capture.bind(lifecycleOwner, previewView.surfaceProvider)
+                    monitor.pxPerRad = MotionMonitor.pxPerRadian(
+                        capture.fieldOfViewDegrees ?: MotionMonitor.DEFAULT_FOV_DEGREES,
+                        vm.config.maxSide,
+                    )
                 } catch (e: Exception) {
                     cameraError = "Camera unavailable: ${e.message}"
                 }
             }
             DisposableEffect(capture) { onDispose { capture.close() } }
-            val motion by capture.motion.collectAsStateWithLifecycle()
-            LaunchedEffect(motion) { vm.onLiveMotion(motion) }
+            LaunchedEffect(capture, cameraOn) {
+                while (isActive && cameraOn) {
+                    val gyro = monitor.available
+                    vm.onLiveMotion(if (gyro) monitor.speed() else capture.imageSpeed.value, fromSensor = gyro)
+                    delay(50)
+                }
+            }
             CalibrationScreen(
                 state = if (cameraError != null) state.copy(error = cameraError) else state,
                 demo = false,
                 onBack = back,
                 onStart = {
-                    output?.let { vm.start(it, capture.source, prepare = { capture.lock() }, finish = { capture.unlock() }) }
+                    output?.let {
+                        vm.start(
+                            it, capture.source, monitor,
+                            prepare = { capture.lock() },
+                            onCaptured = { capture.unbind() },
+                            finish = { capture.unlock() },
+                        )
+                    }
                 },
                 onRetry = vm::retry,
                 onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
@@ -224,8 +256,17 @@ fun CalibrationScreen(
     onStart: () -> Unit,
     onRetry: () -> Unit,
     onSave: (de.soerface.ledstrip.calibration.LedMap) -> Unit,
+    onShake: (() -> Unit)? = null,
     camera: @Composable () -> Unit,
 ) {
+    val view = LocalView.current
+    LaunchedEffect(state.captured) {
+        if (state.captured) {
+            view.performHapticFeedback(
+                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY,
+            )
+        }
+    }
     CalibrationScaffold(onBack = onBack) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -242,16 +283,19 @@ fun CalibrationScreen(
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black),
             ) {
+                val reference = state.reference
                 if (state.step == CalibrationStep.CHECK && result != null) {
                     CheckView(result)
+                } else if (state.captured && reference != null) {
+                    AnalysingView(reference)
                 } else {
                     camera()
                     CornerGuides(active = state.step == CalibrationStep.CAPTURE)
                 }
             }
             when (state.step) {
-                CalibrationStep.FRAME -> FramePanel(state, demo, onStart)
-                CalibrationStep.CAPTURE -> CapturePanel(state)
+                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake)
+                CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
                 CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave)
             }
         }
@@ -280,18 +324,18 @@ private fun StepIndicator(step: CalibrationStep) {
 }
 
 @Composable
-private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> Unit) {
+private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> Unit, onShake: (() -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Fit the whole strip inside the corners.", style = MaterialTheme.typography.titleMedium)
         Text(
-            if (demo) "Demo mode: a virtual camera looks at the simulated strip."
+            if (demo) "Demo mode: a virtual camera looks at the simulated strip. Long-press the stability indicator to shake it."
             else "Prop the phone up or hold it still. A dim room works best.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            StabilityChip(state.stability)
+            StabilityChip(state.stability, onShake)
             Spacer(Modifier.weight(1f))
             Button(onClick = onStart) { Text("Start") }
         }
@@ -299,30 +343,71 @@ private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> 
 }
 
 @Composable
-private fun CapturePanel(state: CalibrationUiState) {
+private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake: (() -> Unit)?) {
+    val aborted = state.aborted
+    if (aborted != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Capture stopped", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            Text(aborted, style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Retry") }
+        }
+        return
+    }
+    if (state.captured) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("All pictures taken – you can put the phone down.", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Working out where each LED is. This takes a few seconds.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                when {
-                    state.analysing -> "Analysing…"
-                    state.frame == 0 -> "Getting ready…"
-                    else -> "Frame ${state.frame}/${state.totalFrames}"
+                buildString {
+                    append(if (state.frame == 0 && state.retakes == 0) "Getting ready…" else "Frame ${state.frame}/${state.totalFrames}")
+                    if (state.retakes > 0) append(" · ${state.retakes} re-take${if (state.retakes == 1) "" else "s"}")
                 },
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
-            StabilityChip(state.stability)
+            StabilityChip(state.stability, onShake)
         }
         LinearProgressIndicator(
             progress = { if (state.totalFrames == 0) 0f else state.frame.toFloat() / state.totalFrames },
             modifier = Modifier.fillMaxWidth(),
             color = Amber,
         )
-        Text(
-            if (state.analysing) "Working out where each LED is." else "Keep the camera still while the strip blinks.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (state.holdStill) {
+            Text("Hold still…", style = MaterialTheme.typography.titleMedium, color = MovingRed)
+            Text(
+                "The camera moved while taking a picture. It is taken again once the phone is steady.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                "Keep the camera still while the strip blinks.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** The captured reference photo, dimmed, with a spinner: the camera is off now. */
+@Composable
+private fun AnalysingView(reference: GrayImage) {
+    val bitmap = remember(reference) { reference.toBitmap(dim = 0.35f) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CircularProgressIndicator(color = Amber)
+            Text("Analysing…", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        }
     }
 }
 
@@ -356,14 +441,20 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
     }
 }
 
+private val MovingRed = Color(0xFFFF6B5E)
+
+/** Steady / slight movement / moving. [onLongPress]: debug hook (demo mode: shake the camera). */
 @Composable
-private fun StabilityChip(stability: Stability) {
+private fun StabilityChip(stability: Stability, onLongPress: (() -> Unit)? = null) {
     val (label, color) = when (stability) {
         Stability.STEADY -> "Steady" to Color(0xFF6FCF7F)
         Stability.SLIGHT -> "Slight movement" to Amber
-        Stability.MOVING -> "Moving" to Color(0xFFFF6B5E)
+        Stability.MOVING -> "Moving" to MovingRed
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val modifier = if (onLongPress == null) Modifier else Modifier.pointerInput(onLongPress) {
+        detectTapGestures(onLongPress = { onLongPress() })
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(color))
         Text(label, style = MaterialTheme.typography.labelLarge, color = color)
     }

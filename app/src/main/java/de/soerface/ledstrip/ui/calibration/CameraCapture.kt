@@ -2,10 +2,12 @@ package de.soerface.ledstrip.ui.calibration
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.util.Log
 import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -33,6 +35,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
+import kotlin.math.atan
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -46,9 +50,13 @@ import kotlin.math.roundToInt
 class CameraCapture(private val context: Context, private val maxSide: Int = 640) {
     val source = StreamFrameSource()
     private val stabilityMeter = StabilityMeter()
-    private val _motion = MutableStateFlow(0f)
-    /** Smoothed frame-to-frame motion in pixels (for the stability indicator). */
-    val motion: StateFlow<Float> = _motion.asStateFlow()
+    private val _imageSpeed = MutableStateFlow(0f)
+    /** Smoothed image-based camera speed in px/s (stability indicator without motion sensor). */
+    val imageSpeed: StateFlow<Float> = _imageSpeed.asStateFlow()
+
+    /** Field of view along the longer image side, from the bound camera's lens and sensor. */
+    var fieldOfViewDegrees: Float? = null
+        private set
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private var camera: Camera? = null
@@ -82,7 +90,7 @@ class CameraCapture(private val context: Context, private val maxSide: Int = 640
                     image.imageInfo.rotationDegrees, maxSide,
                 )
                 source.push(CameraFrame(gray, arrived))
-                _motion.value = stabilityMeter.feed(gray)
+                _imageSpeed.value = stabilityMeter.feed(gray, arrived)
             } catch (e: Exception) {
                 Log.w(TAG, "frame conversion failed", e)
             } finally {
@@ -90,8 +98,30 @@ class CameraCapture(private val context: Context, private val maxSide: Int = 640
             }
         }
         p.unbindAll()
-        camera = p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, previewUse, analysis)
+        stabilityMeter.reset()
+        val cam = p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, previewUse, analysis)
+        camera = cam
+        fieldOfViewDegrees = fieldOfView(cam)
         lowerExposure()
+    }
+
+    @SuppressLint("UnsafeOptInUsageError")
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun fieldOfView(cam: Camera): Float? = try {
+        val info = Camera2CameraInfo.from(cam.cameraInfo)
+        val focal = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        val size = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        if (focal == null || size == null || focal <= 0f) null
+        else Math.toDegrees(2.0 * atan(max(size.width, size.height) / 2.0 / focal)).toFloat().takeIf { it in 20f..140f }
+    } catch (e: Exception) {
+        Log.w(TAG, "no field of view", e)
+        null
+    }
+
+    /** Stops preview and analysis (the capture is done); [bind] starts them again. */
+    fun unbind() {
+        provider?.unbindAll()
+        camera = null
     }
 
     /** About -1.5 EV, so the LEDs are not blown out. */

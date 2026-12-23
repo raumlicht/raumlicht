@@ -37,62 +37,180 @@ data class CaptureProgress(
     val total: Int,
     /** Shift of the last captured frame against the first reference, null before it. */
     val shift: Shift?,
+    /** Frames taken again because the camera moved while they were exposed. */
+    val retakes: Int = 0,
+    /** The last frame was blurred by motion: waiting for the camera to be steady again. */
+    val holdStill: Boolean = false,
+    /** Image-based camera speed around the last frame (px/s), null if it could not be measured. */
+    val imageSpeed: Float? = null,
 )
+
+enum class MotionAbort { SHAKING, DRIFT, ROTATION }
+
+sealed interface CaptureOutcome {
+    /** Every pattern was captured steadily. */
+    class Completed(val captures: Map<PatternStep, GrayImage>, val retakes: Int) : CaptureOutcome {
+        val reference: GrayImage get() = captures.getValue(PatternStep.AllOn)
+    }
+
+    /** The camera moved too much; nothing useful can be decoded. */
+    class Aborted(val reason: MotionAbort, val message: String, val frame: Int, val retakes: Int) : CaptureOutcome
+}
 
 /**
  * Runs the capture: shows every pattern of [CalibrationPatterns] on [output], waits for it to be
  * visible ([CalibrationConfig.settleMillis], then the next camera frame taken after that) and
  * collects the frames. [decode] turns them into a [CalibrationResult].
+ *
+ * Motion ([MotionConfig]): for every frame the camera speed while it was exposed is measured by
+ * the gyroscope ([motion], if available) and by registering it against the next camera frame.
+ * A frame taken while the camera moved fast is not used: the runner reports `holdStill`, waits
+ * until the camera has been steady for a moment and takes it again. If that does not succeed
+ * within [MotionConfig.maxRetakeMillis], or the camera drifted or rolled further from the first
+ * frame than registration can compensate, the capture is aborted. Small shifts are left to the
+ * registration in [CalibrationDecoder].
  */
 class CalibrationRunner(
     private val output: LedOutput,
     private val source: FrameSource,
     private val config: CalibrationConfig = CalibrationConfig(),
     private val clock: () -> Long = System::nanoTime,
+    private val motion: MotionProbe? = null,
+    private val motionConfig: MotionConfig = MotionConfig(),
 ) {
     val patterns = CalibrationPatterns(output.ledCount, config.ledLevel, config.refineEvery)
     val totalFrames: Int get() = patterns.steps.size
 
-    suspend fun capture(onProgress: (CaptureProgress) -> Unit = {}): Map<PatternStep, GrayImage> {
+    suspend fun capture(onProgress: (CaptureProgress) -> Unit = {}): CaptureOutcome {
         val result = LinkedHashMap<PatternStep, GrayImage>()
         var reference: GrayImage? = null
+        var referenceTime = 0L
         var previous: GrayImage? = null
         var ledMask: LedMask? = null
+        var retakes = 0
+        var lastShift: Shift? = null
         onProgress(CaptureProgress(0, totalFrames, null))
         patterns.steps.forEachIndexed { k, step ->
-            val shownAt = clock()
-            output.show(patterns.frame(step))
-            delay(config.settleMillis)
-            var frame = source.frameAfter(shownAt + config.settleMillis * 1_000_000)
-            repeat(config.skipFrames) { frame = source.frameAfter(frame.timestampNanos + 1) }
-            // If the frame still shows the previous pattern (WLED or the network were slow),
-            // wait for further frames, up to settleExtensionMillis.
-            val deadline = frame.timestampNanos + config.settleExtensionMillis * 1_000_000
-            while (frame.timestampNanos < deadline) {
-                val changed = when {
-                    step == PatternStep.AllOff -> reference?.let { LedMask.of(it, frame.image) } != null
-                    ledMask != null && previous != null -> ledMask!!.changed(previous!!, frame.image)
-                    else -> true
+            var firstFailure: Long? = null
+            while (true) {
+                val shownAt = clock()
+                output.show(patterns.frame(step))
+                delay(config.settleMillis)
+                var frame = source.frameAfter(shownAt + config.settleMillis * 1_000_000)
+                repeat(config.skipFrames) { frame = source.frameAfter(frame.timestampNanos + 1) }
+                // If the frame still shows the previous pattern (WLED or the network were slow),
+                // wait for further frames, up to settleExtensionMillis.
+                val deadline = frame.timestampNanos + config.settleExtensionMillis * 1_000_000
+                while (frame.timestampNanos < deadline) {
+                    val changed = when {
+                        step == PatternStep.AllOff -> reference?.let { LedMask.of(it, frame.image) } != null
+                        ledMask != null && previous != null -> ledMask!!.changed(previous!!, frame.image)
+                        else -> true
+                    }
+                    if (changed) break
+                    frame = source.frameAfter(frame.timestampNanos + 1)
                 }
-                if (changed) break
-                frame = source.frameAfter(frame.timestampNanos + 1)
+                // the next camera frame shows the same pattern: how far did the image move?
+                val next = source.frameAfter(frame.timestampNanos + 1)
+                val imageSpeed = imageSpeed(frame, next)
+                val gyroSpeed = motion?.takeIf { it.available }?.let { m ->
+                    val from = frame.timestampNanos - motionConfig.exposureWindowMillis * 1_000_000
+                    m.pathPx(from, next.timestampNanos) / ((next.timestampNanos - from) / 1e9f)
+                }
+                val shaky = (gyroSpeed ?: 0f) > motionConfig.retakeSpeed || (imageSpeed ?: 0f) > motionConfig.retakeSpeed
+
+                if (!shaky) {
+                    val image = frame.image
+                    val ref = reference
+                    val shift = if (ref == null) {
+                        Shift.ZERO
+                    } else if (ref.width == image.width && ref.height == image.height) {
+                        Registration.estimate(ref, image, max(2, (config.maxShiftFraction * max(image.width, image.height)).roundToInt()))
+                    } else {
+                        null
+                    }
+                    if (ref != null) driftAbort(shift, image, referenceTime, frame.timestampNanos)?.let { reason ->
+                        return CaptureOutcome.Aborted(reason, MOVED_TOO_MUCH, k, retakes)
+                    }
+                    if (ref == null) {
+                        reference = image
+                        referenceTime = frame.timestampNanos
+                    }
+                    result[step] = image
+                    if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image) }
+                    previous = image
+                    lastShift = shift
+                    onProgress(CaptureProgress(k + 1, totalFrames, shift, retakes, false, imageSpeed))
+                    break
+                }
+
+                // blurred by motion: wait until steady, then show the same pattern again
+                retakes++
+                val failedAt = firstFailure ?: frame.timestampNanos.also { firstFailure = it }
+                onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, true, imageSpeed))
+                if (!waitUntilSteady(failedAt + motionConfig.maxRetakeMillis * 1_000_000)) {
+                    return CaptureOutcome.Aborted(MotionAbort.SHAKING, MOVED_TOO_MUCH, k, retakes)
+                }
+                onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, false, null))
             }
-            val image = frame.image
-            result[step] = image
-            if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image) }
-            previous = image
-            val ref = reference
-            val shift = if (ref == null) {
-                reference = image
-                Shift.ZERO
-            } else if (ref.width == image.width && ref.height == image.height) {
-                Registration.estimate(ref, image, max(2, (config.maxShiftFraction * max(image.width, image.height)).roundToInt()))
-            } else {
-                null
-            }
-            onProgress(CaptureProgress(k + 1, totalFrames, shift))
         }
-        return result
+        return CaptureOutcome.Completed(result, retakes)
+    }
+
+    /** Whether the camera is now further from the first frame than registration can handle. */
+    private fun driftAbort(shift: Shift?, image: GrayImage, referenceTime: Long, time: Long): MotionAbort? {
+        val limit = motionConfig.maxDriftFraction * max(image.width, image.height)
+        val reliable = shift != null && shift.score >= config.minRegistrationScore
+        if (reliable && shift!!.magnitude > limit) return MotionAbort.DRIFT
+        val m = motion?.takeIf { it.available } ?: return null
+        if (Math.toDegrees(abs(m.rollRad(referenceTime, time)).toDouble()) > motionConfig.maxRollDegrees) return MotionAbort.ROTATION
+        // the gyro integrates a small bias, so it only decides when the image cannot
+        if (!reliable && m.netShiftPx(referenceTime, time) > 2f * limit) return MotionAbort.DRIFT
+        return null
+    }
+
+    /**
+     * Waits until the camera has been slower than [MotionConfig.steadySpeed] for
+     * [MotionConfig.steadyHoldMillis] (by the gyroscope if available, and by the image).
+     * False if that did not happen before [deadlineNanos].
+     */
+    private suspend fun waitUntilSteady(deadlineNanos: Long): Boolean {
+        val c = motionConfig
+        var steadySince: Long? = null
+        var prev = source.frameAfter(clock())
+        while (true) {
+            val cur = source.frameAfter(prev.timestampNanos + 1)
+            val t = cur.timestampNanos
+            val gyro = motion?.takeIf { it.available }
+            val window = 100_000_000L
+            val gyroOk = gyro == null || gyro.pathPx(t - window, t) / (window / 1e9f) < c.steadySpeed
+            val imageOk = (imageSpeed(prev, cur) ?: 0f) < c.steadySpeed
+            if (gyroOk && imageOk) {
+                val since = steadySince ?: t.also { steadySince = it }
+                if (t - since >= c.steadyHoldMillis * 1_000_000) return true
+            } else {
+                steadySince = null
+            }
+            if (t > deadlineNanos) return false
+            prev = cur
+        }
+    }
+
+    /**
+     * Speed of the image between two camera frames (px/s), by registering them at half
+     * resolution; null if they do not register reliably (dark, noisy) or are too far apart.
+     */
+    private fun imageSpeed(a: CameraFrame, b: CameraFrame): Float? {
+        val dt = (b.timestampNanos - a.timestampNanos) / 1e9f
+        if (dt <= 0f || dt > 0.5f) return null
+        if (a.image.width != b.image.width || a.image.height != b.image.height) return null
+        val factor = if (max(a.image.width, a.image.height) >= 320) 2 else 1
+        val sa = if (factor > 1) a.image.downscaled(factor) else a.image
+        val sb = if (factor > 1) b.image.downscaled(factor) else b.image
+        val maxShift = max(4, (config.maxShiftFraction * max(sa.width, sa.height)).roundToInt())
+        val s = Registration.estimate(sa, sb, maxShift)
+        if (s.score < IMAGE_SPEED_MIN_SCORE) return null
+        return s.magnitude * factor / dt
     }
 
     /**
@@ -130,4 +248,9 @@ class CalibrationRunner(
 
     fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0): CalibrationResult =
         CalibrationDecoder(output.ledCount, config).decode(captures, createdAtMillis)
+
+    companion object {
+        const val MOVED_TOO_MUCH = "The phone moved too much. Prop it up or hold it steadier, then try again."
+        private const val IMAGE_SPEED_MIN_SCORE = 0.4f
+    }
 }

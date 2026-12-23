@@ -6,8 +6,12 @@ import de.soerface.ledstrip.calibration.CalibrationConfig
 import de.soerface.ledstrip.calibration.CalibrationResult
 import de.soerface.ledstrip.calibration.CalibrationRunner
 import de.soerface.ledstrip.calibration.FrameSource
+import de.soerface.ledstrip.calibration.CaptureOutcome
+import de.soerface.ledstrip.calibration.GrayImage
+import de.soerface.ledstrip.calibration.MotionConfig
+import de.soerface.ledstrip.calibration.MotionProbe
 import de.soerface.ledstrip.calibration.Stability
-import de.soerface.ledstrip.calibration.StabilityMeter
+import de.soerface.ledstrip.calibration.StabilityIndicator
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.LedOutput
 import de.soerface.ledstrip.wled.rgb
@@ -28,15 +32,24 @@ data class CalibrationUiState(
     val step: CalibrationStep = CalibrationStep.FRAME,
     val frame: Int = 0,
     val totalFrames: Int = 0,
-    /** Motion in pixels: frame to frame while framing, against the reference while capturing. */
-    val motion: Float = 0f,
+    /** Frames taken again because the camera moved. */
+    val retakes: Int = 0,
+    /** The last frame was blurred: waiting for the user to hold still. */
+    val holdStill: Boolean = false,
+    /** Smoothed camera speed in px/s of the working image (indicator input, for debugging). */
+    val speed: Float = 0f,
+    val stability: Stability = Stability.STEADY,
+    /** All frames captured: the camera is off, the phone can be put down. */
+    val captured: Boolean = false,
+    /** The first all-on frame (shown dimmed while analysing). */
+    val reference: GrayImage? = null,
     /** All frames captured, now decoding. */
     val analysing: Boolean = false,
+    /** The capture was stopped because the camera moved too much. */
+    val aborted: String? = null,
     val result: CalibrationResult? = null,
     val error: String? = null,
-) {
-    val stability: Stability get() = StabilityMeter.level(motion)
-}
+)
 
 /** The three-step calibration flow: frame the strip, capture the patterns, check and save. */
 class CalibrationViewModel : ViewModel() {
@@ -46,6 +59,8 @@ class CalibrationViewModel : ViewModel() {
     private var job: Job? = null
     private var output: LedOutput? = null
     val config = CalibrationConfig()
+    val motionConfig = MotionConfig()
+    private val indicator = StabilityIndicator(motionConfig)
 
     /** Lights all LEDs dimly so the user can see the strip in the preview while framing. */
     fun showFramingPattern(out: LedOutput) {
@@ -56,25 +71,41 @@ class CalibrationViewModel : ViewModel() {
         }
     }
 
-    fun onLiveMotion(motion: Float) {
-        if (_state.value.step == CalibrationStep.FRAME) _state.update { it.copy(motion = motion) }
+    /**
+     * The live camera speed (px/s) for the stability indicator. [fromSensor]: measured by the
+     * motion sensor; image-based speeds are ignored while capturing (the blinking LEDs disturb
+     * them; the capture reports its own).
+     */
+    fun onLiveMotion(speed: Float, fromSensor: Boolean) {
+        val s = _state.value
+        if (s.captured || s.step == CalibrationStep.CHECK) return
+        if (s.step == CalibrationStep.CAPTURE && !fromSensor) return
+        updateStability(speed)
+    }
+
+    private fun updateStability(speed: Float) {
+        val level = synchronized(indicator) { indicator.update(speed, System.nanoTime()) }
+        _state.update { it.copy(speed = speed, stability = level) }
     }
 
     /**
-     * Runs the capture with frames from [source]. [prepare] runs first (e.g. locking the camera's
-     * exposure), [finish] after the capture.
+     * Runs the capture with frames from [source] and camera motion from [motion]. [prepare] runs
+     * first (e.g. locking the camera's exposure), [onCaptured] as soon as the last frame is
+     * taken (stop the camera), [finish] after the capture in any case.
      */
     fun start(
         out: LedOutput,
         source: FrameSource,
+        motion: MotionProbe? = null,
         prepare: suspend () -> Unit = {},
+        onCaptured: () -> Unit = {},
         finish: () -> Unit = {},
     ) {
         if (job?.isActive == true) return
         output = out
-        val runner = CalibrationRunner(out, source, config)
+        val runner = CalibrationRunner(out, source, config, motion = motion, motionConfig = motionConfig)
         _state.update {
-            CalibrationUiState(step = CalibrationStep.CAPTURE, frame = 0, totalFrames = runner.totalFrames, motion = 0f)
+            CalibrationUiState(step = CalibrationStep.CAPTURE, totalFrames = runner.totalFrames, stability = it.stability, speed = it.speed)
         }
         job = viewModelScope.launch {
             try {
@@ -82,19 +113,29 @@ class CalibrationViewModel : ViewModel() {
                 out.show(runner.patterns.frame(runner.patterns.steps.first()))
                 prepare()
                 delay(300)
-                val captures = withContext(Dispatchers.Default) {
+                val outcome = withContext(Dispatchers.Default) {
                     runner.capture { p ->
-                        _state.update { it.copy(frame = p.frame, totalFrames = p.total, motion = p.shift?.magnitude ?: it.motion) }
+                        _state.update { it.copy(frame = p.frame, totalFrames = p.total, retakes = p.retakes, holdStill = p.holdStill) }
+                        if (motion?.available != true) p.imageSpeed?.let { updateStability(it) }
                     }
                 }
-                _state.update { it.copy(analysing = true) }
-                showFramingFrame(out)
-                val result = withContext(Dispatchers.Default) { runner.decode(captures, System.currentTimeMillis()) }
-                _state.update { it.copy(step = CalibrationStep.CHECK, result = result, error = null, analysing = false) }
+                when (outcome) {
+                    is CaptureOutcome.Aborted -> {
+                        _state.update { it.copy(aborted = outcome.message, holdStill = false) }
+                        showFramingFrame(out)
+                    }
+                    is CaptureOutcome.Completed -> {
+                        _state.update { it.copy(captured = true, analysing = true, holdStill = false, reference = outcome.reference) }
+                        onCaptured()
+                        showFramingFrame(out)
+                        val result = withContext(Dispatchers.Default) { runner.decode(outcome.captures, System.currentTimeMillis()) }
+                        _state.update { it.copy(step = CalibrationStep.CHECK, result = result, error = null, analysing = false) }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false) }
+                _state.update { it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false) }
             } finally {
                 finish()
             }
@@ -109,6 +150,7 @@ class CalibrationViewModel : ViewModel() {
     /** Back to framing. */
     fun retry() {
         job?.cancel()
+        indicator.reset()
         _state.value = CalibrationUiState()
         output?.let { showFramingPattern(it) }
     }

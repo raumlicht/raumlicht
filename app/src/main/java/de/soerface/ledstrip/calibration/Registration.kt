@@ -2,6 +2,7 @@ package de.soerface.ledstrip.calibration
 
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** A translation between two frames, in pixels, and how well the frames matched (NCC, -1..1). */
@@ -116,43 +117,38 @@ object Registration {
 }
 
 /**
- * Live "is the camera steady" meter for the framing step: registers each frame against the
- * previous one at low resolution and smooths the motion.
+ * Image-based camera speed, for when the phone has no motion sensor: registers each frame
+ * against the previous one at low resolution and smooths the speed. Frames that do not register
+ * reliably (dark, noisy, or the LEDs just changed) are skipped instead of counting as motion.
  */
-class StabilityMeter(private val maxShift: Int = 12) {
+class StabilityMeter(private val maxShift: Int = 24, private val minScore: Float = 0.4f) {
     private var previous: GrayImage? = null
-    /** Smoothed motion in pixels of the (full working resolution) frame per frame. */
-    var motion: Float = 0f
+    private var previousTime = 0L
+    /** Smoothed motion in px/s of the full working-resolution frame. */
+    var speed: Float = 0f
         private set
 
-    fun feed(frame: GrayImage): Float {
+    fun feed(frame: GrayImage, timestampNanos: Long): Float {
         val small = frame.downscaled(max(1, frame.width / 160))
         val factor = frame.width.toFloat() / small.width
         val prev = previous
+        val prevTime = previousTime
         previous = small
-        if (prev == null || prev.width != small.width || prev.height != small.height) return motion
+        previousTime = timestampNanos
+        if (prev == null || prev.width != small.width || prev.height != small.height) return speed
+        val dt = (timestampNanos - prevTime) / 1e9f
+        if (dt <= 0f || dt > 0.5f) return speed
         val s = Registration.estimate(prev, small, max(2, (maxShift / factor).toInt()))
-        val m = if (s.score < 0.2f) maxShift.toFloat() else s.magnitude * factor
-        motion = if (motion == 0f) m else motion * 0.6f + m * 0.4f
-        return motion
+        if (s.score < minScore) return speed
+        val v = s.magnitude * factor / dt
+        speed += (v - speed) * min(1f, dt / 0.12f)
+        return speed
     }
 
     fun reset() {
         previous = null
-        motion = 0f
-    }
-
-    companion object {
-        /** Thresholds in pixels per frame at the working resolution. */
-        const val STEADY = 0.8f
-        const val SHAKY = 3f
-        fun level(motion: Float): Stability = when {
-            motion < STEADY -> Stability.STEADY
-            motion < SHAKY -> Stability.SLIGHT
-            else -> Stability.MOVING
-        }
+        speed = 0f
     }
 }
 
 enum class Stability { STEADY, SLIGHT, MOVING }
-
