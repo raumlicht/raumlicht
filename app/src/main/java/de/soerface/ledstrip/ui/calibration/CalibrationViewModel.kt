@@ -1,6 +1,7 @@
 package de.soerface.ledstrip.ui.calibration
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.soerface.ledstrip.calibration.CalibrationConfig
 import de.soerface.ledstrip.calibration.CalibrationResult
@@ -54,7 +55,7 @@ data class CalibrationUiState(
 )
 
 /** The three-step calibration flow: frame the strip, capture the patterns, check and save. */
-class CalibrationViewModel : ViewModel() {
+class CalibrationViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(CalibrationUiState())
     val state: StateFlow<CalibrationUiState> = _state.asStateFlow()
 
@@ -110,6 +111,7 @@ class CalibrationViewModel : ViewModel() {
         _state.update {
             CalibrationUiState(step = CalibrationStep.CAPTURE, totalFrames = runner.totalFrames, stability = it.stability, speed = it.speed)
         }
+        deviceInfo = ""
         job = viewModelScope.launch {
             try {
                 // show the first pattern's brightness before locking the exposure
@@ -122,6 +124,7 @@ class CalibrationViewModel : ViewModel() {
                         if (motion?.available != true) p.imageSpeed?.let { updateStability(it) }
                     }
                 }
+                deviceInfo = withContext(Dispatchers.Default) { describeDevice() }
                 when (outcome) {
                     is CaptureOutcome.Aborted -> {
                         _state.update { it.copy(aborted = outcome.message, holdStill = false, details = details(runner, diagnostics)) }
@@ -143,6 +146,7 @@ class CalibrationViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (deviceInfo.isEmpty()) deviceInfo = withContext(Dispatchers.Default) { describeDevice() }
                 _state.update {
                     it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false, details = details(runner, diagnostics))
                 }
@@ -152,8 +156,13 @@ class CalibrationViewModel : ViewModel() {
         }
     }
 
+    /** Build, device and CPU benchmark line, measured after each capture. */
+    private var deviceInfo = ""
+
+    private fun describeDevice(): String = runCatching { DeviceInfo.describe(getApplication()) }.getOrDefault("")
+
     private fun details(runner: CalibrationRunner, diagnostics: () -> String): String =
-        listOf(runner.timings.summary(), runCatching(diagnostics).getOrDefault("")).filter { it.isNotBlank() }.joinToString("\n")
+        listOf(runner.timings.summary(), runCatching(diagnostics).getOrDefault(""), deviceInfo).filter { it.isNotBlank() }.joinToString("\n")
 
     private suspend fun showFramingFrame(out: LedOutput) {
         val level = config.ledLevel
