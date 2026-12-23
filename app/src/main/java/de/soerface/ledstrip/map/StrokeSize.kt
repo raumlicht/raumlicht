@@ -27,6 +27,9 @@ object StrokeSize {
     /** Size to slider position 0..1. */
     fun toSlider(size: Float): Float = (ln(clamp(size) / MIN) / ln(MAX / MIN)).coerceIn(0f, 1f)
 
+    /** Radius in metres of the 3D brush / light for [size]: twice the LED spacing per size step (default brush 10 cm at 30 LEDs/m). */
+    fun radiusM(size: Float, spacingM: Float): Float = clamp(size) * spacingM * 2f
+
     fun default(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) DEFAULT_LIGHT else DEFAULT_BRUSH
 
     /**

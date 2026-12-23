@@ -21,6 +21,10 @@ import de.soerface.ledstrip.map.PaintSession
 import de.soerface.ledstrip.map.PaintTool
 import de.soerface.ledstrip.map.StrokeSize
 import de.soerface.ledstrip.data.RoomStore
+import de.soerface.ledstrip.data.DemoRooms
+import de.soerface.ledstrip.calibration.sim.DemoScene3D
+import de.soerface.ledstrip.calibration.sim.VirtualLayout3D
+import de.soerface.ledstrip.map.MapGeometry3D
 import de.soerface.ledstrip.rooms.MapSegment
 import de.soerface.ledstrip.rooms.Room
 import de.soerface.ledstrip.rooms.RoomDevice
@@ -147,9 +151,23 @@ data class PaintUiState(
     /** Stroke width of Brush and Light, in LED spacings (see [StrokeSize]). */
     val brushSize: Float = StrokeSize.DEFAULT_BRUSH,
     val lightSize: Float = StrokeSize.DEFAULT_LIGHT,
+    /** Show the 3D view (if there is a 3D map); null = not chosen yet (3D if there is one). */
+    val view3D: Boolean? = null,
+    /** 3D view: one finger turns the view instead of painting ("View" tool). */
+    val orbit3D: Boolean = false,
+    /** What the 3D brush reaches. */
+    val brushMode3D: BrushMode3D = BrushMode3D.SPHERE,
 ) {
     /** Stroke size of [tool] (Brush or Light). */
     fun sizeOf(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) lightSize else brushSize
+}
+
+/** What the brush reaches in the 3D view. */
+enum class BrushMode3D(val label: String) {
+    /** The LED under the finger and every LED within the brush radius around it in space (also strips behind). */
+    SPHERE("Sphere"),
+    /** Every LED under the finger on screen, front and back (like the 2D brush). */
+    SCREEN("Under finger"),
 }
 
 /** What the map screen does: paint by touch, or play an effect in space. */
@@ -224,6 +242,14 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     val geometry: StateFlow<MapGeometry?> get() = _geometry
     private val _geometry = MutableStateFlow<MapGeometry?>(null)
 
+    /** The 3D map's geometry with the room's front, null without a 3D map. */
+    val geometry3D: StateFlow<MapGeometry3D?> get() = _geometry3D
+    private val _geometry3D = MutableStateFlow<MapGeometry3D?>(null)
+
+    /** The effect space of the current maps (for the effect overlays), null without a map. */
+    val effectSpace: StateFlow<EffectSpace?> get() = _effectSpace
+    private val _effectSpace = MutableStateFlow<EffectSpace?>(null)
+
     /** Colours to draw on the map: the painted state (with the light trail) or the effect; null without a map. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val mapColors: StateFlow<IntArray?> = displaySource
@@ -250,13 +276,16 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val r = store.room(roomId) ?: throw IllegalStateException("The room no longer exists")
                 val inView = if (soloDeviceId != null) listOfNotNull(r.device(soloDeviceId)) else r.devices
                 if (inView.isEmpty()) throw IllegalStateException("This room has no WLED devices yet: add one first")
+                // the 3D demo room: its strips' 2D layouts are the front view of its 3D scene
+                val demo3D = if (r.id == DemoRooms.three.id) demo3DLayout(r) else null
                 // the devices: simulated ones in demo rooms, else WLED over the network
                 val sims = ArrayList<SimulatedWledDevice>()
                 for ((i, d) in inView.withIndex()) {
                     created += if (d.simulated) {
                         val index = r.devices.indexOf(d)
                         SimulatedWledDevice(
-                            layout = VirtualLayout.create(DEMO_SHAPES[index % DEMO_SHAPES.size], d.ledCount),
+                            layout = demo3D?.let { DemoScene3D.frontLayout(it, demoRange(r, index)) }
+                                ?: VirtualLayout.create(DEMO_SHAPES[index % DEMO_SHAPES.size], d.ledCount),
                             name = d.label,
                             mac = "02000000000${index + 1}",
                         ).also { sims += it }
@@ -307,7 +336,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 scene = when {
                     sims.size != created.size -> null
                     sims.size == 1 -> sims[0]
-                    else -> SimulatedRoomScene(sims, viewModelScope)
+                    // the 3D demo's strips stay where they are in its 3D scene
+                    else -> SimulatedRoomScene(sims, viewModelScope, offsets = if (demo3D != null) sims.map { VirtualLayout.Point(0f, 0f) } else null)
                 }
                 previewSource.value = scene?.leds ?: out.lastFrame
                 val on = coroutineScope {
@@ -347,7 +377,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 saved?.let { restoreSettings(it) }
                 val colors = saved?.let { RoomMaps.adaptColors(it.colors, it.segments, addressing) }
-                setupPainting(maps2D.first, colors)
+                setupPainting(maps2D.first, maps2D.third, colors)
                 // show the painted state or the effect again, so the strip looks as it was left
                 if (_effects.value.mode == MapMode.EFFECTS) startEffects()
                 else if (colors != null && colors.any { it != 0 }) paintSession?.start()
@@ -368,7 +398,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val key = r.storageKey
         val full = if (solo == null) view else RoomAddressing.of(r.devices.filter { it.ledCount > 0 })
         var map = maps.load(key)?.let { RoomMaps.adapt(it, full) }
-        var map3D = maps.load3D(key)?.map?.let { RoomMaps.adapt(it, full) }
+        var saved3D = maps.load3D(key)
+        if (saved3D == null && r.id == DemoRooms.three.id) {
+            // the 3D demo room comes with a ready-made 3D map of its scene (a walk replaces it)
+            saved3D = Saved3D(DemoScene3D.map(demo3DLayout(r)).copy(segments = full.segments))
+            maps.save3D(key, saved3D)
+        }
+        var map3D = saved3D?.map?.let { RoomMaps.adapt(it, full) }
         if (solo != null) {
             val d = full.indexOf(solo)
             map = if (d >= 0) map?.let { RoomMaps.subset(it, full, d) } else null
@@ -414,7 +450,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         pollJob?.cancel()
         pollJob = null
         flushSave()
-        setupPainting(null, null)
+        setupPainting(null, null, null)
         patternJob?.cancel()
         patternJob = null
         output?.close()
@@ -427,6 +463,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         room = null
         previewSource.value = null
         _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null, ledMap3D = null, loading = false, openingRoomId = null, blinking = null) }
+        _paint.update { it.copy(view3D = null, orbit3D = false) }
         _effects.value = EffectsUiState()
     }
 
@@ -518,7 +555,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val segments = _state.value.session?.addressing?.segments
         val m = map.copy(segments = segments)
         _state.update { it.copy(ledMap = m, mapPhoto = null) }
-        setupPainting(m, paintSession?.painter?.painted())
+        setupPainting(m, _state.value.ledMap3D, paintSession?.painter?.painted())
         viewModelScope.launch {
             try {
                 maps.save(key, m, photo, keepPhoto)
@@ -546,7 +583,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteMap() {
         val key = roomMapKey() ?: return
         _state.update { it.copy(ledMap = null, mapPhoto = null) }
-        setupPainting(null, null)
+        setupPainting(null, _state.value.ledMap3D, paintSession?.painter?.painted())
         viewModelScope.launch { maps.delete(key) }
     }
 
@@ -566,8 +603,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun save3D(saved: Saved3D) {
         val key = roomMapKey() ?: return
-        val s = saved.copy(map = saved.map.copy(segments = _state.value.session?.addressing?.segments))
+        // the front follows the map if the reconstruction turned (views added), else the first view's again
+        val old = _state.value.ledMap3D
+        val front = old?.frontYaw?.let { f -> MapGeometry3D.yawChange(old, saved.map)?.let { MapGeometry3D.wrap(f + it) } }
+        val s = saved.copy(map = saved.map.copy(segments = _state.value.session?.addressing?.segments, frontYaw = front))
         _state.update { it.copy(ledMap3D = s.map) }
+        setupPainting(_state.value.ledMap, s.map, paintSession?.painter?.painted())
         ioScope.launch {
             try {
                 maps.save3D(key, s)
@@ -580,36 +621,71 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun delete3D() {
         val key = roomMapKey() ?: return
         _state.update { it.copy(ledMap3D = null) }
+        setupPainting(_state.value.ledMap, null, paintSession?.painter?.painted())
         ioScope.launch { maps.delete3D(key) }
+    }
+
+    /**
+     * Sets the room's front to [yaw] (radians, see [MapGeometry3D.frontYaw]): saved with the
+     * room's 3D map, also from the single-strip view.
+     */
+    fun setFront(yaw: Double) {
+        val map = _state.value.ledMap3D ?: return
+        val key = room?.storageKey ?: return
+        val front = MapGeometry3D.wrap(yaw)
+        _state.update { it.copy(ledMap3D = map.copy(frontYaw = front)) }
+        setupPainting(_state.value.ledMap, _state.value.ledMap3D, paintSession?.painter?.painted())
+        ioScope.launch {
+            try {
+                val saved = maps.load3D(key) ?: return@launch
+                maps.save3D(key, saved.copy(map = saved.map.copy(frontYaw = front)))
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Could not save the front: ${e.message}") }
+            }
+        }
     }
 
     // ---- painting on the map ----
 
-    private fun setupPainting(map: LedMap?, colors: IntArray?) {
+    /**
+     * Paint session and effect player for the view's maps: the 2D map (or, without one, the 3D
+     * map's front projection) and the 3D map, keeping [colors] (painted state, room order).
+     */
+    private fun setupPainting(map: LedMap?, map3D: LedMap3D?, colors: IntArray?) {
+        val wasStreaming = paintSession?.streaming == true
         paintSession?.stop()
         val wasPlaying = effectPlayer?.playing == true
         effectPlayer?.stop()
         val out = output
-        if (map == null || out == null || map.ledCount != out.ledCount) {
+        val g3 = map3D?.takeIf { out != null && it.ledCount == out.ledCount }?.let(MapGeometry3D::of)
+        val geometry = map?.takeIf { out != null && it.ledCount == out.ledCount }?.let(MapGeometry::of) ?: g3?.frontProjection()
+        if (geometry == null || out == null) {
             paintSession = null
             effectPlayer = null
             displaySource.value = null
             _geometry.value = null
+            _geometry3D.value = null
+            _effectSpace.value = null
             return
         }
-        val geometry = MapGeometry.of(map)
         val session = PaintSession(MapPainter(geometry, colors), out, viewModelScope)
         session.brightness = _paint.value.brightness
         paintSession = session
         val e = _effects.value
-        effectPlayer = EffectPlayer(EffectSpace.of(geometry), out, viewModelScope).apply {
-            effect = e.kind.create()
-            params = e.current
+        val space = EffectSpace.of(geometry, g3)
+        // a 3D effect without a 3D map (it was deleted): back to the first effect
+        if (e.kind.needs3D && g3 == null) _effects.update { it.copy(kind = EffectKind.SWEEP) }
+        effectPlayer = EffectPlayer(space, out, viewModelScope).apply {
+            effect = _effects.value.kind.create()
+            params = _effects.value.current
             brightness = _paint.value.brightness
         }
         _geometry.value = geometry
+        _geometry3D.value = g3
+        _effectSpace.value = space
         updateDisplaySource()
         if (wasPlaying) effectPlayer?.start()
+        else if (wasStreaming) session.start()
     }
 
     private fun updateDisplaySource() {
@@ -644,6 +720,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 customSelected = saved.customSelected,
                 brightness = saved.brightness,
                 showPhoto = saved.showPhoto,
+                view3D = saved.view3D,
+                brushMode3D = BrushMode3D.entries.firstOrNull { m -> m.name == saved.brushMode3D } ?: BrushMode3D.SPHERE,
             )
         }
     }
@@ -663,7 +741,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setTool(tool: PaintTool) {
-        _paint.update { it.copy(tool = tool) }
+        _paint.update { it.copy(tool = tool, orbit3D = false) }
         scheduleSave()
     }
 
@@ -713,6 +791,48 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         paintSession?.lightEnd()
     }
 
+    // ---- painting on the 3D view ----
+
+    /** Brush / Light radius in the 3D view, metres (the size control times twice the LED spacing). */
+    fun radius3D(tool: PaintTool = _paint.value.tool): Float =
+        StrokeSize.radiusM(_paint.value.sizeOf(tool), _geometry3D.value?.spacingM ?: EffectSpace.DEFAULT_SPACING_M)
+
+    /** 3D brush: paints the spheres around the LEDs [centers] (picked under the finger). */
+    fun brush3D(centers: IntArray) {
+        val g = _geometry3D.value ?: return
+        val r = radius3D(PaintTool.BRUSH)
+        painting { p -> for (c in centers) p.brushSphere(g, c, r, _paint.value.color) }
+    }
+
+    /** Paints exactly the LEDs [indices] (the "under finger" 3D brush). */
+    fun paintLeds(indices: IntArray) = painting { it.paint(indices, _paint.value.color) }
+
+    /** Tap tool on the 3D view: toggles LED [i]. */
+    fun tapLed(i: Int) = painting { it.toggleLed(i, _paint.value.color) }
+
+    /** Light tool on the 3D view: the finger is on LED [center]. */
+    fun light3D(center: Int) {
+        val session = paintSession ?: return
+        val g = _geometry3D.value ?: return
+        stopPattern()
+        session.lightSphere(g, center, radius3D(PaintTool.LIGHT), _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
+    }
+
+    fun setView3D(on: Boolean) {
+        _paint.update { it.copy(view3D = on) }
+        scheduleSave()
+    }
+
+    /** "View" tool of the 3D view: one finger turns it. */
+    fun setOrbit3D(on: Boolean) {
+        _paint.update { it.copy(orbit3D = on) }
+    }
+
+    fun setBrushMode3D(mode: BrushMode3D) {
+        _paint.update { it.copy(brushMode3D = mode) }
+        scheduleSave()
+    }
+
     fun fillAll() = painting { it.fillAll(_paint.value.color) }
 
     fun clearAll() = painting { it.clearAll() }
@@ -749,6 +869,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEffect(kind: EffectKind) {
+        if (kind.needs3D && _geometry3D.value == null) return
         _effects.update { it.copy(kind = kind) }
         effectPlayer?.let {
             it.effect = kind.create()
@@ -765,12 +886,32 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         scheduleSave()
     }
 
+    /** A tap on LED [i] in the 3D view in effects mode: moves the (2D or 3D) origin there and fires a ripple / shell. */
+    fun effectTapLed(i: Int) {
+        val player = effectPlayer ?: return
+        val s = player.space
+        if (i !in 0 until s.size) return
+        val kind = _effects.value.kind
+        if (kind.usesOrigin3D) updateEffect { it.copy(origin3X = s.x[i], origin3Y = s.y[i], origin3Z = s.z[i]) }
+        if (kind.usesOrigin) updateEffect { it.copy(originX = s.u[i], originY = s.v[i]) }
+        if (!player.playing) startEffects()
+        player.tapLed(i)
+    }
+
+    /** The 3D origin back to the room's centre. */
+    fun centreOrigin3D() = updateEffect { it.copy(origin3X = 0.5f, origin3Y = 0.5f, origin3Z = 0.5f) }
+
     /** Resets the selected effect's parameters to its defaults. */
     fun resetEffect() = updateEffect { _effects.value.kind.defaults }
 
     /** A tap on the map (map coordinates) in effects mode: moves the origin and fires a ripple there. */
     fun effectTap(x: Float, y: Float) {
         val player = effectPlayer ?: return
+        // a 3D effect's origin on the 2D view: the LED tapped
+        if (_effects.value.kind.usesOrigin3D) {
+            _geometry.value?.nearest(x, y)?.let { effectTapLed(it) }
+            return
+        }
         val u = player.space.toEffectX(x)
         val v = player.space.toEffectY(y)
         if (_effects.value.kind.usesOrigin) updateEffect { it.copy(originX = u, originY = v) }
@@ -821,6 +962,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             showPhoto = p.showPhoto,
             brushSize = p.brushSize,
             lightSize = p.lightSize,
+            view3D = p.view3D,
+            brushMode3D = p.brushMode3D.name,
             mode = e.mode.name,
             effect = e.kind.name,
             effectParams = e.params.mapKeys { it.key.name },
@@ -898,5 +1041,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         const val INFO_TIMEOUT_MILLIS = 4_000L
         /** Layout of each simulated strip in a demo room, by its place in the room. */
         val DEMO_SHAPES = listOf(LayoutShape.FREEFORM, LayoutShape.S_CURVE, LayoutShape.SPIRAL, LayoutShape.ZIGZAG)
+
+        /** The 3D demo room's scene (cm): its strips one after the other (see [DemoScene3D.layout]). */
+        fun demo3DLayout(r: Room): VirtualLayout3D {
+            val counts = r.devices.map { it.ledCount }
+            val breaks = counts.runningFold(0) { a, b -> a + b }.drop(1).dropLast(1)
+            return DemoScene3D.layout(counts.sum(), breaks)
+        }
+
+        /** LEDs of device number [index] of [r] in the room's order. */
+        fun demoRange(r: Room, index: Int): IntRange {
+            val start = r.devices.take(index).sumOf { it.ledCount }
+            return start until start + r.devices[index].ledCount
+        }
     }
 }

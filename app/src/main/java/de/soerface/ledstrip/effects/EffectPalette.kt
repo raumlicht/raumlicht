@@ -25,16 +25,18 @@ enum class EffectPalette(val label: String, private val stops: IntArray) {
         fun hsv(hue: Float): Int {
             val h = ((hue % 360f) + 360f) % 360f / 60f
             val x = 1f - kotlin.math.abs(h % 2f - 1f)
-            val (r, g, b) = when (h.toInt()) {
-                0 -> Triple(1f, x, 0f)
-                1 -> Triple(x, 1f, 0f)
-                2 -> Triple(0f, 1f, x)
-                3 -> Triple(0f, x, 1f)
-                4 -> Triple(x, 0f, 1f)
-                else -> Triple(1f, 0f, x)
+            // no Triple here: this runs per LED and frame
+            return when (h.toInt()) {
+                0 -> rgb(1f, x, 0f)
+                1 -> rgb(x, 1f, 0f)
+                2 -> rgb(0f, 1f, x)
+                3 -> rgb(0f, x, 1f)
+                4 -> rgb(x, 0f, 1f)
+                else -> rgb(1f, 0f, x)
             }
-            return (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
         }
+
+        private fun rgb(r: Float, g: Float, b: Float): Int = (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
 
         private fun ch(v: Float) = (v * 255f + 0.5f).toInt().coerceIn(0, 255)
     }

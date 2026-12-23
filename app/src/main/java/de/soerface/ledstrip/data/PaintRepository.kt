@@ -22,6 +22,10 @@ data class SavedPaint(
     /** Stroke width of Brush and Light, in LED spacings; null = default. */
     val brushSize: Float? = null,
     val lightSize: Float? = null,
+    /** Map screen shows the 3D view; null = not chosen. */
+    val view3D: Boolean? = null,
+    /** 3D brush reach (BrushMode3D name). */
+    val brushMode3D: String? = null,
     /** "PAINT" or "EFFECTS". */
     val mode: String? = null,
     /** Name of the selected effect kind. */

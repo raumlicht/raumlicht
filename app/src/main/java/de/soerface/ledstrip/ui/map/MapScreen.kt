@@ -73,6 +73,8 @@ import de.soerface.ledstrip.effects.EffectKind
 import de.soerface.ledstrip.effects.EffectParams
 import de.soerface.ledstrip.effects.EffectSpace
 import de.soerface.ledstrip.map.MapGeometry
+import de.soerface.ledstrip.map.MapGeometry3D
+import de.soerface.ledstrip.ui.BrushMode3D
 import de.soerface.ledstrip.map.MapPainter
 import de.soerface.ledstrip.map.PaintTool
 import de.soerface.ledstrip.map.StrokeSize
@@ -112,6 +114,8 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
     val colors by viewModel.mapColors.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     val effects by viewModel.effects.collectAsStateWithLifecycle()
+    val geometry3D by viewModel.geometry3D.collectAsStateWithLifecycle()
+    val space by viewModel.effectSpace.collectAsStateWithLifecycle()
     BackHandler(onBack = onDisconnect)
     val input = remember(viewModel) {
         object : MapInput {
@@ -124,7 +128,17 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
                 viewModel.effectDrag(x0, y0, x1, y1, minLength)
         }
     }
-    val map = state.ledMap ?: return
+    val input3D = remember(viewModel) {
+        object : Map3DInput {
+            override fun brush(centers: IntArray) = viewModel.brush3D(centers)
+            override fun paintLeds(indices: IntArray) = viewModel.paintLeds(indices)
+            override fun tapLed(i: Int) = viewModel.tapLed(i)
+            override fun light(center: Int) = viewModel.light3D(center)
+            override fun lightEnd() = viewModel.lightEnd()
+            override fun effectTapLed(i: Int) = viewModel.effectTapLed(i)
+        }
+    }
+    val map = state.ledMap
     val g = geometry ?: return
     // while a test pattern runs the map shows its live colours, otherwise the painted state
     val shown: IntArray? = if (state.pattern != null) preview?.toIntArray() else colors
@@ -158,6 +172,15 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         onRoom = onRoom,
         onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
         canCalibrate = viewModel.canCalibrate,
+        geometry3D = geometry3D,
+        space = space,
+        input3D = input3D,
+        radius3D = viewModel.radius3D(paint.tool),
+        onView3D = viewModel::setView3D,
+        onOrbit3D = viewModel::setOrbit3D,
+        onBrushMode3D = viewModel::setBrushMode3D,
+        onSetFront = viewModel::setFront,
+        onCentre3D = viewModel::centreOrigin3D,
     )
 }
 
@@ -165,7 +188,8 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
 @Composable
 fun MapScreen(
     state: DeviceUiState,
-    map: LedMap,
+    /** The 2D map; null if the room has only a 3D map (the 2D view then shows its front projection). */
+    map: LedMap?,
     geometry: MapGeometry,
     paint: PaintUiState,
     effects: EffectsUiState,
@@ -194,7 +218,18 @@ fun MapScreen(
     /** Whole room (null) or one strip of it. */
     onView: (String?) -> Unit = {},
     canCalibrate: Boolean = true,
+    geometry3D: MapGeometry3D? = null,
+    space: EffectSpace? = null,
+    input3D: Map3DInput? = null,
+    /** Brush / Light radius in the 3D view, metres. */
+    radius3D: Float = 0.1f,
+    onView3D: (Boolean) -> Unit = {},
+    onOrbit3D: (Boolean) -> Unit = {},
+    onBrushMode3D: (BrushMode3D) -> Unit = {},
+    onSetFront: (Double) -> Unit = {},
+    onCentre3D: () -> Unit = {},
 ) {
+    val show3D = geometry3D != null && input3D != null && (paint.view3D ?: true)
     val session = state.session
     var menu by remember { mutableStateOf(false) }
     // the stroke size circle shows on the map for a moment after the slider moved
@@ -218,7 +253,8 @@ fun MapScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "${map.ledCount} LEDs · ${map.foundCount} seen" + if (session?.demo == true) " · demo" else "",
+                            (if (map != null) "${map.ledCount} LEDs · ${map.foundCount} seen" else "${geometry.size} LEDs · 3D map") +
+                                if (session?.demo == true) " · demo" else "",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -255,7 +291,7 @@ fun MapScreen(
                                     onClick = { menu = false; onPower(!session.on) },
                                 )
                             }
-                            DropdownMenuItem(
+                            if (state.mapPhoto != null) DropdownMenuItem(
                                 text = { Text(if (paint.showPhoto) "Hide photo" else "Show photo") },
                                 onClick = { menu = false; onShowPhoto(!paint.showPhoto) },
                             )
@@ -301,18 +337,44 @@ fun MapScreen(
             }
             val effectsMode = effects.mode == MapMode.EFFECTS
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                InteractiveMap(
-                    geometry = geometry,
-                    photo = state.mapPhoto.takeIf { paint.showPhoto },
-                    colors = colors,
-                    tool = paint.tool,
-                    strokeSize = paint.sizeOf(paint.tool),
-                    sizePreview = sizePreview && (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT),
-                    brightness = paint.brightness,
-                    input = input,
-                    effects = effects.takeIf { effectsMode },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (show3D) {
+                    InteractiveMap3D(
+                        geometry = geometry3D!!,
+                        space = space,
+                        colors = colors,
+                        tool = paint.tool,
+                        orbit = paint.orbit3D,
+                        brushMode = paint.brushMode3D,
+                        radiusM = radius3D,
+                        strokeSize = paint.sizeOf(paint.tool),
+                        sizePreview = sizePreview && (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT),
+                        brightness = paint.brightness,
+                        input = input3D!!,
+                        effects = effects.takeIf { effectsMode },
+                        onSetFront = onSetFront,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    InteractiveMap(
+                        geometry = geometry,
+                        photo = state.mapPhoto.takeIf { paint.showPhoto },
+                        colors = colors,
+                        tool = paint.tool,
+                        strokeSize = paint.sizeOf(paint.tool),
+                        sizePreview = sizePreview && (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT),
+                        brightness = paint.brightness,
+                        input = input,
+                        effects = effects.takeIf { effectsMode },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (geometry3D != null && input3D != null) {
+                    // 2D / 3D view switch
+                    Row(Modifier.align(Alignment.TopStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(selected = !show3D, onClick = { onView3D(false) }, label = { Text("2D") })
+                        FilterChip(selected = show3D, onClick = { onView3D(true) }, label = { Text("3D") })
+                    }
+                }
                 state.pattern?.let { p ->
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -325,7 +387,7 @@ fun MapScreen(
                         }
                     }
                 }
-                if (state.mapPhoto != null) {
+                if (state.mapPhoto != null && !show3D) {
                     FilterChip(
                         selected = paint.showPhoto,
                         onClick = { onShowPhoto(!paint.showPhoto) },
@@ -343,23 +405,38 @@ fun MapScreen(
                     onParams = onEffectParams,
                     onReset = onResetEffect,
                     onBrightness = onBrightness,
+                    has3D = geometry3D != null,
+                    onCentre = onCentre3D,
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 return@Column
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                // the 3D view has a "View" tool: one finger turns it
+                val n = PaintTool.entries.size + if (show3D) 1 else 0
+                if (show3D) {
+                    SegmentedButton(
+                        selected = paint.orbit3D,
+                        onClick = { onOrbit3D(true) },
+                        shape = SegmentedButtonDefaults.itemShape(0, n),
+                        icon = {},
+                        label = { Text("View") },
+                    )
+                }
                 PaintTool.entries.forEachIndexed { i, t ->
                     SegmentedButton(
-                        selected = paint.tool == t,
+                        selected = paint.tool == t && !(show3D && paint.orbit3D),
                         onClick = { onTool(t) },
-                        shape = SegmentedButtonDefaults.itemShape(i, PaintTool.entries.size),
+                        shape = SegmentedButtonDefaults.itemShape(i + n - PaintTool.entries.size, n),
                         icon = {},
                         label = { Text(t.label) },
                     )
                 }
             }
-            if (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT) {
+            val sizeTool = (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT) && !(show3D && paint.orbit3D)
+            if (sizeTool) {
                 val size = paint.sizeOf(paint.tool)
+                val sphere = show3D && (paint.tool == PaintTool.LIGHT || paint.brushMode3D == BrushMode3D.SPHERE)
                 LabeledSlider(
                     "Size",
                     StrokeSize.toSlider(size),
@@ -368,11 +445,19 @@ fun MapScreen(
                         sizeChanges++
                     },
                     0f..1f,
-                    "%.1f×".format(size),
+                    if (sphere) "%.0f cm".format(radius3D * 100) else "%.1f×".format(size),
                 )
             }
+            if (show3D && paint.tool == PaintTool.BRUSH && !paint.orbit3D) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Reach", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp))
+                    BrushMode3D.entries.forEach { m ->
+                        FilterChip(selected = paint.brushMode3D == m, onClick = { onBrushMode3D(m) }, label = { Text(m.label) })
+                    }
+                }
+            }
             Text(
-                hint(paint),
+                if (show3D) hint3D(paint) else hint(paint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -387,6 +472,15 @@ fun MapScreen(
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
     }
+}
+
+private fun hint3D(paint: PaintUiState): String = when {
+    paint.orbit3D -> "Drag to turn the model, pinch to zoom. \"Set as front\" makes the current side the room's front."
+    paint.tool == PaintTool.BRUSH && paint.brushMode3D == BrushMode3D.SPHERE ->
+        "Drag over the LEDs: the one under your finger and all within the sphere around it are painted, also strips behind. Two fingers turn."
+    paint.tool == PaintTool.BRUSH -> "Drag over the LEDs: everything under your finger is painted, front and back. Two fingers turn."
+    paint.tool == PaintTool.TAP -> "Tap an LED to switch it on or off. Two fingers turn."
+    else -> "Swipe over the strip: the LEDs around your finger light up in space and fade out behind it."
 }
 
 private fun hint(paint: PaintUiState): String = when (paint.tool) {

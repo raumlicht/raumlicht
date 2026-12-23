@@ -564,3 +564,119 @@ on the small helix, and the map's scale error adds up over 3 m). Redo is about a
 other strips stay connected among themselves; if the moved strip was the only connection
 between the others (the helix here), their old views fall apart into two groups that only the
 new views join again, and a complete new walk is better.
+
+## 3D effects and painting
+
+Built 2026-12-23, without hardware at hand: everything is checked by JVM tests and by images
+rendered on the JVM with the app's own projection code (no emulator).
+
+### Room frame and front
+
+- `MapGeometry3D` (package `map`) holds a 3D map for painting and effects: world positions in
+  metres (y up along gravity), `estimated` (unseen LEDs, drawn hollow), the spacing and the
+  room's **front**.
+- The front is a heading `frontYaw`: the direction from the setup towards the viewer is
+  (sin, 0, cos) in the map's world frame. The **room frame** turns the world about the vertical
+  so that the front is +z: x = right as seen from the front, y = up, z = towards the viewer.
+- Default: the heading of the first calibration view (the view with the smallest id), from the
+  LEDs' centroid towards its camera. "Set as front" in the 3D view stores the current view
+  heading in `LedMap3D.frontYaw` (saved in `<key>.3d.json`, also from the single-strip view).
+- When the 3D map is saved again (views added), the reconstruction may have picked another
+  reference camera, so its world frame may have turned. `MapGeometry3D.yawChange` fits the yaw
+  between the old and the new map over the LEDs measured in both (least squares on the centred
+  horizontal positions) and turns the saved front with it; with fewer than 6 such LEDs the front
+  goes back to the default.
+
+### Effect space
+
+`EffectSpace` keeps the 2D positions `u`, `v` (unchanged, so the 2D effects look as before) and
+adds `x`, `y`, `z`: the LEDs in the room frame, their bounding box scaled so the longest side is
+0..1, centred on 0.5, plus `metresPerUnit`. Without a 3D map the 2D map stands up (x = u,
+y = 1 - v, z = 0.5, metres from the median LED spacing at 30 LEDs/m), so 3D effects would run;
+the app only offers them with a 3D map. The 2D positions come from the 2D map, or for a room
+with only a 3D map from its front projection (`MapGeometry3D.frontProjection`, which is then
+also the 2D view).
+
+| effect | what | parameters | test |
+|---|---|---|---|
+| Rise | a horizontal band moves from below the lowest to above the highest LED in 3 s, leaving a glow below it; one palette colour per band | band width (5-35 % of the height), Up / Down | LEDs peak in height order, at the expected times; Down reverses |
+| Sphere | shells expand from the 3D origin every 2 s at 0.35 units/s, fading with the radius; taps on LEDs fire extra shells (8 at most) | shell width, origin (tap an LED) | each LED peaks at distance / speed (±0.02 s), taps start at the LED |
+| Spin | a vertical half-plane turns around the vertical axis through the origin in 3 s, with an afterglow of 2.2 rad behind it; LEDs on the axis stay dim | beam width (9-72°), clockwise / counter-clockwise (seen from above), axis (tap an LED) | the brightest LED is at the beam angle, the afterglow is behind, nothing ahead |
+| Rain | vertical columns (5-25 cm, by size) with 3 drops each, random periods; a drop falls at 1.6 m/s with an 18 cm tail | column width, palette | a drop takes 0.31 s for 50 cm |
+| Fire | two octaves of 3D noise moving up at 0.7 m/s; heat falls with the height above the lowest LED | flame height 0.25-2 m | the lowest LEDs are far brighter than the highest |
+| Nebula | two octaves of 3D value noise drifting in three directions | blob size, palette | renders, noise is smooth and in 0..1 |
+| Wave | cos² crests along one of six directions, 0.3 units/s | wavelength, direction | the crest moves at the speed in the chosen direction |
+
+All effects allocate nothing per frame (checked with the thread allocation counter in
+`Effects3DBenchmarkTest`; `EffectPalette.hsv` used to allocate a `Triple` per LED, now fixed).
+Benchmark, 2000 LEDs (tree 600 + helix 400 + shelf corner 500 + free-form 500), desktop JVM,
+1000 frames after warm-up:
+
+| effect | ms/frame | effect | ms/frame |
+|---|---|---|---|
+| Sweep | 0.013 | Rise | 0.015 |
+| Ripple | 0.023 | Sphere | 0.026 |
+| Rainbow | 0.037 | Spin | 0.077 |
+| Breathe | 0.039 | Rain | 0.103 |
+| Plasma | 0.078 | Fire | 0.142 |
+| Chase | 0.005 | Nebula | 0.153 |
+| | | Wave | 0.060 |
+
+Even 10-20x slower on a phone this is ≤ 3 ms of the 20 ms frame (50 fps). The player still
+copies the frame once for the screen and builds the `LedFrame` (as before).
+
+### 3D view and painting
+
+- `OrbitCamera`: perspective orbit around the bounding-box centre, the eye 3.5 radii away;
+  `yaw` is the heading the eye looks from, so `yaw = frontYaw` is the front view. One finger
+  (View tool, effects mode) or two fingers turn it like a globe, pinch zooms (0.4-8x), double
+  tap returns to the front view (pitch 0.25 rad).
+- `Projection3D` projects all LEDs into reused arrays and keeps the drawing order by depth
+  (insertion sort, nearly linear frame to frame). LEDs are drawn far to near, radius ×0.65-1.35
+  and alpha 0.45-1 from the far to the near side; unseen LEDs as rings, the strip as a faint line
+  between neighbours (not across strips), a floor ring with an arrow towards the front.
+- **Picking** (`pick`): the LED nearest to the finger on screen within 28 dp; among those within
+  6 dp of the nearest, the one nearest to the camera wins (so the front strip is hit rather than
+  the one behind it). A finger move is sampled every 6 dp (`pickAlong`), so fast strokes leave no
+  gaps.
+- **Brush, sphere (default)**: around each picked LED every LED within the radius in space is
+  painted (`MapGeometry3D.withinSphere`): a strip 3 cm behind is painted, one 20 cm behind is not
+  (default radius 10 cm = size 1.5 × 2 × spacing). A translucent sphere shows the reach at the
+  picked LED (its on-screen radius from the depth). **Under finger**: every LED within the 2D
+  stroke radius on screen, at any depth.
+- **Light**: the same sphere with the 2D falloff over the 3D distance; the light trail fades as
+  in 2D. **Tap** toggles the picked LED.
+- The painted state is the one `MapPainter` of the room (indices are room-global), so 2D and 3D
+  views show and change the same colours; painting stops an effect as before.
+
+### Demo
+
+"3D room" on the start screen: three simulated strips (tree 150, helix 100, shelf corner 100)
+placed side by side as in the 3D walk's demo scene (`DemoScene3D.layout`). On first open it gets
+a ready-made 3D map (`DemoScene3D.map`): five views from -60° to +60° around the front at 1.4 m;
+LEDs seen from two of them at least 10° apart are LOCATED (±3 mm noise), from one ONE_VIEW, from
+none UNSEEN (hollow). The strips' 2D layouts (for the 2D calibration camera) are their front
+view. "3D map › Add views / Start over" walks the same scene with the virtual camera.
+
+### Images
+
+`Effects3DImagesTest` writes, with java.awt and the same `OrbitCamera` / `Projection3D`
+(`Render3D`; Compose screenshot tests were not set up: Roborazzi/Paparazzi with AGP 9.5 /
+Kotlin 2.5 / compileSdk 37 is not a quick fit):
+
+- `app/build/effects3d/effect-<kind>.png`: every effect (the 2D ones too, on the front view), 6
+  frames (0-2.5 s) over the tree, the helix, the shelf corner and the 3-strip room;
+- `app/build/effects3d/paint-3d.png`: the paint view after a brush stroke over the tree (with the
+  sphere preview), a dab on the helix, a stroke and the light trail on the shelf, from the front
+  and turned 63°.
+
+### Not built / open
+
+- No hardware test yet. On a real strip check: the front default (is the first view really
+  "the front"?), whether 10 cm is a good default brush, the rain speed and fire height in a real
+  room, and the 3D view's frame rate with ~1000+ LEDs on the phone (the drawing, not the effects,
+  is the expensive part: one radial gradient per lit LED).
+- Fire starts at the room's lowest LED: a strip high up on a shelf burns only with a large flame
+  height.
+- 2D effects in the 3D view: the direction (Sweep, Rainbow) is set with the slider only (drag
+  turns the model there).

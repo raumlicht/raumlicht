@@ -49,6 +49,12 @@ class MapGeometry3D(
     val roomY: FloatArray get() = ys
     val roomZ = FloatArray(size) { xs[it] * frontX + zs[it] * frontZ }
 
+    /** Bounding box of the LEDs in the room frame: its centre and its longest side (metres; at least 1 µm). */
+    val roomMidX: Float = if (size == 0) 0f else (roomX.min() + roomX.max()) / 2f
+    val roomMidY: Float = if (size == 0) 0f else (ys.min() + ys.max()) / 2f
+    val roomMidZ: Float = if (size == 0) 0f else (roomZ.min() + roomZ.max()) / 2f
+    val roomExtent: Float = if (size == 0) 1f else maxOf(roomX.max() - roomX.min(), ys.max() - ys.min(), roomZ.max() - roomZ.min()).let { if (it > 1e-6f) it else 1f }
+
     /** Centre of the bounding box (world). */
     val centerX: Float
     val centerY: Float

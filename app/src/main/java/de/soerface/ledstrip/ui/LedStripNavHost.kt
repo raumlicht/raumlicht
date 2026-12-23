@@ -136,7 +136,7 @@ fun LedStripNavHost() {
             )
         }
         composable(Routes.DEVICE) {
-            if (state.ledMap != null && state.session != null) {
+            if ((state.ledMap != null || state.ledMap3D != null) && state.session != null) {
                 MapRoute(
                     viewModel = deviceViewModel,
                     onDisconnect = disconnect,

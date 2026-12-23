@@ -20,15 +20,19 @@ object Scenes3D {
     /** The 3D demo room: a tree (150), a helix (100) and a shelf corner (100) side by side. */
     fun roomLayout(): VirtualLayout3D = DemoScene3D.layout(350, listOf(150, 250))
 
-    fun room() = geometry(roomLayout())
+    /** The demo room as its ready-made 3D map gives it (metres, statuses: guessed LEDs hollow). */
+    fun room() = MapGeometry3D.of(DemoScene3D.map(roomLayout()))
+
+    /** A single shape as a ready-made 3D map. */
+    fun mapped(shape: Layout3DShape, leds: Int = 150) = MapGeometry3D.of(DemoScene3D.map(VirtualLayout3D.create(shape, leds)))
 
     fun space(g: MapGeometry3D): EffectSpace = EffectSpace.of(g.frontProjection(), g)
 
     /** The scenes the images and the benchmark use. */
     fun all(): List<Pair<String, MapGeometry3D>> = listOf(
-        "tree" to shape(Layout3DShape.TREE),
-        "helix" to shape(Layout3DShape.HELIX),
-        "shelf corner" to shape(Layout3DShape.SHELF_CORNER),
+        "tree" to mapped(Layout3DShape.TREE),
+        "helix" to mapped(Layout3DShape.HELIX),
+        "shelf corner" to mapped(Layout3DShape.SHELF_CORNER),
         "room (3 strips)" to room(),
     )
 

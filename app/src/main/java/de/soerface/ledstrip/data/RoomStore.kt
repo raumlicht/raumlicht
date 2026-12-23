@@ -77,5 +77,18 @@ object DemoRooms {
         demo = true,
     )
 
-    val all = listOf(one, two)
+    /** A tree, a helix and a shelf corner with a ready-made 3D map: to try the 3D view, 3D effects and 3D painting. */
+    val three = Room(
+        id = "demo3d",
+        name = "Demo room, 3D",
+        devices = listOf(
+            RoomDevice(id = "sim-1", host = "demo", name = "Tree", ledCount = 150, simulated = true),
+            RoomDevice(id = "sim-2", host = "demo", name = "Helix", ledCount = 100, simulated = true),
+            RoomDevice(id = "sim-3", host = "demo", name = "Shelf", ledCount = 100, simulated = true),
+        ),
+        storageKey = "demo3d",
+        demo = true,
+    )
+
+    val all = listOf(one, two, three)
 }

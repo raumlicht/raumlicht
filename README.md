@@ -308,10 +308,37 @@ resets).
   screen's settings are saved per room (`paint/<room key>.json`; one strip on its own:
   `paint/<room key>~<device>.json`) and sent again on the next connect (if anything is lit).
 
+### 3D view
+
+With a 3D map the map screen has a **2D | 3D** switch over the map (the 3D view is the default;
+the choice is saved). A room with only a 3D map (no 2D calibration) opens the map screen too: its
+2D view is the 3D map seen from the front.
+
+- The model: LEDs depth-sorted, nearer ones bigger and brighter, guessed (unseen) ones as rings,
+  a floor ring with a small amber arrow on the room's **front**.
+- **Two fingers** turn the model (drag) and zoom (pinch); **double tap** goes back to the front
+  view ("Front view" chip too). The **View** tool makes one finger turn it.
+- **Set as front**: turn the model until you look at it from where you usually stand, tap
+  "Set as front". Saved with the room's 3D map; default: the direction of the first 3D view.
+  Effects use it for left/right/front/back, and the 2D view of a 3D-only room is drawn from it.
+- **Brush**: the LED nearest to the finger is picked (on screen; if two are about as near, the
+  one nearer to you wins), and every LED within a **sphere** around it is painted, so a strip
+  behind within the radius is hit too. A translucent sphere shows the reach while touching. The
+  size slider shows the radius in cm (twice the LED spacing per step: default 10 cm). **Reach:
+  Under finger** switches to the 2D behaviour (everything under the finger on screen, front and
+  back).
+- **Light** works the same in space: the LEDs around the picked one glow and fade out.
+  **Tap** toggles the picked LED.
+- Painting is the same state in both views (one painting per room) and stops a running effect,
+  as in 2D.
+
 The logic is plain Kotlin in `map/` and unit-tested: `MapGeometry` (nearest LED, LEDs within a
 radius or along a finger move, ranges), `Viewport` (map <-> screen with fit, letterboxing, zoom,
 pan), `StrokeSize` (stroke radius), `LightTrail` (fade), `MapPainter` (the tools, blending, brightness) and `PaintSession`
 (streams the painter to the `LedOutput` and animates the trail). `DeviceViewModel` holds them.
+For 3D: `MapGeometry3D` (positions in metres, the room frame with its front, sphere selection,
+front projection), `OrbitCamera` and `Projection3D` (the 3D view's projection, depth order and
+touch picking; the Compose view and the JVM test renderer share them).
 
 ## Effects in space
 
@@ -327,17 +354,41 @@ kept, longer side 0..1), so an effect spans the strip whatever its shape.
 - **Plasma**: smooth 2D noise flowing over the shape (palette, blob size, speed).
 - **Chase**: the classic light running along the strip index, for comparison.
 
+**With a 3D map** there are 3D effects too (marked "3D"; without a 3D map they are not offered).
+They use real 3D positions in the room frame (up along gravity, left/right/front/back from the
+room's front), normalized to the room's bounding box, and real sizes where it matters:
+
+- **Rise**: bands of light rise through the room (or sink: Up / Down), one palette colour each.
+- **Sphere**: shells of light expand from a point; tap an LED in the 3D view to move the centre
+  (and fire a shell from there), "Room centre" puts it back.
+- **Spin**: a lighthouse beam turns around a vertical axis (clockwise or counter-clockwise seen
+  from above) with an afterglow; tap an LED to move the axis.
+- **Rain**: drops fall at 1.6 m/s through vertical columns (size = column width, 5-25 cm).
+- **Fire**: flames rise from the lowest LEDs; size = how high they reach (0.25-2 m).
+- **Nebula**: smooth 3D noise drifting through the room (Plasma in space).
+- **Wave**: a wave travels through the room: right, left, up, down, to front or to back.
+
+The 2D effects keep working with a 3D map: on the 2D map's positions, or (a room with only a 3D
+map) on the front view. They span all strips of the room. In the 3D view a drag turns the model
+in effects mode; a tap on an LED moves the origin of Ripple / Breathe / Sphere / Spin there.
+
 Palettes: rainbow, warm, ocean, fire, neon. Dragging on the map sets the direction (an arrow
 shows it) or moves the origin; sliders do the same. Brightness is shared with painting. Switching
 back to Paint stops the effect and shows the painted state again; a test pattern from the menu
 pauses it ("Stop" resumes). The mode, the selected effect and each effect's parameters are saved
 per device, and an effect that was running is resumed on the next connect.
 
-`effects/` is plain Kotlin and unit-tested: `EffectSpace` (normalization), the effects
+`effects/` is plain Kotlin and unit-tested: `EffectSpace` (normalization, 2D and 3D), the effects
 (`Effect.render(t, space, params, out)`, no allocation per frame), `EffectPalette`, and
 `EffectPlayer`, which renders at 50 fps on a coroutine into the `LedOutput` (whose frame cap and
 keep-alive do the rest). Effect time runs at 0.25x to 4x real time, so changing the speed does not
-make the effect jump.
+make the effect jump. `Effects3DBenchmarkTest` renders every effect on 2000 LEDs: 0.005-0.15 ms
+per frame on a desktop JVM, no allocation per frame; `Effects3DImagesTest` draws contact sheets of
+every effect over the 3D test scenes and the 3D paint view into `app/build/effects3d/`.
+
+**Demo:** the **3D room** on the start screen (a tree, a helix and a shelf corner, simulated)
+comes with a ready-made 3D map, so the 3D view, the 3D effects and 3D painting can be tried
+without a strip; "3D map › Add views" walks it with the virtual camera as usual.
 
 ## Troubleshooting
 
@@ -432,9 +483,10 @@ app/src/main/java/de/soerface/ledstrip/
   ui/rooms/                    rooms list, room screen (devices), finder, identify screen
   ui/test/                     LED test screen and patterns
   ui/calibration/              calibration screen, CameraX capture
-  map/                         map painting logic: geometry, viewport, tools, light trail, streaming
-  effects/                     effects in space: normalized positions, effects, palettes, player
-  ui/map/                      map screen (touch painting) and the small LED map view
+  map/                         map painting logic: geometry (2D and 3D), viewport, 3D camera and
+                               picking, tools, light trail, streaming
+  effects/                     effects in space: normalized positions (2D and 3D), effects, palettes, player
+  ui/map/                      map screen (touch painting, 2D and 3D view) and the small LED map view
 app/src/test/                  JVM unit tests (WledClient, DDP bytes and timing, simulator incl.
                                DDP over loopback UDP, layouts, patterns, calibration end to end
                                against the virtual camera)

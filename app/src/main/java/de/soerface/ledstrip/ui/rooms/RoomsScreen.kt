@@ -1,5 +1,6 @@
 package de.soerface.ledstrip.ui.rooms
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,13 +117,24 @@ fun RoomsRoute(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 DemoRooms.all.forEach { r ->
                     OutlinedButton(onClick = { open(r) }, enabled = !device.loading) {
-                        Text(if (r.devices.size == 1) "Demo: 1 strip" else "Demo: ${r.devices.size} strips")
+                        Text(
+                            when {
+                                r.id == DemoRooms.three.id -> "3D room"
+                                r.devices.size == 1 -> "Demo: 1 strip"
+                                else -> "Demo: ${r.devices.size} strips"
+                            },
+                        )
                     }
                 }
             }
+            Text(
+                "The 3D room (a tree, a helix and a shelf) comes with a ready-made 3D map: try 3D effects and painting on the model.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (device.loading && device.openingRoomId in DemoRooms.all.map { it.id }) CircularProgressIndicator(Modifier.size(24.dp))
             Spacer(Modifier.size(24.dp))
             Text(

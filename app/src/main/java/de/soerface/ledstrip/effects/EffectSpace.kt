@@ -84,18 +84,11 @@ class EffectSpace private constructor(
         }
 
         if (room != null && size > 0) {
-            val rx = room.roomX
-            val ry = room.roomY
-            val rz = room.roomZ
-            val x0 = rx.min(); val x1 = rx.max()
-            val y0 = ry.min(); val y1 = ry.max()
-            val z0 = rz.min(); val z1 = rz.max()
-            val ext = maxOf(x1 - x0, y1 - y0, z1 - z0)
-            val e = if (ext > 1e-6f) ext else 1f
+            val e = room.roomExtent
             for (i in 0 until size) {
-                x[i] = (rx[i] - (x0 + x1) / 2f) / e + 0.5f
-                y[i] = (ry[i] - (y0 + y1) / 2f) / e + 0.5f
-                z[i] = (rz[i] - (z0 + z1) / 2f) / e + 0.5f
+                x[i] = (room.roomX[i] - room.roomMidX) / e + 0.5f
+                y[i] = (room.roomY[i] - room.roomMidY) / e + 0.5f
+                z[i] = (room.roomZ[i] - room.roomMidZ) / e + 0.5f
             }
             metresPerUnit = e
         } else {
