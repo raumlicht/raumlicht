@@ -141,6 +141,33 @@ data class DetectedLed(
     val estimated: Boolean,
 )
 
+/** The pixels that decode to one index, see [CalibrationDecoder.decodeRegions]. */
+data class IndexRegion(
+    val index: Int,
+    val pixels: Int,
+    /** Sum of the pixels' brightness above the LED threshold. */
+    val weight: Float,
+    /** Brightness-weighted centroid (pixels of the reference frame). */
+    val x: Float,
+    val y: Float,
+    val minX: Int,
+    val minY: Int,
+    val maxX: Int,
+    val maxY: Int,
+    /** Mean bit margin of its pixels (1 = clean). */
+    val margin: Float,
+)
+
+class IndexRegions(
+    /** Per index; null where no pixel decoded to it. */
+    val regions: List<IndexRegion?>,
+    val reference: GrayImage,
+    val failure: CalibrationFailure?,
+    /** Lit pixels whose code was not clear (mixed light, motion). */
+    val undecided: Int = 0,
+    val shifts: Map<PatternStep, Shift> = emptyMap(),
+)
+
 class CalibrationResult(
     /** Null if the calibration failed, see [failure]. */
     val map: LedMap?,
@@ -255,6 +282,68 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             createdAtMillis = createdAtMillis,
         )
         return CalibrationResult(map, null, stats(shifts, located), leds, on, shifts)
+    }
+
+    /**
+     * Where each index's light is, as a whole: every pixel that decodes to it counts (not only
+     * the peak around one LED, as in [decode]). For identifying devices, where an "LED" is a
+     * whole strip lit at once ([DeviceIdentifier]). No strip prior, no interpolation. Null on
+     * too much motion (see [IndexRegions.failure]).
+     */
+    fun decodeRegions(captures: Map<PatternStep, GrayImage>, hints: Map<PatternStep, Shift>? = null): IndexRegions {
+        val on = requireNotNull(captures[PatternStep.AllOn]) { "missing all-on frame" }
+        colorCapture = null
+        sparseSteps = emptyList()
+        val w = on.width
+        val h = on.height
+        val maxShift = max(2, (config.maxShiftFraction * max(w, h)).roundToInt())
+        val limit = if (config.tolerateShake) maxShift - 1f else config.steadyShiftPx
+        val shifts = coarseShifts(captures, maxShift, hints)
+        motionFailure(shifts, limit)?.let { return IndexRegions(List(ledCount) { null }, on, it) }
+        val bits = Bits(align(captures, shifts))
+        val d = bits.d
+        val mm = config.minMargin
+        val n = IntArray(ledCount)
+        val sw = DoubleArray(ledCount)
+        val sx = DoubleArray(ledCount)
+        val sy = DoubleArray(ledCount)
+        val margins = DoubleArray(ledCount)
+        val minX = IntArray(ledCount) { Int.MAX_VALUE }
+        val minY = IntArray(ledCount) { Int.MAX_VALUE }
+        val maxX = IntArray(ledCount) { -1 }
+        val maxY = IntArray(ledCount) { -1 }
+        var undecided = 0
+        for (y in 0 until h) for (x in 0 until w) {
+            val p = y * w + x
+            if (!bits.decide(p)) continue
+            var code = 0
+            var margin = Float.MAX_VALUE
+            for (b in 0 until patterns.bits) {
+                val r = bits.r[b]
+                if (r > 0f) code = code or (1 shl b)
+                margin = min(margin, abs(r))
+            }
+            if (margin < mm) { undecided++; continue }
+            val i = CalibrationPatterns.fromGray(code)
+            if (i >= ledCount) { undecided++; continue }
+            val wt = (d.data[p] - bits.threshold).toDouble()
+            n[i]++
+            sw[i] += wt
+            sx[i] += wt * x
+            sy[i] += wt * y
+            margins[i] += min(margin, 1f).toDouble()
+            if (x < minX[i]) minX[i] = x
+            if (y < minY[i]) minY[i] = y
+            if (x > maxX[i]) maxX[i] = x
+            if (y > maxY[i]) maxY[i] = y
+        }
+        val regions = (0 until ledCount).map { i ->
+            if (n[i] == 0) null else IndexRegion(
+                i, n[i], sw[i].toFloat(), (sx[i] / sw[i]).toFloat(), (sy[i] / sw[i]).toFloat(),
+                minX[i], minY[i], maxX[i], maxY[i], (margins[i] / n[i]).toFloat(),
+            )
+        }
+        return IndexRegions(regions, on, null, undecided, shifts)
     }
 
     private fun stats(shifts: Map<PatternStep, Shift>, located: Located?): CalibrationStats {
