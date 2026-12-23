@@ -53,12 +53,19 @@ data class VirtualCameraConfig(
  * gaussian LED glow with a halo, clipping at 255, sensor noise and optional per-frame jitter.
  * Pure Kotlin, used by the unit tests and by the demo mode.
  */
-class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig = VirtualCameraConfig()) {
+class VirtualCamera(
+    val layout: VirtualLayout,
+    val config: VirtualCameraConfig = VirtualCameraConfig(),
+    /** Image positions per LED computed elsewhere (VirtualCamera3D); null = project [layout]. */
+    imagePositions: List<Pair<Float, Float>>? = null,
+    /** Brightness factor per LED (e.g. its emission angle); null = 1 for all. */
+    private val ledGains: List<Float>? = null,
+) {
     private val random = Random(config.seed)
     private val noiseSeeds = Random(config.seed * 31 + 17)
 
     /** Ground truth: image position of every LED in an unshifted frame. */
-    val positions: List<Pair<Float, Float>> = project()
+    val positions: List<Pair<Float, Float>> = imagePositions ?: project()
 
     /** The static background, rendered once (it is the expensive part); shifted frames sample it. */
     private val backgroundImage: FloatArray by lazy {
@@ -124,7 +131,7 @@ class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig =
             val rgb = leds[i]
             val luma = (0.299f * (rgb shr 16 and 0xFF) + 0.587f * (rgb shr 8 and 0xFF) + 0.114f * (rgb and 0xFF)) / 255f
             if (luma <= 0f) continue
-            val peak = weight * luma * c.ledBrightness
+            val peak = weight * luma * c.ledBrightness * (ledGains?.getOrNull(i) ?: 1f)
             val (px0, py0) = positions[i]
             val px = cr * (px0 - cx0) - sr * (py0 - cy0) + cx0 + pose.dx
             val py = sr * (px0 - cx0) + cr * (py0 - cy0) + cy0 + pose.dy
