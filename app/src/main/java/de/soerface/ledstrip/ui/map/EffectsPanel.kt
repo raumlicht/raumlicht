@@ -271,6 +271,20 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
                 drawCircle(c, radius = 2.5.dp.toPx(), center = Offset(size.width * (n - i - 0.5f) / n, size.height / 2f), alpha = a)
             }
         }
+        EffectKind.PATH -> {
+            // a wavy path with a comet on it, its colour changing along the way
+            val n = 14
+            val cols = listOf(0xFF8C10, 0xFF2060, 0x4060FF)
+            for (i in 0 until n) {
+                val f = i / (n - 1f)
+                val x = size.width * (0.06f + 0.88f * f)
+                val y = size.height * (0.5f - 0.3f * kotlin.math.sin(f * 2f * Math.PI.toFloat()))
+                val k = f * (cols.size - 1)
+                val c = de.soerface.ledstrip.effects.OkLab.mix(cols[k.toInt().coerceAtMost(cols.size - 2)], cols[(k.toInt() + 1).coerceAtMost(cols.size - 1)], k - k.toInt().coerceAtMost(cols.size - 2))
+                val a = if (f > 0.75f) 0.12f else (f / 0.75f).let { it * it }.coerceAtLeast(0.08f)
+                drawCircle(ledColor(c), radius = 2.5.dp.toPx(), center = Offset(x, y), alpha = a)
+            }
+        }
         EffectKind.RISE -> {
             val col = ledColor(p.palette.sample(0f))
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, col, col.copy(alpha = 0.25f), Color.Transparent), startY = size.height * 0.1f, endY = size.height))

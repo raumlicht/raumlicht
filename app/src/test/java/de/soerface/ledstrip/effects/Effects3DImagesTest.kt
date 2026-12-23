@@ -33,7 +33,7 @@ class Effects3DImagesTest {
             for ((row, scene) in scenes.withIndex()) {
                 val (name, g) = scene
                 val s = Scenes3D.space(g)
-                val effect = kind.create()
+                val effect = Scenes3D.create(kind, s.size)
                 val out = IntArray(s.size)
                 val cam = Render3D.camera(g, cellW, cellH)
                 for ((col, t) in times.withIndex()) {

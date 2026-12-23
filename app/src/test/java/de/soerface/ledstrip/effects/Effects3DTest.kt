@@ -243,7 +243,7 @@ class Effects3DTest {
             val s = Scenes3D.space(g)
             val out = IntArray(s.size)
             for (k in EffectKind.entries) {
-                val e = k.create()
+                val e = Scenes3D.create(k, s.size)
                 var lit = 0
                 for (f in 0 until 20) {
                     e.render(f * 0.17, s, k.defaults, out)

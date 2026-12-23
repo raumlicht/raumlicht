@@ -60,6 +60,13 @@ class EffectSpace private constructor(
     /** Metres per 3D effect unit (NaN if unknown: a 2D map without spacing). */
     val metresPerUnit: Float
 
+    /**
+     * Metres per 2D effect unit ([u], [v]): without a 3D map the same as [metresPerUnit]; with
+     * one, from its LED spacing and the median step between neighbouring LEDs on the 2D map
+     * (NaN if unknown).
+     */
+    val metresPerUnit2D: Float
+
     /** Lowest and highest LED, in normalized 3D units. */
     val minY: Float
     val maxY: Float
@@ -98,6 +105,11 @@ class EffectSpace private constructor(
                 z[i] = 0.5f
             }
             metresPerUnit = metresPerMapUnit * scale
+        }
+        metresPerUnit2D = if (room == null) metresPerUnit else {
+            val steps = (0 until size - 1).map { kotlin.math.hypot(u[it + 1] - u[it], v[it + 1] - v[it]) }.filter { it > 1e-6f }.sorted()
+            val step = steps.getOrNull(steps.size / 2)
+            if (step == null) Float.NaN else room.spacingM / step
         }
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE

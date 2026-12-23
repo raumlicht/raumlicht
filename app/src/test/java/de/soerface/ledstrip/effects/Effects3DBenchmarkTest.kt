@@ -22,7 +22,7 @@ class Effects3DBenchmarkTest {
         println("effect      ms/frame   frames/s   bytes/frame  checksum   (2000 LEDs, JVM)")
         var worst = 0.0
         for (kind in EffectKind.entries) {
-            val effect = kind.create()
+            val effect = Scenes3D.create(kind, s.size)
             val p = kind.defaults
             // warm up (JIT), and the effect's buffers
             var t = 0.0
@@ -44,6 +44,11 @@ class Effects3DBenchmarkTest {
             // no allocations per frame (a few bytes of measurement noise allowed)
             assertTrue("${kind.name} allocates ${bytes / frames} bytes per frame", bytes / frames < 64)
         }
+        // the Path effect's set-up (curve, timing, nearest point per LED), once per path change
+        val pe = Scenes3D.create(EffectKind.PATH, s.size) as PathEffect
+        val b0 = System.nanoTime()
+        repeat(5) { PathTrack.build(pe.spec!!, s) }
+        println("PATH set-up (%d points, 2000 LEDs): %.1f ms".format(pe.spec!!.size, (System.nanoTime() - b0) / 5e6))
         // far below the 20 ms frame budget even on a phone several times slower
         assertTrue("slowest effect $worst ms per frame", worst < 5.0)
     }

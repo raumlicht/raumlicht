@@ -41,4 +41,24 @@ object Scenes3D {
         fun at(a: Float, b: Float, i: Int) = a + (b - a) * i / (n - 1)
         return MapGeometry3D(FloatArray(n) { at(x0, x1, it) }, FloatArray(n) { at(y0, y1, it) }, FloatArray(n) { at(z0, z1, it) })
     }
+
+    /**
+     * An example path over [n] LEDs: a point every [step] LEDs, four colours, slowing down to a
+     * third in the middle.
+     */
+    fun examplePath(n: Int, step: Int = maxOf(6, n / 25)): PathSpec {
+        val leds = (0 until n step step).toList().toIntArray()
+        val colors = intArrayOf(0xFF8C10, 0xFF2060, 0x3060FF, 0x20FF80)
+        return PathSpec(
+            leds,
+            FloatArray(leds.size),
+            FloatArray(leds.size),
+            IntArray(leds.size) { colors[it * colors.size / leds.size] },
+            FloatArray(leds.size) { k -> if (kotlin.math.abs(k - leds.size / 2) <= 1) 0.15f else 0.6f },
+            false,
+        )
+    }
+
+    /** [kind]'s effect, with [examplePath] for the Path effect. */
+    fun create(kind: EffectKind, n: Int): Effect = kind.create().also { if (it is PathEffect) it.spec = examplePath(n) }
 }
