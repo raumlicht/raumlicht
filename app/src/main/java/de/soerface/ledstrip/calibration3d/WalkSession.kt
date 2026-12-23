@@ -201,6 +201,17 @@ class WalkSession(
         startStatusStream()
     }
 
+    /** Stops watching the preview and auto-capturing; the strip keeps showing the statuses. [start] resumes. */
+    fun pause() {
+        loops?.cancel()
+        loops = null
+        captureJob?.cancel()
+        captureJob = null
+        if (_state.value.busy) _state.update { it.copy(phase = WalkPhase.WALK) }
+        autoCapture.reset()
+        startStatusStream()
+    }
+
     fun stop() {
         loops?.cancel()
         loops = null

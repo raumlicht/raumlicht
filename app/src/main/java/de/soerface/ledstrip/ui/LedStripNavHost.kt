@@ -9,6 +9,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import de.soerface.ledstrip.ui.calibration.CalibrationRoute
+import de.soerface.ledstrip.ui.calibration3d.Calibration3DRoute
+import de.soerface.ledstrip.ui.calibration3d.Map3DRoute
 import de.soerface.ledstrip.ui.map.MapRoute
 import de.soerface.ledstrip.ui.test.TestRoute
 
@@ -19,6 +21,10 @@ object Routes {
     /** Device info and test patterns, opened from the map screen. */
     const val TEST = "test"
     const val CALIBRATE = "calibrate"
+    /** The 3D calibration walk (continues the saved 3D map's views, if any). */
+    const val CALIBRATE_3D = "calibrate3d"
+    /** The saved 3D map, read-only. */
+    const val MAP_3D = "map3d"
 }
 
 @Composable
@@ -42,6 +48,8 @@ fun LedStripNavHost() {
         Unit
     }
     val calibrate = { navController.navigate(Routes.CALIBRATE) }
+    val calibrate3D = { navController.navigate(Routes.CALIBRATE_3D) }
+    val map3D = { navController.navigate(if (state.ledMap3D != null) Routes.MAP_3D else Routes.CALIBRATE_3D) }
 
     NavHost(navController = navController, startDestination = Routes.CONNECT) {
         composable(Routes.CONNECT) { ConnectRoute(deviceViewModel) }
@@ -52,9 +60,10 @@ fun LedStripNavHost() {
                     onDisconnect = disconnect,
                     onCalibrate = calibrate,
                     onTests = { navController.navigate(Routes.TEST) },
+                    onMap3D = map3D,
                 )
             } else {
-                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate)
+                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate, on3D = map3D)
             }
         }
         composable(Routes.TEST) {
@@ -63,6 +72,20 @@ fun LedStripNavHost() {
                 onBack = { navController.popBackStack() },
                 onCalibrate = calibrate,
                 backLabel = "Back",
+                on3D = map3D,
+            )
+        }
+        composable(Routes.CALIBRATE_3D) {
+            Calibration3DRoute(
+                deviceViewModel = deviceViewModel,
+                onDone = { navController.popBackStack(Routes.DEVICE, inclusive = false) },
+            )
+        }
+        composable(Routes.MAP_3D) {
+            Map3DRoute(
+                deviceViewModel = deviceViewModel,
+                onBack = { navController.popBackStack() },
+                onAddViews = calibrate3D,
             )
         }
         composable(Routes.CALIBRATE) {

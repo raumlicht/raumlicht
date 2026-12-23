@@ -215,7 +215,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
 
 /** Asks for the camera permission, with a rationale, before showing [content]. */
 @Composable
-private fun CameraPermissionGate(onBack: () -> Unit, content: @Composable () -> Unit) {
+internal fun CameraPermissionGate(onBack: () -> Unit, content: @Composable () -> Unit) {
     val context = LocalContext.current
     fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var hasPermission by remember { mutableStateOf(granted()) }

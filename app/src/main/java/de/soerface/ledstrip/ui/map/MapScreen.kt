@@ -86,6 +86,7 @@ import de.soerface.ledstrip.ui.PaintUiState
 import de.soerface.ledstrip.ui.test.TestPattern
 import de.soerface.ledstrip.ui.test.TestPatterns
 import de.soerface.ledstrip.ui.theme.Amber
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -103,7 +104,7 @@ interface MapInput {
 }
 
 @Composable
-fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: () -> Unit, onTests: () -> Unit) {
+fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val paint by viewModel.paint.collectAsStateWithLifecycle()
     val geometry by viewModel.geometry.collectAsStateWithLifecycle()
@@ -152,6 +153,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         onCalibrate = onCalibrate,
         onTests = onTests,
         onDisconnect = onDisconnect,
+        onMap3D = onMap3D,
     )
 }
 
@@ -183,6 +185,7 @@ fun MapScreen(
     onCalibrate: () -> Unit,
     onTests: () -> Unit,
     onDisconnect: () -> Unit,
+    onMap3D: () -> Unit = {},
 ) {
     val session = state.session
     var menu by remember { mutableStateOf(false) }
@@ -209,6 +212,10 @@ fun MapScreen(
                     }
                 },
                 actions = {
+                    // small indicator: this device has a 3D map (tap to view it)
+                    if (state.ledMap3D != null) {
+                        TextButton(onClick = onMap3D) { Text("3D", color = Amber, fontWeight = FontWeight.SemiBold) }
+                    }
                     Box {
                         TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 22.sp) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -241,6 +248,10 @@ fun MapScreen(
                             )
                             DropdownMenuItem(text = { Text("Device & tests") }, onClick = { menu = false; onTests() })
                             DropdownMenuItem(text = { Text("Recalibrate") }, onClick = { menu = false; onCalibrate() })
+                            DropdownMenuItem(
+                                text = { Text(if (state.ledMap3D != null) "3D map" else "3D map (calibrate)") },
+                                onClick = { menu = false; onMap3D() },
+                            )
                             DropdownMenuItem(text = { Text("Disconnect") }, onClick = { menu = false; onDisconnect() })
                         }
                     }

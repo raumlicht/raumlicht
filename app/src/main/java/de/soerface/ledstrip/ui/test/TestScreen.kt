@@ -47,7 +47,7 @@ import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.sim.VirtualLayout
 
 @Composable
-fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () -> Unit, backLabel: String = "Disconnect") {
+fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () -> Unit, backLabel: String = "Disconnect", on3D: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
@@ -59,6 +59,7 @@ fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () ->
         onPattern = viewModel::setPattern,
         onCalibrate = onCalibrate,
         backLabel = backLabel,
+        on3D = on3D,
     )
 }
 
@@ -72,6 +73,7 @@ fun TestScreen(
     onPattern: (TestPattern?) -> Unit,
     onCalibrate: () -> Unit,
     backLabel: String = "Disconnect",
+    on3D: (() -> Unit)? = null,
 ) {
     val session = state.session
     Scaffold(
@@ -107,7 +109,10 @@ fun TestScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(onClick = onCalibrate) { Text("Recalibrate") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onCalibrate) { Text("Recalibrate") }
+                    on3D?.let { OutlinedButton(onClick = it) { Text(if (state.ledMap3D != null) "3D map" else "3D calibration") } }
+                }
             } else {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -117,7 +122,10 @@ fun TestScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Button(onClick = onCalibrate) { Text("Calibrate") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onCalibrate) { Text("Calibrate") }
+                            on3D?.let { OutlinedButton(onClick = it) { Text(if (state.ledMap3D != null) "3D map" else "3D calibration") } }
+                        }
                     }
                 }
             }
