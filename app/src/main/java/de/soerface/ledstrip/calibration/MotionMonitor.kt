@@ -34,12 +34,19 @@ data class MotionConfig(
     /** Give up if one frame could not be taken steadily for this long. */
     val maxRetakeMillis: Long = 3_000,
     /**
-     * Abort if the image moved this far from the first frame, as a fraction of the longer side
-     * (registration compensates up to [CalibrationConfig.maxShiftFraction] = 4 %; 3 % ≈ 19 px).
+     * Abort if the image drifted this far from the first frame, as a fraction of the longer side.
+     * Slow drift of a hand-held phone (a few degrees over the capture) is normal and registration
+     * compensates translation up to [CalibrationConfig.maxShiftFraction] (10 %); 8 % ≈ 51 px ≈ 6°.
      */
-    val maxDriftFraction: Float = 0.03f,
-    /** Abort if the phone rolled (turned around the lens axis) more than this. */
-    val maxRollDegrees: Float = 2f,
+    val maxDriftFraction: Float = 0.08f,
+    /**
+     * Abort if the phone rolled (turned around the lens axis) more than this from the first
+     * frame. Measured by the gyroscope; rolls above [compensateRollDegrees] are undone before
+     * registration (which itself only handles translation).
+     */
+    val maxRollDegrees: Float = 5f,
+    /** Frames rolled more than this against the first one are rotated back (gyro roll). */
+    val compensateRollDegrees: Float = 0.5f,
 )
 
 /**

@@ -18,8 +18,8 @@ for `/json/info` and power only. On Android 17+ the app asks for the local netwo
 
 Three steps: **Frame** (fit the strip inside the corner guides; a stability indicator shows if
 the camera is steady), **Capture** (about 23 frames, ~6 s; if the phone moves while a picture is
-taken, the app says "Hold still…" and takes it again; if it keeps moving or drifts too far, the
-capture stops with a Retry button) and **Check** (the detected LEDs,
+taken, the app says "Hold still…" and takes it again; if it keeps shaking, drifts more than about 6° or turns more than 5°, the
+capture stops with a Retry button and says which) and **Check** (the detected LEDs,
 coloured by index from red to violet so you can see the order follows the strip; LEDs that were
 not seen by the camera are estimated from their neighbours and drawn as hollow circles; at the
 ends of the strip at most 3 LEDs are extrapolated, the rest stay at the last position; Retry or Save map).
@@ -40,8 +40,11 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
 - Registration: every frame is registered (translation, normalized cross-correlation on an
   image pyramid) against the first all-on frame, first by content that must match (pattern +
   inverse vs. all-on + all-off), then per frame against a synthetic image of the LEDs it lights.
-  Small hand shake is compensated; more than 4 % of the image (or a moved final frame) fails
-  with "the camera moved".
+  Hand shake and slow drift are compensated up to 10 % of the image (about 8°); more (or a moved
+  final frame) fails with "the camera moved". Frames rolled (turned around the lens axis) more
+  than 0.5° by the gyroscope are rotated back first, if that registers better. Groups of frames
+  that are registered together (a pattern and its inverse) but moved against each other during
+  the capture use the per-frame shifts measured while capturing.
 - Motion (`MotionMonitor`, `MotionConfig`): the gyroscope (else the rotation vector, else the
   accelerometer) gives the angular speed, converted to image pixels with the camera's field of
   view (from focal length and sensor size, fallback 70°; about 8 px per degree at 640 px), so
@@ -51,7 +54,9 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   measured by the gyroscope (over its exposure) and by registering it against the next camera
   frame; above 150 px/s the frame is taken again once the phone has been below 60 px/s for
   300 ms. Abort if one frame cannot be taken within 3 s (even with steady moments in between),
-  if the image drifted more than 3 % from the first frame, or the phone rolled more than 2°. No camera frame for 3 s ends the capture with an error.
+  if the image drifted more than 8 % (≈ 51 px, 6°) from the first frame, or the phone rolled more
+  than 5°. The message and the Details say which check fired, with the measured value and the
+  limit; the Details also show the largest drift and roll of every capture. No camera frame for 3 s ends the capture with an error.
 - Timestamps: camera frames carry their arrival time and, where the camera's
   `SENSOR_INFO_TIMESTAMP_SOURCE` allows it, the start of their exposure, both on the
   `System.nanoTime` base (REALTIME sensor timestamps are moved from the `elapsedRealtimeNanos`
@@ -201,7 +206,8 @@ rules in `app/proguard-rules.pro`, kotlinx.serialization brings its own) and a b
 (`app/src/main/baseline-prof.txt`, installed by `androidx.profileinstaller`) that AOT-compiles
 all of the app's own code. The calibration **Details** show the build type, whether it is
 debuggable, the device and a small CPU benchmark (a fixed 5M-iteration float loop: a few ms
-when compiled, hundreds when interpreted).
+when compiled, hundreds when interpreted; it starts from the clock and prints a checksum, so the
+compiler cannot drop it).
 
 `versionCode` is the number of commits on `HEAD`, `versionName` contains the short commit sha.
 

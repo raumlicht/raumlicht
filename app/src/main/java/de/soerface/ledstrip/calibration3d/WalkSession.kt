@@ -436,7 +436,7 @@ class WalkSession(
         val gravity = sensors.gravityCam(start - config.gravityLeadMillis * 1_000_000, end)
         try {
             val t0 = System.nanoTime()
-            val result = withContext(work) { runner.decode(outcome.captures, System.currentTimeMillis()) }
+            val result = withContext(work) { runner.decode(outcome, System.currentTimeMillis()) }
             val decodeMs = (System.nanoTime() - t0) / 1_000_000
             if (!result.success) {
                 finishCapture(

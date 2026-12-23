@@ -47,6 +47,28 @@ class GrayImage(val width: Int, val height: Int, val data: FloatArray = FloatArr
         return out
     }
 
+    /**
+     * Undoes a roll of [radians] around the image center: if this frame shows the scene rotated by
+     * [radians] (image coordinates, y down) against a reference, the result is aligned with it
+     * (up to a translation). result(p) = this(R(radians) (p - c) + c).
+     */
+    fun unrolled(radians: Float): GrayImage {
+        if (radians == 0f) return this
+        val out = GrayImage(width, height)
+        val c = kotlin.math.cos(radians)
+        val s = kotlin.math.sin(radians)
+        val cx = width / 2f
+        val cy = height / 2f
+        for (y in 0 until height) {
+            val uy = y - cy
+            for (x in 0 until width) {
+                val ux = x - cx
+                out.data[y * width + x] = sample(c * ux - s * uy + cx, s * ux + c * uy + cy)
+            }
+        }
+        return out
+    }
+
     operator fun minus(o: GrayImage): GrayImage {
         require(o.width == width && o.height == height)
         return GrayImage(width, height, FloatArray(data.size) { data[it] - o.data[it] })

@@ -37,7 +37,7 @@ class RunnerTo3DTest {
         var result: CalibrationResult? = null
         backgroundScope.launch {
             val outcome = runner.capture()
-            result = runner.decode((outcome as CaptureOutcome.Completed).captures)
+            result = runner.decode(outcome as CaptureOutcome.Completed)
         }
         testScheduler.advanceUntilIdle()
         while (result == null) {

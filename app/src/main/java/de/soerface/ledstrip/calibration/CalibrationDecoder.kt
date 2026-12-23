@@ -27,8 +27,11 @@ data class CalibrationConfig(
     val maxSide: Int = 640,
     /** Compensate small camera translations (hand shake) by registering every frame. */
     val tolerateShake: Boolean = true,
-    /** With [tolerateShake]: largest accepted shift, as a fraction of the longer image side. */
-    val maxShiftFraction: Float = 0.04f,
+    /**
+     * With [tolerateShake]: largest accepted shift, as a fraction of the longer image side (the
+     * registration's search range; 10 % ≈ 64 px ≈ 8° at 640 px).
+     */
+    val maxShiftFraction: Float = 0.10f,
     /** Without [tolerateShake]: largest accepted shift in pixels. */
     val steadyShiftPx: Float = 1.5f,
     /** Below this NCC score a frame's registration is considered unreliable (shift ignored). */
@@ -104,7 +107,12 @@ class CalibrationResult(
 class CalibrationDecoder(private val ledCount: Int, private val config: CalibrationConfig = CalibrationConfig()) {
     private val patterns = CalibrationPatterns(ledCount, config.ledLevel, config.refineEvery)
 
-    fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0): CalibrationResult {
+    /**
+     * [hints]: per-frame shifts against the all-on frame measured during the capture (see
+     * [CaptureOutcome.Completed.shifts]); used where frames that are registered as a group
+     * (a pattern and its inverse, the sparse frames) moved against each other.
+     */
+    fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0, hints: Map<PatternStep, Shift>? = null): CalibrationResult {
         val on = requireNotNull(captures[PatternStep.AllOn]) { "missing all-on frame" }
         for (step in patterns.steps) requireNotNull(captures[step]) { "missing frame $step" }
         val w = on.width
@@ -113,7 +121,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         val limit = if (config.tolerateShake) maxShift - 1f else config.steadyShiftPx
 
         // Pass 1: coarse registration by content that should be identical, then locate.
-        var shifts = coarseShifts(captures, maxShift)
+        var shifts = coarseShifts(captures, maxShift, hints)
         motionFailure(shifts, limit)?.let { return failed(it, shifts, on, null) }
         var located = locate(align(captures, shifts))
 
@@ -184,7 +192,13 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
      * group share the shift. All-off is registered by the background against all-on (if the
      * room is dark that fails, but then misaligning it does not matter).
      */
-    private fun coarseShifts(captures: Map<PatternStep, GrayImage>, maxShift: Int): Map<PatternStep, Shift> {
+    private fun coarseShifts(captures: Map<PatternStep, GrayImage>, maxShift: Int, hints: Map<PatternStep, Shift>?): Map<PatternStep, Shift> {
+        fun hint(step: PatternStep) = hints?.get(step)?.takeIf { it.score >= config.minRegistrationScore }
+        // frames of a group that moved against each other (slow drift) cannot share one shift
+        fun spread(steps: List<PatternStep>): Boolean {
+            val hs = steps.map { hint(it) ?: return false }
+            return hs.any { a -> hs.any { b -> hypot(a.dx - b.dx, a.dy - b.dy) > GROUP_SPREAD_PX } }
+        }
         val on = captures.getValue(PatternStep.AllOn)
         val off = captures.getValue(PatternStep.AllOff)
         val shifts = LinkedHashMap<PatternStep, Shift>()
@@ -194,11 +208,18 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         for (b in 0 until patterns.bits) {
             val p = PatternStep.Bit(b, false)
             val n = PatternStep.Bit(b, true)
+            if (spread(listOf(p, n))) {
+                shifts[p] = hint(p)!!
+                shifts[n] = hint(n)!!
+                continue
+            }
             val s = Registration.estimate(onOff, captures.getValue(p) + captures.getValue(n), maxShift)
             shifts[p] = s
             shifts[n] = s
         }
-        if (sparseSteps.isNotEmpty()) {
+        if (sparseSteps.isNotEmpty() && spread(sparseSteps)) {
+            for (st in sparseSteps) shifts[st] = hint(st)!!
+        } else if (sparseSteps.isNotEmpty()) {
             var sum = captures.getValue(sparseSteps[0])
             for (st in sparseSteps.drop(1)) sum += captures.getValue(st)
             var refSum = on
@@ -696,6 +717,8 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
 
         /** Pixels of coarse motion above which the per-frame registration pass runs. */
         private const val FINE_PASS_MIN_SHIFT = 0.4f
+        /** Frames of a registration group whose capture-time shifts differ more than this are registered on their own. */
+        private const val GROUP_SPREAD_PX = 1.5f
 
         /** Noise level of the mostly-background difference image (MAD based). */
         fun robustSigma(values: FloatArray): Float {

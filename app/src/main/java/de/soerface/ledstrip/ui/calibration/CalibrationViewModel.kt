@@ -138,7 +138,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                         onCaptured()
                         showFramingFrame(out)
                         val decodeStart = System.nanoTime()
-                        val result = withContext(Dispatchers.Default) { runner.decode(outcome.captures, System.currentTimeMillis()) }
+                        val result = withContext(Dispatchers.Default) { runner.decode(outcome, System.currentTimeMillis()) }
                         val decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
                         _state.update {
                             it.copy(step = CalibrationStep.CHECK, result = result, error = null, analysing = false, details = "$details\nAnalysis $decodeMs ms")

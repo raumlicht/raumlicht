@@ -57,12 +57,22 @@ enum class MotionAbort { SHAKING, DRIFT, ROTATION }
 
 sealed interface CaptureOutcome {
     /** Every pattern was captured steadily. */
-    class Completed(val captures: Map<PatternStep, GrayImage>, val retakes: Int) : CaptureOutcome {
+    class Completed(
+        val captures: Map<PatternStep, GrayImage>,
+        val retakes: Int,
+        /** Each frame's shift against the first (all-on) frame, as measured during the capture. */
+        val shifts: Map<PatternStep, Shift> = emptyMap(),
+    ) : CaptureOutcome {
         val reference: GrayImage get() = captures.getValue(PatternStep.AllOn)
     }
 
-    /** The camera moved too much; nothing useful can be decoded. */
-    class Aborted(val reason: MotionAbort, val message: String, val frame: Int, val retakes: Int) : CaptureOutcome
+    /**
+     * The camera moved too much; nothing useful can be decoded. [detail]: which check fired, with
+     * the measured value and the limit (also in [CaptureTimings.summary]).
+     */
+    class Aborted(val reason: MotionAbort, val message: String, val frame: Int, val retakes: Int, val detail: String = "") : CaptureOutcome {
+        override fun toString() = "Aborted($reason at frame $frame, $detail)"
+    }
 }
 
 /**
@@ -90,7 +100,7 @@ class CalibrationRunner(
     val totalFrames: Int get() = patterns.steps.size
 
     /** Where the time went (diagnostics), filled by [capture]. */
-    val timings = CaptureTimings(motionConfig.retakeSpeed)
+    val timings = CaptureTimings(motionConfig.retakeSpeed, motionConfig.maxRollDegrees)
 
     /** [FrameSource.frameAfter], bounded: a camera that stopped delivering ends the capture. */
     private suspend fun frameAfter(timeNanos: Long): CameraFrame =
@@ -100,12 +110,28 @@ class CalibrationRunner(
 
     suspend fun capture(onProgress: (CaptureProgress) -> Unit = {}): CaptureOutcome {
         val result = LinkedHashMap<PatternStep, GrayImage>()
+        val shifts = HashMap<PatternStep, Shift>()
         var reference: GrayImage? = null
         var referenceTime = 0L
         var previous: GrayImage? = null
         var ledMask: LedMask? = null
         var retakes = 0
         var lastShift: Shift? = null
+        /** Roll (radians) the last accepted frame was rotated back by, 0 if not. */
+        var lastRoll = 0f
+        // speeds that made the last attempt shaky (for the abort message)
+        var shakeGyro: Float? = null
+        var shakeImage: Float? = null
+        fun abort(reason: MotionAbort, k: Int, detail: String): CaptureOutcome.Aborted {
+            timings.stopped = "Stopped at frame ${k + 1}/$totalFrames: $detail"
+            return CaptureOutcome.Aborted(reason, "$detail ${reasonHint(reason)}", k, retakes, detail)
+        }
+        fun shakingAbort(k: Int) = abort(
+            MotionAbort.SHAKING, k,
+            "The phone kept shaking: frame ${k + 1} could not be taken steadily within %.0f s (%s; re-take above %.0f px/s).".format(
+                motionConfig.maxRetakeMillis / 1000.0, describeSpeeds(shakeGyro, shakeImage), motionConfig.retakeSpeed,
+            ),
+        )
         onProgress(CaptureProgress(0, totalFrames, null))
         patterns.steps.forEachIndexed { k, step ->
             var firstFailure: Long? = null
@@ -114,7 +140,7 @@ class CalibrationRunner(
                 val shownAt = clock()
                 if (firstFailure != null && shownAt > firstFailure!! + motionConfig.maxRetakeMillis * 1_000_000) {
                     // steady again in between, but every attempt was blurred: give up
-                    return CaptureOutcome.Aborted(MotionAbort.SHAKING, MOVED_TOO_MUCH, k, retakes)
+                    return shakingAbort(k)
                 }
                 output.show(patterns.frame(step))
                 delay(config.settleMillis)
@@ -128,7 +154,8 @@ class CalibrationRunner(
                 while (true) {
                     changed = when {
                         step == PatternStep.AllOff -> reference?.let { LedMask.of(it, frame.image) } != null
-                        ledMask != null && previous != null -> ledMask!!.changed(previous!!, frame.image)
+                        // the mask is where the LEDs were in the first frame: follow the camera's drift
+                        ledMask != null && previous != null -> ledMask!!.changed(previous!!, frame.image, lastShift ?: Shift.ZERO, lastRoll)
                         else -> true
                     }
                     if (changed || frame.timestampNanos >= deadline) break
@@ -148,26 +175,55 @@ class CalibrationRunner(
                 val imageShaky = (imageSpeed ?: 0f) > motionConfig.retakeSpeed
 
                 if (!gyroShaky && !imageShaky) {
-                    val image = frame.image
+                    val raw = frame.image
+                    var image = raw
+                    var appliedRoll = 0f
                     val ref = reference
-                    val shift = if (ref == null) {
+                    val time = frameTime(frame)
+                    // roll around the lens axis since the first frame (gyro), in degrees
+                    val roll = if (ref == null) null else motion?.takeIf { it.available }?.let { Math.toDegrees(it.rollRad(referenceTime, time).toDouble()).toFloat() }
+                    if (roll != null) {
+                        timings.noteRoll(abs(roll))
+                        if (abs(roll) > motionConfig.maxRollDegrees) {
+                            return abort(
+                                MotionAbort.ROTATION, k,
+                                "The phone turned around the lens axis by %.1f° since the first frame (limit %.0f°).".format(abs(roll), motionConfig.maxRollDegrees),
+                            )
+                        }
+                    }
+                    var shift = if (ref == null) {
                         Shift.ZERO
-                    } else if (ref.width == image.width && ref.height == image.height) {
-                        Registration.estimate(ref, image, max(2, (config.maxShiftFraction * max(image.width, image.height)).roundToInt()))
+                    } else if (ref.width == raw.width && ref.height == raw.height) {
+                        register(ref, raw)
                     } else {
                         null
                     }
-                    if (ref != null) driftAbort(shift, image, referenceTime, frame.timestampNanos)?.let { reason ->
-                        return CaptureOutcome.Aborted(reason, MOVED_TOO_MUCH, k, retakes)
+                    // small rolls: rotate the frame back (registration only handles translation);
+                    // kept only if it registers better, so a wrong sign or a gyro bias cannot hurt
+                    if (ref != null && shift != null && roll != null && abs(roll) > motionConfig.compensateRollDegrees) {
+                        val rad = Math.toRadians(roll.toDouble()).toFloat()
+                        val unrolled = raw.unrolled(rad)
+                        val s2 = register(ref, unrolled)
+                        if (s2.score > shift.score) {
+                            image = unrolled
+                            appliedRoll = rad
+                            shift = s2
+                            timings.rollCompensated++
+                        }
+                    }
+                    if (ref != null) driftAbort(shift, image, referenceTime, time)?.let { detail ->
+                        return abort(MotionAbort.DRIFT, k, detail)
                     }
                     if (ref == null) {
                         reference = image
-                        referenceTime = frame.timestampNanos
+                        referenceTime = time
                     }
                     result[step] = image
+                    shifts[step] = shift ?: Shift(0f, 0f, 0f)
                     if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image) }
-                    previous = image
-                    lastShift = shift
+                    previous = raw
+                    lastShift = shift?.takeIf { it.score >= config.minRegistrationScore } ?: lastShift
+                    lastRoll = appliedRoll
                     if (!changed && k > 0) timings.staleTimeouts++
                     gyroSpeed?.let { timings.addGyroSpeed(it) }
                     timings.addStep(
@@ -185,27 +241,59 @@ class CalibrationRunner(
                 timings.retakes = retakes
                 if (gyroShaky) timings.retakesByGyro++
                 if (imageShaky) timings.retakesByImage++
+                shakeGyro = gyroSpeed
+                shakeImage = imageSpeed
                 val failedAt = firstFailure ?: frame.timestampNanos.also { firstFailure = it }
                 onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, true, imageSpeed))
                 if (!waitUntilSteady(failedAt + motionConfig.maxRetakeMillis * 1_000_000)) {
-                    return CaptureOutcome.Aborted(MotionAbort.SHAKING, MOVED_TOO_MUCH, k, retakes)
+                    return shakingAbort(k)
                 }
                 onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, false, null))
             }
         }
-        return CaptureOutcome.Completed(result, retakes)
+        return CaptureOutcome.Completed(result, retakes, shifts)
     }
 
-    /** Whether the camera is now further from the first frame than registration can handle. */
-    private fun driftAbort(shift: Shift?, image: GrayImage, referenceTime: Long, time: Long): MotionAbort? {
-        val limit = motionConfig.maxDriftFraction * max(image.width, image.height)
+    /** When the frame was taken: its exposure start if known, else its arrival. */
+    private fun frameTime(f: CameraFrame): Long = f.exposureNanos ?: f.timestampNanos
+
+    private fun register(ref: GrayImage, image: GrayImage): Shift =
+        Registration.estimate(ref, image, max(2, (config.maxShiftFraction * max(image.width, image.height)).roundToInt()))
+
+    /**
+     * Null if registration can still align the frame with the first one, else why not (measured
+     * value and limit). By the image if it registers reliably, else by the gyroscope.
+     */
+    private fun driftAbort(shift: Shift?, image: GrayImage, referenceTime: Long, time: Long): String? {
+        val side = max(image.width, image.height)
+        val limit = motionConfig.maxDriftFraction * side
         val reliable = shift != null && shift.score >= config.minRegistrationScore
-        if (reliable && shift!!.magnitude > limit) return MotionAbort.DRIFT
-        val m = motion?.takeIf { it.available } ?: return null
-        if (Math.toDegrees(abs(m.rollRad(referenceTime, time)).toDouble()) > motionConfig.maxRollDegrees) return MotionAbort.ROTATION
+        val m = motion?.takeIf { it.available }
+        if (reliable) {
+            timings.noteDrift(shift!!.magnitude, limit)
+            if (shift.magnitude > limit) {
+                return "The phone drifted %.0f px (%.1f %% of the image) from where it started (limit %.0f px, %.0f %%).".format(
+                    shift.magnitude, 100f * shift.magnitude / side, limit, 100f * motionConfig.maxDriftFraction,
+                )
+            }
+            return null
+        }
+        m ?: return null
         // the gyro integrates a small bias, so it only decides when the image cannot
-        if (!reliable && m.netShiftPx(referenceTime, time) > 2f * limit) return MotionAbort.DRIFT
+        val net = m.netShiftPx(referenceTime, time)
+        if (net > 2f * limit) {
+            return "The phone turned away from where it started: %.0f px by the gyroscope, the picture no longer matches the first one (limit %.0f px).".format(net, 2f * limit)
+        }
         return null
+    }
+
+    private fun describeSpeeds(gyro: Float?, image: Float?): String =
+        listOfNotNull(gyro?.let { "gyro %.0f px/s".format(it) }, image?.let { "image %.0f px/s".format(it) })
+            .ifEmpty { listOf("speed not measured") }.joinToString(", ")
+
+    private fun reasonHint(reason: MotionAbort): String = when (reason) {
+        MotionAbort.SHAKING -> "Prop the phone up or hold it steadier, then try again."
+        MotionAbort.DRIFT, MotionAbort.ROTATION -> "Keep the phone pointed the same way during the capture (or prop it up), then try again."
     }
 
     /**
@@ -256,12 +344,37 @@ class CalibrationRunner(
      * The pixels where LEDs are (from all-on minus all-off), to tell whether a frame shows a new
      * pattern: consecutive patterns always switch at least a quarter of the LEDs.
      */
-    private class LedMask(private val pixels: IntArray, private val meanD: Float) {
-        fun changed(previous: GrayImage, current: GrayImage): Boolean {
+    private class LedMask(private val width: Int, private val pixels: IntArray, private val meanD: Float) {
+        /**
+         * Whether the LED pixels changed between two raw frames. The mask is in the coordinates
+         * of the first frame; [shift] and [roll] (the latest frame's registration, see
+         * [GrayImage.unrolled]) move it to where the LEDs are now.
+         */
+        fun changed(previous: GrayImage, current: GrayImage, shift: Shift = Shift.ZERO, roll: Float = 0f): Boolean {
             if (previous.width != current.width || previous.height != current.height) return true
+            val w = current.width
+            val h = current.height
+            val identity = abs(shift.dx) < 0.5f && abs(shift.dy) < 0.5f && roll == 0f && w == width
+            val c = kotlin.math.cos(roll)
+            val sn = kotlin.math.sin(roll)
+            val cx = w / 2f
+            val cy = h / 2f
             var sum = 0f
-            for (p in pixels) sum += abs(current.data[p] - previous.data[p])
-            return sum / pixels.size >= 0.2f * meanD
+            var n = 0
+            for (p in pixels) {
+                val q = if (identity) p else {
+                    val ux = p % width + shift.dx - cx
+                    val uy = p / width + shift.dy - cy
+                    val x = (c * ux - sn * uy + cx).roundToInt()
+                    val y = (sn * ux + c * uy + cy).roundToInt()
+                    if (x < 0 || y < 0 || x >= w || y >= h) continue
+                    y * w + x
+                }
+                sum += abs(current.data[q] - previous.data[q])
+                n++
+            }
+            if (n < 4) return true // the LEDs left the picture: cannot tell, do not wait
+            return sum / n >= 0.2f * meanD
         }
 
         companion object {
@@ -283,16 +396,19 @@ class CalibrationRunner(
                     idx[n++] = p
                     sum += d.data[p]
                 }
-                return LedMask(idx, sum / count)
+                return LedMask(on.width, idx, sum / count)
             }
         }
     }
 
-    fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0): CalibrationResult =
-        CalibrationDecoder(output.ledCount, config).decode(captures, createdAtMillis)
+    fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0, hints: Map<PatternStep, Shift>? = null): CalibrationResult =
+        CalibrationDecoder(output.ledCount, config).decode(captures, createdAtMillis, hints)
+
+    /** Decodes a completed capture, using the shifts measured while capturing. */
+    fun decode(outcome: CaptureOutcome.Completed, createdAtMillis: Long = 0): CalibrationResult =
+        decode(outcome.captures, createdAtMillis, outcome.shifts)
 
     companion object {
-        const val MOVED_TOO_MUCH = "The phone moved too much. Prop it up or hold it steadier, then try again."
         private const val IMAGE_SPEED_MIN_SCORE = 0.4f
         /** Longest wait for a single camera frame. */
         const val FRAME_TIMEOUT_MILLIS = 3_000L

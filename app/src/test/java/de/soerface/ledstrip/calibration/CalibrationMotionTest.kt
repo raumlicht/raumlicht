@@ -29,7 +29,12 @@ import kotlin.math.sin
 class CalibrationMotionTest {
     private class Run(val outcome: CaptureOutcome, val result: CalibrationResult?, val progress: List<CaptureProgress>)
 
-    private fun TestScope.calibrate(gyro: Boolean = true, mc: MotionConfig = MotionConfig(), trace: (Double) -> CameraPose): Run {
+    private fun TestScope.calibrate(
+        gyro: Boolean = true,
+        mc: MotionConfig = MotionConfig(),
+        onRunner: (CalibrationRunner) -> Unit = {},
+        trace: (Double) -> CameraPose,
+    ): Run {
         val cam = camera(LayoutShape.SPIRAL, VirtualCameraConfig(noise = 3f))
         val device = SimulatedWledDevice(cam.layout, backgroundScope, SimulatedWledDevice.Transport.DIRECT)
         val clock = { currentTime * 1_000_000 }
@@ -40,11 +45,12 @@ class CalibrationMotionTest {
         if (gyro) backgroundScope.launch { motion.feed(monitor, clock) }
         val source = VirtualFrameSource(cam, history, clock, fps = 30, latencyMillis = 80, motion = motion)
         val runner = CalibrationRunner(device.openOutput(150), source, CalibrationConfig(), clock, if (gyro) monitor else null, mc)
+        onRunner(runner)
         val progress = ArrayList<CaptureProgress>()
         var run: Run? = null
         backgroundScope.launch {
             val outcome = runner.capture { progress += it }
-            run = Run(outcome, (outcome as? CaptureOutcome.Completed)?.let { runner.decode(it.captures) }, progress)
+            run = Run(outcome, (outcome as? CaptureOutcome.Completed)?.let { runner.decode(it) }, progress)
         }
         testScheduler.advanceUntilIdle()
         while (run == null) {
@@ -102,26 +108,66 @@ class CalibrationMotionTest {
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
         assertEquals(MotionAbort.SHAKING, (outcome as CaptureOutcome.Aborted).reason)
-        println("strong shaking: aborted at frame ${outcome.frame} after ${outcome.retakes} retakes")
+        println("strong shaking: aborted at frame ${outcome.frame} after ${outcome.retakes} retakes: ${outcome.message}")
+        assertTrue(outcome.message, outcome.message.contains("kept shaking") && outcome.message.contains("re-take above 150 px/s"))
+    }
+
+    /** Degrees of camera rotation as image px (the simulation's ~8 px per degree). */
+    private val pxPerDegree = (MotionMonitor.pxPerRadian(MotionMonitor.DEFAULT_FOV_DEGREES, 640) * PI / 180).toFloat()
+
+    @Test
+    fun handHeldDriftSucceeds() = runTest {
+        // a hand-held phone wanders slowly: ~1°/s on average, up to ~4.5° from the start, plus tremor
+        val run = calibrate {
+            tremor(it) + CameraPose(
+                (4.0 * pxPerDegree * sin(2 * PI * it / 12)).toFloat(),
+                (2.0 * pxPerDegree * sin(2 * PI * it / 9 + 0.5) - 2.0 * pxPerDegree * sin(0.5)).toFloat(),
+            )
+        }
+        assertGoodMap(run, "hand-held drift")
+        assertEquals(0, (run.outcome as CaptureOutcome.Completed).retakes)
     }
 
     @Test
-    fun slowDriftBeyondLimitAborts() = runTest {
-        // 7 px/s: slow enough for every single frame, but ~20 px after 3 s
-        val run = calibrate { tremor(it) + CameraPose((6.0 * it).toFloat(), (3.5 * it).toFloat()) }
+    fun steadyOneDegreePerSecondDriftForFiveSecondsSucceeds() = runTest {
+        // the owner's Pixel 8a case: ~2.3° in 4 s aborted with the old 3 % limit
+        val run = calibrate { tremor(it) + CameraPose((pxPerDegree * minOf(it, 5.0)).toFloat(), (0.4 * pxPerDegree * minOf(it, 5.0)).toFloat()) }
+        assertGoodMap(run, "1°/s drift for 5 s")
+    }
+
+    @Test
+    fun panBeyondLimitAborts() = runTest {
+        // a real pan, 3°/s: slow enough for every single frame, but 10° after ~3.5 s
+        val run = calibrate { tremor(it) + CameraPose((3.0 * pxPerDegree * it).toFloat(), (0.8 * pxPerDegree * it).toFloat()) }
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
-        assertEquals(MotionAbort.DRIFT, (outcome as CaptureOutcome.Aborted).reason)
+        outcome as CaptureOutcome.Aborted
+        assertEquals(MotionAbort.DRIFT, outcome.reason)
         assertEquals(0, outcome.retakes)
+        println("pan: ${outcome.message}")
+        assertTrue(outcome.message, outcome.message.contains("drifted") && outcome.message.contains("limit 51 px"))
+    }
+
+    @Test
+    fun smallRollIsCompensated() = runTest {
+        // 0.4°/s around the lens axis: ~3-4° by the end; frames are rotated back by the gyro roll
+        val runner = arrayOfNulls<CalibrationRunner>(1)
+        val run = calibrate(onRunner = { runner[0] = it }) { tremor(it) + CameraPose(0f, 0f, (0.4 * PI / 180 * it).toFloat()) }
+        assertGoodMap(run, "roll 0.4°/s")
+        val t = runner[0]!!.timings
+        println(t.summary())
+        assertTrue(t.rollCompensated > 5)
     }
 
     @Test
     fun rollBeyondLimitAborts() = runTest {
-        // 0.6°/s around the lens axis: registration (translation only) cannot follow
-        val run = calibrate { CameraPose(0f, 0f, (0.6 * PI / 180 * it).toFloat()) }
+        // 1.5°/s around the lens axis: over 5° after ~3.5 s
+        val run = calibrate { CameraPose(0f, 0f, (1.5 * PI / 180 * it).toFloat()) }
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
-        assertEquals(MotionAbort.ROTATION, (outcome as CaptureOutcome.Aborted).reason)
+        outcome as CaptureOutcome.Aborted
+        assertEquals(MotionAbort.ROTATION, outcome.reason)
+        assertTrue(outcome.message, outcome.message.contains("limit 5°"))
     }
 
     @Test

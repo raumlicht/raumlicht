@@ -33,7 +33,7 @@ class CalibrationRunnerTest {
         var result: CalibrationResult? = null
         backgroundScope.launch {
             val outcome = runner.capture { progress += it }
-            result = runner.decode((outcome as CaptureOutcome.Completed).captures)
+            result = runner.decode(outcome as CaptureOutcome.Completed)
         }
         testScheduler.advanceUntilIdle()
         while (result == null) {
