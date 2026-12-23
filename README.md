@@ -70,7 +70,7 @@ resets).
   shows their live colours; "Stop" returns to the painting), hands the strip back to WLED,
   switches power, and opens the device & test screen.
 - Every change is streamed over DDP (at most ~60 fps, with keep-alive). The painted state and the
-  screen's settings are saved per device (`paint/<host>.json`) and sent again on the next connect.
+  screen's settings are saved per device (`paint/<host>.json`) and sent again on the next connect (if anything is lit).
 
 The logic is plain Kotlin in `map/` and unit-tested: `MapGeometry` (nearest LED, LEDs within a
 radius or along a finger move, ranges), `Viewport` (map <-> screen with fit, letterboxing, zoom,

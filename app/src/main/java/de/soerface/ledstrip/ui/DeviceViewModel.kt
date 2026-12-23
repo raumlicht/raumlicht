@@ -193,8 +193,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 _state.update { it.copy(loading = false, session = session, pattern = null, ledMap = map, mapPhoto = photo) }
                 saved?.let { restoreSettings(it) }
                 setupPainting(map, saved?.colors?.toIntArray())
-                // show the painted state again, so the strip looks as it was left
-                if (saved != null && map != null) paintSession?.start()
+                // show the painted state again, so the strip looks as it was left (if anything is lit)
+                if (saved != null && saved.colors.any { it != 0 }) paintSession?.start()
             } catch (e: Exception) {
                 d?.close()
                 _state.update { it.copy(loading = false, session = null, error = e.message ?: e.toString()) }
