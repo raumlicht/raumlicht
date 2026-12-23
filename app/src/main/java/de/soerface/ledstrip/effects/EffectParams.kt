@@ -38,8 +38,8 @@ data class EffectParams(
     val dir3Z: Float = 0f,
     /** Path: tail length 0..1 (see [PathEffect.tailM]). */
     val tail: Float = 0.4f,
-    /** Path: how far from the path LEDs light, 0..1 (see [PathEffect.widthM]). */
-    val width: Float = 0.3f,
+    /** Path: scales every point's width, 0..1 (see [PathEffect.widthScale]; 0.5 = 1x). */
+    val width: Float = 0.5f,
     val pathMode: PathMode = PathMode.LOOP,
 ) {
     /** Effect time runs this much faster than real time: 0.25x .. 4x, 1x in the middle. */
@@ -108,7 +108,7 @@ enum class EffectKind(
     PATH(
         "Path", "A light travels along a path you draw on the map, with a colour and a speed at each of its points.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Head",
-        defaults = EffectParams(size = 0.25f, speed = 0.5f, tail = 0.4f, width = 0.3f),
+        defaults = EffectParams(size = 0.25f, speed = 0.5f, tail = 0.4f, width = 0.5f),
     ),
     RISE(
         "Rise", "Bands of light rise through the room along gravity (or sink).",

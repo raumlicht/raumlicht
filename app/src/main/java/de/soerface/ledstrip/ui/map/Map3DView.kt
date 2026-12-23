@@ -68,6 +68,18 @@ interface Map3DInput {
     fun effectTapLed(i: Int)
     /** Effects mode: a swipe set a direction in space ([x], [y], [z]: unit vector, room frame). */
     fun effectDirection(x: Float, y: Float, z: Float)
+    /** Edit path: a tap on LED [led] adds a point there. */
+    fun pathAddLed(led: Int) {}
+    /** Edit path: point [index] dropped on LED [led]. */
+    fun pathMoveToLed(index: Int, led: Int) {}
+    fun pathSelect(index: Int) {}
+    fun pathDelete(index: Int) {}
+    /** Edit path: a free point in space at ([x], [y], [z]), metres in the room frame. */
+    fun pathAddFree(x: Float, y: Float, z: Float) {}
+    /** Edit path: point [index] dropped in space at ([x], [y], [z]), room frame. */
+    fun pathMoveFree(index: Int, x: Float, y: Float, z: Float) {}
+    /** The view's camera changed (for moving a free point nearer or farther). */
+    fun viewCamera(cam: OrbitCamera?) {}
 }
 
 /**
@@ -96,8 +108,13 @@ fun InteractiveMap3D(
     input: Map3DInput,
     effects: EffectsUiState? = null,
     onSetFront: (Double) -> Unit,
+    /** The Path effect's path, drawn (and edited) on the view. */
+    pathOverlay: PathOverlay? = null,
     modifier: Modifier = Modifier,
 ) {
+    val currentPath by rememberUpdatedState(pathOverlay)
+    /** A path point being dragged: its index and where the finger is. */
+    var drag by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var camera by remember { mutableStateOf<OrbitCamera?>(null) }
     // a new geometry (front set, map saved) keeps the view's angle and zoom
@@ -109,6 +126,7 @@ fun InteractiveMap3D(
             ?: OrbitCamera.front(geometry, w, h)
     }
     val projection = remember(geometry.size) { Projection3D(geometry.size) }
+    LaunchedEffect(camera) { input.viewCamera(camera) }
     /** The LED the "through" brush is on, for the sphere preview. */
     var touchedLed by remember { mutableStateOf<Int?>(null) }
     var finger by remember { mutableStateOf<Offset?>(null) }
@@ -135,6 +153,76 @@ fun InteractiveMap3D(
                     val down = awaitFirstDown()
                     val fx = currentEffects
                     val t = currentTool
+                    val pe = currentPath?.takeIf { it.editing && fx != null }
+                    if (pe != null) {
+                        // edit path: tap an LED adds a point, drag a point onto another LED moves it,
+                        // long press deletes it; dragging elsewhere turns the view, two fingers too
+                        val pts = projection.camera?.let { pathScreen3D(pe, projection, currentGeometry, it) } ?: emptyList()
+                        val grab = nearestPoint(pts, down.position.x, down.position.y, 24.dp.toPx())
+                        var moved = false
+                        var transform = false
+                        var last = down.position
+                        var lastTime = down.uptimeMillis
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.count { it.pressed }
+                            if (pressed == 0) {
+                                lastTime = event.changes.first().uptimeMillis
+                                break
+                            }
+                            if (pressed >= 2 || transform) {
+                                transform = true
+                                drag = null
+                                if (pressed >= 2) camera = camera?.orbitedBy(event.calculatePan().x, event.calculatePan().y)?.zoomedBy(event.calculateZoom())
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                continue
+                            }
+                            val ch = event.changes.first { it.pressed }
+                            if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (grab >= 0) {
+                                if (moved) drag = pe.points[grab].stored to ch.position
+                            } else if (moved) {
+                                camera = camera?.orbitedBy(ch.position.x - last.x, ch.position.y - last.y)
+                            }
+                            last = ch.position
+                            ch.consume()
+                        }
+                        drag = null
+                        if (transform) return@awaitEachGesture
+                        val cam = projection.camera ?: return@awaitEachGesture
+                        val g = currentGeometry
+                        val snapPx = 14.dp.toPx()
+                        val w = FloatArray(3)
+                        /** The room-frame point under ([x], [y]) on screen at the depth of world point [ref]. */
+                        fun inSpace(x: Float, y: Float, ref: FloatArray): FloatArray {
+                            cam.project(ref[0], ref[1], ref[2])
+                            cam.unproject(x, y, cam.depth, w)
+                            g.toRoomDir(w)
+                            return w
+                        }
+                        if (grab >= 0) {
+                            val index = pe.points[grab].stored
+                            when {
+                                // onto an LED: snapped there; elsewhere: free in space at the point's depth
+                                moved -> projection.pick(last.x, last.y, snapPx, tiePx)?.let { currentInput.pathMoveToLed(index, it) }
+                                    ?: pathWorld(pe.points[grab], g)?.let { ref -> inSpace(last.x, last.y, ref).let { currentInput.pathMoveFree(index, it[0], it[1], it[2]) } }
+                                lastTime - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis -> currentInput.pathDelete(index)
+                                else -> currentInput.pathSelect(index)
+                            }
+                        } else if (!moved) {
+                            val led = projection.pick(down.position.x, down.position.y, 20.dp.toPx(), tiePx)
+                            if (led != null) currentInput.pathAddLed(led)
+                            else {
+                                // empty space: a free point on the plane parallel to the screen through the
+                                // selected point, else the LED nearest on screen, else the room's centre
+                                val ref = pe.points.firstOrNull { it.stored == pe.selected }?.let { pathWorld(it, g) }
+                                    ?: projection.pick(down.position.x, down.position.y, Float.MAX_VALUE, 0f)?.let { floatArrayOf(g.xs[it], g.ys[it], g.zs[it]) }
+                                    ?: floatArrayOf(g.centerX, g.centerY, g.centerZ)
+                                inSpace(down.position.x, down.position.y, ref).let { currentInput.pathAddFree(it[0], it[1], it[2]) }
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
                     // Sweep / Rainbow: one finger sets the direction in space, two turn
                     val swipeDirection = fx != null && fx.kind.usesDirection
                     val turnOnly = currentOrbit || fx != null
@@ -233,7 +321,17 @@ fun InteractiveMap3D(
             projection.update(geometry, cam)
             drawFloor(geometry, cam)
             drawLeds3D(geometry, projection, colors, brightness)
-            if (effects != null && space != null) drawEffectOverlay3D(effects, space, geometry, projection, cam)
+            if (effects != null && space != null && pathOverlay == null) drawEffectOverlay3D(effects, space, geometry, projection, cam)
+            if (effects != null && pathOverlay != null) {
+                // the curve in space through the points on LEDs (free 2D points have no place in 3D)
+                val snapped = pathOverlay.points.filter { pathWorld(it, geometry) != null }
+                val pos = FloatArray(snapped.size * 3)
+                for ((k, p) in snapped.withIndex()) pathWorld(p, geometry)!!.copyInto(pos, 3 * k)
+                overlayCurve(pos, 3, pathOverlay.closed, IntArray(snapped.size) { snapped[it].color })?.let { (c, cols) ->
+                    drawPathCurve(List(cols.size) { if (cam.project(c[3 * it], c[3 * it + 1], c[3 * it + 2])) Offset(cam.sx, cam.sy2) else null }, cols, pathOverlay.editing)
+                }
+                drawPathPoints(pathOverlay, pathScreen3D(pathOverlay, projection, geometry, cam), drag)
+            }
             if (effects == null && (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT) && !orbit) {
                 val sphere = tool == PaintTool.BRUSH && brushMode == BrushMode3D.THROUGH
                 val r = discRadiusPx(tool, radiusM, strokeSize, cam, density)
@@ -264,6 +362,7 @@ fun InteractiveMap3D(
         }
         Text(
             when {
+                pathOverlay?.editing == true -> "Tap an LED or empty space to add a point · drag a point · long press deletes"
                 effects != null && effects.kind.usesDirection -> "Swipe: direction in space · two fingers turn · double tap: front"
                 orbit || effects != null -> "Drag to turn · pinch to zoom · double tap: front"
                 else -> "Two fingers turn and zoom · double tap: front"
@@ -272,6 +371,22 @@ fun InteractiveMap3D(
             color = Color.White.copy(alpha = 0.45f),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 84.dp, end = 8.dp),
         )
+    }
+}
+
+/** World position of a path point: its LED, or a free point in space; null for a free 2D point. */
+internal fun pathWorld(p: OverlayPoint, g: MapGeometry3D): FloatArray? = when {
+    p.led in 0 until g.size -> floatArrayOf(g.xs[p.led], g.ys[p.led], g.zs[p.led])
+    p.free3D -> floatArrayOf(p.x, p.y, p.z).also { g.toWorldDir(it) }
+    else -> null
+}
+
+/** Screen positions of the path's points on the 3D view (null: a free 2D point, or not visible). */
+private fun pathScreen3D(o: PathOverlay, p: Projection3D, g: MapGeometry3D, cam: OrbitCamera): List<Offset?> = o.points.map { pt ->
+    when {
+        pt.led in 0 until p.sx.size -> if (p.visible[pt.led]) Offset(p.sx[pt.led], p.sy[pt.led]) else null
+        pt.free3D -> pathWorld(pt, g)?.let { w -> if (cam.project(w[0], w[1], w[2])) Offset(cam.sx, cam.sy2) else null }
+        else -> null
     }
 }
 

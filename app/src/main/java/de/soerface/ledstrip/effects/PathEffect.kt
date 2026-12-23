@@ -1,6 +1,7 @@
 package de.soerface.ledstrip.effects
 
 import kotlinx.serialization.Serializable
+import kotlin.math.pow
 
 /** How the Path effect's light runs. */
 @Serializable
@@ -15,8 +16,9 @@ enum class PathMode(val label: String) {
 
 /**
  * A path for the Path effect, resolved to the open view's LEDs: per control point the LED it
- * snaps to (room index), or -1 for a free point at ([us], [vs]) in 2D effect space, its colour
- * (`0xRRGGBB`) and speed (m/s).
+ * snaps to (room index), or [FREE_2D] for a free point at ([us], [vs]) in 2D effect space, or
+ * [FREE_3D] for a free point in space at ([xs], [ys], [zs]) (metres, room frame); its colour
+ * (`0xRRGGBB`), speed (m/s) and width (m: how far from the path LEDs light).
  */
 class PathSpec(
     val leds: IntArray,
@@ -25,22 +27,35 @@ class PathSpec(
     val colors: IntArray,
     val speeds: FloatArray,
     val closed: Boolean,
+    val xs: FloatArray = FloatArray(leds.size),
+    val ys: FloatArray = FloatArray(leds.size),
+    val zs: FloatArray = FloatArray(leds.size),
+    val widths: FloatArray = FloatArray(leds.size) { 0.08f },
 ) {
     init {
-        require(us.size == leds.size && vs.size == leds.size && colors.size == leds.size && speeds.size == leds.size)
+        val n = leds.size
+        require(us.size == n && vs.size == n && colors.size == n && speeds.size == n && xs.size == n && ys.size == n && zs.size == n && widths.size == n)
     }
 
     val size: Int get() = leds.size
 
-    /** True if every point sits on an LED: the path can run in 3D. */
+    /** True if every point sits on an LED. */
     val snapped: Boolean get() = leds.all { it >= 0 }
+
+    companion object {
+        /** [leds] value of a free point on the 2D map. */
+        const val FREE_2D = -1
+        /** [leds] value of a free point in space. */
+        const val FREE_3D = -2
+    }
 }
 
 /**
  * A [PathSpec] laid out in an [EffectSpace]: the curve (in 3D through the LEDs' room positions if
  * the space is 3D and every point is on an LED, else in 2D), its timing, and per LED the nearest
- * point of the curve ([ledArc], arc length) with its distance ([ledDist]) and colour ([ledColor]:
- * the keyframe colours mixed in OKLab at that point). Built once per path change; rendering a
+ * point of the curve ([ledArc], arc length) with its distance ([ledDist]), colour ([ledColor]:
+ * the keyframe colours mixed in OKLab at that point) and width ([ledWidth]). Free points in space
+ * count for the 3D curve; free 2D points make it a 2D one. Built once per path change; rendering a
  * frame then allocates nothing.
  */
 class PathTrack private constructor(
@@ -52,8 +67,19 @@ class PathTrack private constructor(
     val ledArc: FloatArray,
     val ledDist: FloatArray,
     val ledColor: IntArray,
+    /** Per LED: the keyframe width (curve units) at its place on the path. */
+    val ledWidth: FloatArray,
     private val knotLab: FloatArray,
+    private val knotWidth: FloatArray,
 ) {
+    /** Width (curve units) at arc length [s]: the neighbouring points' widths, linear in arc length. */
+    fun widthAt(s: Float): Float {
+        val k = curve.segmentAt(s)
+        val f = curve.fractionIn(k, s)
+        val a = knotWidth[k % curve.pointCount]
+        return a + (knotWidth[(k + 1) % curve.pointCount] - a) * f
+    }
+
     /** Keyframe colour at arc length [s]: the two neighbouring points' colours mixed in OKLab by arc length. */
     fun colorAt(s: Float): Int {
         val k = curve.segmentAt(s)
@@ -70,15 +96,25 @@ class PathTrack private constructor(
     companion object {
         /** The track of [spec] in [space], or null if it has fewer than two usable points. */
         fun build(spec: PathSpec, space: EffectSpace): PathTrack? {
-            val keep = (0 until spec.size).filter { spec.leds[it] < space.size }
+            // usable: LEDs of this view; free points in space only with a 3D map
+            var keep = (0 until spec.size).filter { k ->
+                val i = spec.leds[k]
+                i < space.size && (i != PathSpec.FREE_3D || space.is3D)
+            }
+            val in3D = space.is3D && keep.none { spec.leds[it] == PathSpec.FREE_2D }
+            // on the 2D map, free points in space have no place
+            if (!in3D) keep = keep.filter { spec.leds[it] != PathSpec.FREE_3D }
             if (keep.size < 2) return null
-            val in3D = space.is3D && keep.all { spec.leds[it] >= 0 }
             val dims = if (in3D) 3 else 2
             val pts = FloatArray(keep.size * dims)
+            val e = FloatArray(3)
             for ((j, k) in keep.withIndex()) {
                 val i = spec.leds[k]
                 if (in3D) {
-                    pts[j * 3] = space.x[i]; pts[j * 3 + 1] = space.y[i]; pts[j * 3 + 2] = space.z[i]
+                    if (i >= 0) {
+                        e[0] = space.x[i]; e[1] = space.y[i]; e[2] = space.z[i]
+                    } else space.toEffect3(spec.xs[k], spec.ys[k], spec.zs[k], e)
+                    pts[j * 3] = e[0]; pts[j * 3 + 1] = e[1]; pts[j * 3 + 2] = e[2]
                 } else if (i >= 0) {
                     pts[j * 2] = space.u[i]; pts[j * 2 + 1] = space.v[i]
                 } else {
@@ -91,6 +127,7 @@ class PathTrack private constructor(
             val timing = PathTiming(curve, FloatArray(keep.size) { spec.speeds[keep[it]] / mpu })
             val lab = FloatArray(keep.size * 3)
             for ((j, k) in keep.withIndex()) OkLab.fromRgb(spec.colors[k], lab, j * 3)
+            val knotWidth = FloatArray(keep.size) { spec.widths[keep[it]] / mpu }
             val arc = FloatArray(space.size)
             val dist = FloatArray(space.size)
             val r = FloatArray(2)
@@ -100,8 +137,12 @@ class PathTrack private constructor(
                 dist[i] = r[1]
             }
             val colors = IntArray(space.size)
-            val track = PathTrack(curve, timing, in3D, mpu, arc, dist, colors, lab)
-            for (i in 0 until space.size) colors[i] = track.colorAt(arc[i])
+            val widths = FloatArray(space.size)
+            val track = PathTrack(curve, timing, in3D, mpu, arc, dist, colors, widths, lab, knotWidth)
+            for (i in 0 until space.size) {
+                colors[i] = track.colorAt(arc[i])
+                widths[i] = track.widthAt(arc[i])
+            }
             return track
         }
     }
@@ -112,19 +153,20 @@ internal fun EffectSpace.metres2D(): Float = if (metresPerUnit2D.isNaN() || metr
 
 /**
  * A light travelling along a user-drawn path ([spec]): a glowing head (size), a fading tail behind
- * it (tail), lighting the LEDs near the path (width). Its colour at each LED is the keyframe
+ * it (tail), lighting the LEDs near the path (each point's width, interpolated, times the Width
+ * slider). The light moves through space along the curve: LEDs light by their distance to it, and
+ * time runs on while it is far from any LED (a path out to a free point and back). Its colour at each LED is the keyframe
  * colour at the LED's place on the path, so the head shows the colour of where it is and the tail
  * keeps the colours it passed. The speed follows the keyframes' speeds; the effect's Speed slider
  * multiplies it (effect time). Without a path it is dark.
  */
 class PathEffect : Effect {
-    /** The path; setting it restarts the run. */
+    /** The path. Changing it keeps the run going (a tap restarts it), so editing a point's colour does not jump. */
     var spec: PathSpec? = null
         set(value) {
             field = value
             track = null
             builtFor = null
-            start = Double.NaN
         }
 
     private var track: PathTrack? = null
@@ -160,7 +202,7 @@ class PathEffect : Effect {
         val mpu = tr.metresPerUnit
         val headR = headRadiusM(params.size) / mpu
         val tail = tailM(params.tail) / mpu
-        val width = widthM(params.width) / mpu
+        val widthScale = widthScale(params.width)
         val length = tr.curve.length
         val total = tr.timing.total
         val closed = tr.curve.closed
@@ -185,6 +227,7 @@ class PathEffect : Effect {
         val wrap = closed && params.pathMode == PathMode.LOOP
         for (i in 0 until space.size) {
             val d = tr.ledDist[i]
+            val width = tr.ledWidth[i] * widthScale
             if (d >= width) {
                 out[i] = 0
                 continue
@@ -213,8 +256,8 @@ class PathEffect : Effect {
         /** Tail length (m) for the tail parameter: 5 cm - 2 m. */
         fun tailM(tail: Float): Float = 0.05f + 1.95f * tail.coerceIn(0f, 1f)
 
-        /** How far from the path LEDs still light (m): 2-30 cm. */
-        fun widthM(width: Float): Float = 0.02f + 0.28f * width.coerceIn(0f, 1f)
+        /** The Width slider (0..1) scales every point's width: 0.25x .. 4x, 1x in the middle. */
+        fun widthScale(width: Float): Float = 4f.pow(2f * width.coerceIn(0f, 1f) - 1f)
 
         /**
          * Brightness along the path at [behind] (arc length behind the head; negative = ahead):

@@ -321,14 +321,17 @@ the choice is saved). A room with only a 3D map (no 2D calibration) opens the ma
 - **Set as front**: turn the model until you look at it from where you usually stand, tap
   "Set as front". Saved with the room's 3D map; default: the direction of the first 3D view.
   Effects use it for left/right/front/back, and the 2D view of a 3D-only room is drawn from it.
-- **Brush**: the LED nearest to the finger is picked (on screen; if two are about as near, the
-  one nearer to you wins), and every LED within a **sphere** around it is painted, so a strip
-  behind within the radius is hit too. A translucent sphere shows the reach while touching. The
-  size slider shows the radius in cm (twice the LED spacing per step: default 10 cm). **Reach:
-  Under finger** switches to the 2D behaviour (everything under the finger on screen, front and
-  back).
-- **Light** works the same in space: the LEDs around the picked one glow and fade out.
-  **Tap** toggles the picked LED.
+- **Brush**, **Reach: Visible** (default): paints what you see under the finger. A disc on screen
+  shows the brush (its radius is the size in cm at the model's centre, at least a fingertip);
+  of the LEDs inside it, the one nearest to you sets the front, and only LEDs within the brush
+  radius (at least two LED spacings, at most 10 cm) behind that front are painted. So the far side of a tree or
+  a strip behind the front one stays as it is, while a strip that curves away at the front is
+  painted. Turn the model to paint the other side. **Reach: Through** paints a **sphere** in
+  space around the picked LED instead (also strips behind within the radius; a translucent
+  sphere shows it). The choice is saved. The size slider shows the radius in cm (twice the LED
+  spacing per step: default 10 cm).
+- **Light** uses the visible rule too: the LEDs you see under the finger glow (softer towards
+  the disc's edge) and fade out. **Tap** toggles the picked LED.
 - Painting is the same state in both views (one painting per room) and stops a running effect,
   as in 2D.
 
@@ -353,6 +356,7 @@ kept, longer side 0..1), so an effect spans the strip whatever its shape.
 - **Breathe**: a disc of light breathes out from an origin and back (palette, softness, speed).
 - **Plasma**: smooth 2D noise flowing over the shape (palette, blob size, speed).
 - **Chase**: the classic light running along the strip index, for comparison.
+- **Path**: a light travels along a path you draw (below).
 
 **With a 3D map** there are 3D effects too (marked "3D"; without a 3D map they are not offered).
 They use real 3D positions in the room frame (up along gravity, left/right/front/back from the
@@ -371,6 +375,38 @@ room's front), normalized to the room's bounding box, and real sizes where it ma
 The 2D effects keep working with a 3D map: on the 2D map's positions, or (a room with only a 3D
 map) on the front view. They span all strips of the room. In the 3D view a drag turns the model
 in effects mode; a tap on an LED moves the origin of Ripple / Breathe / Sphere / Spin there.
+**Sweep and Rainbow in space**: with Sweep or Rainbow selected, a one-finger swipe on the 3D view
+sets their direction in the room (the screen direction of the swipe, as seen from the current
+angle; two fingers turn the model). An arrow shows it, and a plane perpendicular to it sweeps
+through the room. "Flat", the Direction slider or a drag on the 2D map go back to the 2D
+direction (unchanged behaviour).
+
+### Path
+
+A light runs along a smooth curve through points you set, with a colour and a speed at each
+point (keyframes), in 2D and in 3D, across all strips of the room.
+
+- **Edit path** (Path effect selected): tap an LED to add a point on it, or empty space for a
+  **free point** (in the 3D view: in space, on the plane parallel to the screen through the
+  selected point, so a path can leave the strips, run out of view and come back); drag a point
+  to move it (onto an LED: it snaps there; elsewhere: free, at its depth; turn the model and drag
+  again, or "Farther / Nearer", to change the depth); tap a point to select it; long press (or
+  "Delete point") removes it. In the 3D view a drag elsewhere turns the model. The curve is drawn
+  over the map with numbered points in their colours.
+- The curve is a centripetal Catmull-Rom spline through the points (no loops or overshoot at
+  uneven spacing); **Closed** joins the last point to the first.
+- **Selected point**: its colour (swatches or a hue slider), its speed (0.1-3 m/s) and its width
+  (how far from the curve LEDs light there, 2-50 cm; interpolated along the path like the speed). Between
+  points the colour is mixed in OKLab (even brightness, no grey middle) and the speed changes
+  linearly along the curve; the travel time follows from that speed profile.
+- **Loop / Ping-pong / Once** (a tap on the map runs it again), **Speed** (multiplies all point
+  speeds), **Head** (3-30 cm), **Tail** (5 cm - 2 m), **Width** (scales all point widths). Each LED takes the keyframe colour of its place on the path, so the tail keeps
+  the colours the head passed.
+- In 3D the curve runs through space (LED positions and free points); with free 2D points it runs
+  on the 2D map. Speeds are in m/s (2D maps: from the LED spacing, 30 LEDs/m).
+- A room can have several named paths (menu on the path's name: new, rename, delete). They are
+  saved per room; points on LEDs remember the device and its LED number, so they follow when
+  strips are reordered (points of a strip that is not in the view are left out).
 
 Palettes: rainbow, warm, ocean, fire, neon. Dragging on the map sets the direction (an arrow
 shows it) or moves the origin; sliders do the same. Brightness is shared with painting. Switching
@@ -384,11 +420,18 @@ per device, and an effect that was running is resumed on the next connect.
 keep-alive do the rest). Effect time runs at 0.25x to 4x real time, so changing the speed does not
 make the effect jump. `Effects3DBenchmarkTest` renders every effect on 2000 LEDs: 0.005-0.15 ms
 per frame on a desktop JVM, no allocation per frame; `Effects3DImagesTest` draws contact sheets of
-every effect over the 3D test scenes and the 3D paint view into `app/build/effects3d/`.
+every effect over the 3D test scenes and the 3D paint view into `app/build/effects3d/`, and
+`PathAndSweepImagesTest` the 3D Sweep, the Path effect and Visible vs Through painting.
+`PathCurve` (curve, arc length, nearest point), `PathTiming` (speed profile and travel time),
+`OkLab` and `PathEffect` / `PathTrack` (per-LED place on the path, precomputed) are in
+`effects/`; the stored paths (`rooms/LightPaths`, `data/PathRepository`) in `rooms/` and `data/`.
 
 **Demo:** the **3D room** on the start screen (a tree, a helix and a shelf corner, simulated)
 comes with a ready-made 3D map, so the 3D view, the 3D effects and 3D painting can be tried
-without a strip; "3D map › Add views" walks it with the virtual camera as usual.
+without a strip; "3D map › Add views" walks it with the virtual camera as usual. Every demo room
+comes with an example path for the Path effect ("Up the tree": a spiral up the tree, slowing down
+at the top, then fast out to a free point behind the room and back to the shelf, four colours; the
+2D demos: along the strips with a fast detour beside them).
 
 ## Troubleshooting
 

@@ -74,6 +74,30 @@ data class OrbitCamera(
     fun withView(width: Float, height: Float): OrbitCamera = copy(viewWidth = width, viewHeight = height)
 
     /**
+     * The world point at screen ([px], [py]) and [depth] (metres towards the viewer from the
+     * centre, like [depth] of [project]): the inverse of [project], into [out] (x, y, z).
+     */
+    fun unproject(px: Float, py: Float, depth: Float, out: FloatArray) {
+        val d = (distance - depth).coerceAtLeast(distance * 0.05f)
+        val s = focal / d
+        val x1 = (px - viewWidth / 2f) / s
+        val y2 = -(py - viewHeight / 2f) / s
+        val z2 = depth
+        val wy = cp * y2 + sp * z2
+        val z1 = -sp * y2 + cp * z2
+        out[0] = cy * x1 + sy * z1 + centerX
+        out[1] = wy + centerY
+        out[2] = -sy * x1 + cy * z1 + centerZ
+    }
+
+    /** Unit vector (world) from the scene towards the eye: moving a point along it brings it nearer. */
+    fun towardsViewer(out: FloatArray) {
+        out[0] = cp * sy
+        out[1] = sp
+        out[2] = cp * cy
+    }
+
+    /**
      * A finger swipe of ([dx], [dy]) screen pixels (y down) as a world direction: the screen's
      * right and up axes in world coordinates, mixed by the swipe and normalized, into [out]
      * (x, y, z). Zero if the swipe has no length.

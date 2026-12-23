@@ -67,6 +67,19 @@ class EffectSpace private constructor(
      */
     val metresPerUnit2D: Float
 
+    /** The room frame's bounding box (metres) the 3D positions are normalized with; NaN without a 3D map. */
+    private val roomMidX: Float = room?.roomMidX ?: Float.NaN
+    private val roomMidY: Float = room?.roomMidY ?: Float.NaN
+    private val roomMidZ: Float = room?.roomMidZ ?: Float.NaN
+    private val roomExtent: Float = room?.roomExtent ?: Float.NaN
+
+    /** A room-frame position in metres (like `MapGeometry3D.roomX`) in normalized 3D effect space, into [out]. */
+    fun toEffect3(rx: Float, ry: Float, rz: Float, out: FloatArray) {
+        out[0] = (rx - roomMidX) / roomExtent + 0.5f
+        out[1] = (ry - roomMidY) / roomExtent + 0.5f
+        out[2] = (rz - roomMidZ) / roomExtent + 0.5f
+    }
+
     /** Lowest and highest LED, in normalized 3D units. */
     val minY: Float
     val maxY: Float

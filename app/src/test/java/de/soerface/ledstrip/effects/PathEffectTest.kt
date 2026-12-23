@@ -228,7 +228,8 @@ class PathEffectTest {
         assertEquals("b", p2.deviceId)
         assertEquals(5, p2.led)
         val free = PathPoint(u = 0.3f, v = 0.7f, color = 0x0000FF, speed = 2f)
-        val saved = SavedPaths(listOf(LightPath("x", "Path 1", listOf(p1, p2, free), closed = true), LightPath("y", "Other")), selected = "x")
+        val inSpace = PathPoint(free3D = true, x = 0.4f, y = 1.2f, z = -2.5f, color = 0x00FFFF, speed = 3f, width = 0.25f)
+        val saved = SavedPaths(listOf(LightPath("x", "Path 1", listOf(p1, p2, free), closed = true), LightPath("y", "Other", listOf(p1, inSpace))), selected = "x")
         val back = LightPaths.decode(LightPaths.encode(saved))
         assertEquals(saved, back)
         // in the same room: LEDs 3 and 15
@@ -245,11 +246,114 @@ class PathEffectTest {
         val rs = LightPaths.resolve(back.current!!, solo)
         assertArrayEquals(intArrayOf(5, -1), rs.spec.leds)
         assertArrayEquals(intArrayOf(1, 2), rs.stored)
+        // a free point in space keeps its room-frame position, speed and width
+        val other = LightPaths.resolve(back.paths[1], swapped).spec
+        assertArrayEquals(intArrayOf(23, PathSpec.FREE_3D), other.leds)
+        assertEquals(-2.5f, other.zs[1], 0f)
+        assertEquals(1.2f, other.ys[1], 0f)
+        assertEquals(0.25f, other.widths[1], 0f)
+        assertEquals(PathPoint.DEFAULT_WIDTH, other.widths[0], 0f)
         // unknown fields are ignored, missing ones default
         val old = LightPaths.decode("""{"paths":[{"id":"z","name":"P","points":[{"deviceId":"a","led":1,"extra":true}]}]}""")
         assertEquals(0.5f, old.paths[0].points[0].speed)
         assertNull(old.selected)
         assertEquals("z", old.current!!.id)
+    }
+
+    @Test
+    fun demoRoomsHaveAnExamplePath() {
+        for (r in de.soerface.ledstrip.data.DemoRooms.all) {
+            val saved = de.soerface.ledstrip.rooms.DemoPaths.forRoom(r)!!
+            val path = saved.current!!
+            val res = LightPaths.resolve(path, RoomAddressing.of(r.devices))
+            assertEquals("${r.id}: every point resolves", path.points.size, res.spec.size)
+            assertEquals("${r.id}: one free point, off to the side", 1, path.points.count { !it.snapped })
+            assertTrue(path.points.filter { !it.snapped }.all { it.speed >= 2f })
+            assertTrue(res.spec.size >= 4)
+            assertTrue(res.spec.colors.toSet().size >= 3)
+            assertTrue("slows down somewhere", res.spec.speeds.min() < res.spec.speeds.max() / 2)
+        }
+        // the 3D room's path climbs the tree and ends on the shelf
+        val room = de.soerface.ledstrip.data.DemoRooms.three
+        val res = LightPaths.resolve(de.soerface.ledstrip.rooms.DemoPaths.forRoom(room)!!.current!!, RoomAddressing.of(room.devices))
+        val g = Scenes3D.room()
+        val treeLeds = res.spec.leds.filter { it in 0 until 150 }
+        for (k in 1 until treeLeds.size) assertTrue(g.ys[treeLeds[k]] > g.ys[treeLeds[k - 1]])
+        assertTrue(res.spec.leds.last() >= 250)
+    }
+
+    @Test
+    fun widthIsInterpolatedAlongThePath() {
+        val s = Scenes3DLine.space(40)
+        val spec = PathSpec(intArrayOf(0, 39), FloatArray(2), FloatArray(2), intArrayOf(0xFFFFFF, 0xFFFFFF), floatArrayOf(1f, 1f), false, widths = floatArrayOf(0.04f, 0.2f))
+        val tr = PathTrack.build(spec, s)!!
+        val mpu = tr.metresPerUnit
+        assertEquals(0.04f, tr.ledWidth[0] * mpu, 1e-4f)
+        assertEquals(0.2f, tr.ledWidth[39] * mpu, 1e-4f)
+        assertEquals(0.04f + 0.16f * 20f / 39f, tr.ledWidth[20] * mpu, 2e-3f)
+        assertEquals(tr.widthAt(tr.ledArc[10]), tr.ledWidth[10], 0f)
+    }
+
+    @Test
+    fun aFreePointInSpaceIsPartOfThe3DCurve() {
+        // a line of LEDs along x at y = 1 m, and a path from its start out to a point 1 m in front
+        // of the middle and back to its end: the light leaves the strip and comes back
+        val n = 61
+        val g = de.soerface.ledstrip.map.MapGeometry3D(FloatArray(n) { it / 30f }, FloatArray(n) { 1f }, FloatArray(n), spacingM = 1f / 30f)
+        val s = Scenes3D.space(g)
+        val spec = PathSpec(
+            intArrayOf(0, PathSpec.FREE_3D, 60), FloatArray(3), FloatArray(3), intArrayOf(0xFF0000, 0x00FF00, 0x0000FF), floatArrayOf(0.5f, 3f, 0.5f), false,
+            xs = floatArrayOf(0f, 1f, 0f), ys = floatArrayOf(0f, 1f, 0f), zs = floatArrayOf(0f, 1f, 0f),
+        )
+        val effect = PathEffect().also { it.spec = spec }
+        val tr = effect.track(s)!!
+        assertTrue(tr.in3D)
+        // the curve passes through the free point (room frame = world here: front 0)
+        val p = FloatArray(3)
+        tr.curve.pointAt(tr.curve.knotArc(1), p)
+        val e = FloatArray(3)
+        s.toEffect3(1f, 1f, 1f, e)
+        assertArrayEquals(e, p, 1e-5f)
+        // the curve is about 2 x hypot(1, 1) m long; while the head is out there the strip is dark
+        assertTrue(tr.curve.length * tr.metresPerUnit > 2.5f)
+        val out = IntArray(n)
+        effect.render(0.0, s, EffectKind.PATH.defaults.copy(tail = 0f), out)
+        val atFree = tr.timing.timeAt(tr.curve.knotArc(1))
+        effect.render(atFree, s, EffectKind.PATH.defaults.copy(tail = 0f), out)
+        assertTrue("dark while the light is 1 m away", out.all { it == 0 })
+        // and lit again near the end
+        effect.render(tr.timing.total * 0.98, s, EffectKind.PATH.defaults.copy(tail = 0f), out)
+        assertTrue(out.any { it != 0 })
+        // a free 2D point makes it a 2D path, where points in space have no place
+        val mixed = PathSpec(intArrayOf(0, PathSpec.FREE_3D, PathSpec.FREE_2D, 60), FloatArray(4) { 0.5f }, FloatArray(4) { 0.5f }, IntArray(4), FloatArray(4) { 1f }, false)
+        val t2 = PathTrack.build(mixed, s)!!
+        assertTrue(!t2.in3D)
+        assertEquals(3, t2.curve.pointCount)
+        // without a 3D map, points in space are left out
+        val flat = PathTrack.build(spec, EffectSpace.of(g.frontProjection()))
+        assertEquals(2, flat!!.curve.pointCount)
+    }
+
+    @Test
+    fun unprojectIsTheInverseOfProject() {
+        val g = Scenes3D.room()
+        val random = kotlin.random.Random(5)
+        val w = FloatArray(3)
+        repeat(30) {
+            val cam = de.soerface.ledstrip.map.OrbitCamera.front(g, 900f, 700f).copy(yaw = random.nextDouble(-3.0, 3.0), pitch = random.nextDouble(-1.2, 1.2), zoom = 1.7f)
+            val x = random.nextFloat() * 2 - 1
+            val y = random.nextFloat() * 2
+            val z = random.nextFloat() * 2 - 1
+            assertTrue(cam.project(x, y, z))
+            cam.unproject(cam.sx, cam.sy2, cam.depth, w)
+            assertArrayEquals(floatArrayOf(x, y, z), w, 1e-4f)
+            // nudging towards the viewer raises the depth by as much
+            val d = cam.depth
+            val t = FloatArray(3)
+            cam.towardsViewer(t)
+            cam.project(x + t[0] * 0.1f, y + t[1] * 0.1f, z + t[2] * 0.1f)
+            assertEquals(d + 0.1f, cam.depth, 1e-4f)
+        }
     }
 
     @Test

@@ -61,6 +61,9 @@ fun EffectsPanel(
     has3D: Boolean = false,
     /** 3D view: the origin of the selected effect can be reset to the room centre. */
     onCentre: () -> Unit = {},
+    /** The room's light paths, for the Path effect. */
+    paths: de.soerface.ledstrip.ui.PathUiState? = null,
+    pathActions: PathActions? = null,
 ) {
     val kind = effects.kind
     val p = effects.current
@@ -97,6 +100,9 @@ fun EffectsPanel(
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onReset) { Text("Reset") }
+        }
+        if (kind == EffectKind.PATH && paths != null && pathActions != null) {
+            PathPanel(paths, p, pathActions, onParams)
         }
         if (kind.usesDirection && has3D && p.inSpace) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +147,10 @@ fun EffectsPanel(
             }
         }
         LabeledSlider("Speed", p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
-        LabeledSlider(kind.sizeLabel, p.size, { v -> onParams { it.copy(size = v) } }, 0f..1f, "${(p.size * 100).roundToInt()} %")
+        LabeledSlider(
+            kind.sizeLabel, p.size, { v -> onParams { it.copy(size = v) } }, 0f..1f,
+            if (kind == EffectKind.PATH) "%.0f cm".format(de.soerface.ledstrip.effects.PathEffect.headRadiusM(p.size) * 100) else "${(p.size * 100).roundToInt()} %",
+        )
         if (kind.usesColor) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 (listOf(0xFFB547) + Palette.colors + 0xFFFFFF).forEach { c ->
@@ -150,7 +159,7 @@ fun EffectsPanel(
                     }
                 }
             }
-        } else {
+        } else if (kind != EffectKind.PATH) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 EffectPalette.entries.forEach { pal ->
                     PaletteChip(pal, selected = p.palette == pal, onClick = { onParams { it.copy(palette = pal) } }, modifier = Modifier.weight(1f))

@@ -38,8 +38,14 @@ object StrokeSize {
     fun discPx(radiusM: Float, pxPerMetre: Float, size: Float, defaultSize: Float, minDefaultPx: Float): Float =
         max(radiusM * pxPerMetre, minDefaultPx * clamp(size) / defaultSize)
 
-    /** Depth tolerance (metres) of the "visible" 3D brush: about its radius, at least two LED spacings. */
-    fun depthTolM(radiusM: Float, spacingM: Float): Float = max(radiusM, 2f * spacingM)
+    /**
+     * Depth tolerance (metres) of the "visible" 3D brush: its radius, at least two LED spacings,
+     * but at most [MAX_DEPTH_TOL_M] (the default brush), so a large brush does not reach the far
+     * side of a small object (a helix 26 cm across) just because it is wide.
+     */
+    fun depthTolM(radiusM: Float, spacingM: Float): Float = max(minOf(radiusM, MAX_DEPTH_TOL_M), 2f * spacingM)
+
+    const val MAX_DEPTH_TOL_M = 0.1f
 
     fun default(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) DEFAULT_LIGHT else DEFAULT_BRUSH
 

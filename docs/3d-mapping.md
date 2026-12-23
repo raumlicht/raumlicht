@@ -606,6 +606,67 @@ also the 2D view).
 | Fire | two octaves of 3D noise moving up at 0.7 m/s; heat falls with the height above the lowest LED | flame height 0.25-2 m | the lowest LEDs are far brighter than the highest |
 | Nebula | two octaves of 3D value noise drifting in three directions | blob size, palette | renders, noise is smooth and in 0..1 |
 | Wave | cos² crests along one of six directions, 0.3 units/s | wavelength, direction | the crest moves at the speed in the chosen direction |
+| Sweep / Rainbow in space | the 2D effects with a 3D direction: position = x·d (room frame), a plane perpendicular to d sweeps through the room | direction: a swipe on the 3D view | LEDs peak in height order for d = up; flat (2D) output unchanged; swipe conversion (below) |
+| Path | a light along a user-drawn curve with keyframes (below) | head, tail, width, mode, speed; the path | arc length, timing, colours, projection, persistence |
+
+**Sweep in 3D.** `EffectParams.inSpace` with `dir3X/Y/Z` (unit vector, room frame) replaces the
+2D angle when there is a 3D map; a swipe on the 3D view sets them, the 2D slider, a 2D drag or
+"Flat" clear `inSpace`. The swipe (dx, dy) on screen (y down) becomes
+`dx · right - dy · up`, with the camera's screen axes in world coordinates
+right = (cos yaw, 0, -sin yaw) and up = (-sin pitch · sin yaw, cos pitch, -sin pitch · cos yaw)
+(`OrbitCamera.screenToWorldDir`), normalized, then turned into the room frame
+(`MapGeometry3D.toRoomDir`). Tests: on the front view right/up are room +x/+y; turned 180° a swipe
+right is room -x, turned 90° it is "to the back"; from above, up leans to the back by the pitch;
+for 50 random cameras and fronts a point moved along the direction moves along the swipe on
+screen.
+
+**Path.** A light along a smooth curve through control points (keyframes), 2D and 3D:
+
+- Curve: centripetal Catmull-Rom (Barry-Goldman form, α = 0.5: no cusps or self-intersections at
+  uneven spacing; equivalent to a cubic Bézier spline through the points), mirrored end points for
+  open paths, closed paths wrap. `PathCurve` samples 48 points per segment, keeps the cumulative
+  arc length, the arc length at each control point, and answers nearest-point queries.
+- Speed: one per point (0.1-3 m/s), linear in arc length between points. Travel time is integrated
+  exactly: over a stretch of length L with the speed going from v0 to v1,
+  t = L · ln(v1/v0) / (v1 - v0) (L / v for equal speeds); inverse s(τ) = v0 (e^{kτ} - 1) / k with
+  k = (v1 - v0) / L (`PathTiming`). The effect's Speed slider multiplies everything (effect time).
+- Colour: OKLab mix of the two neighbouring keyframes by arc length. Each LED gets the colour at
+  its own place on the path (precomputed): the head shows the colour of where it is, the tail keeps
+  the colours it passed (chosen over "the head's colour everywhere", which makes the tail a single
+  colour and hides the keyframes).
+- Per LED (`PathTrack`, built once per path change: 9 ms for 25 points and 2000 LEDs on the
+  desktop JVM): its nearest curve point s_led and distance d_led. Per frame: head s_h(t);
+  behind = (s_h - s_led) · direction (wrapped on closed loops); level = max(head bump over the head
+  radius, tail (1 - behind/tail)² for 0 < behind < tail); times (1 - (d_led/width)²)²; LEDs farther
+  than the width stay dark. No allocation per frame.
+- Modes: Loop (an open path runs on past its end until the tail is out, then starts again; a closed
+  one goes round), Ping-pong (back along the same speed profile), Once (a tap restarts it).
+- Free points (owner, after the mock): besides points snapped to LEDs, free points in space (room
+  frame, metres, may lie outside the LEDs' box) so a path can shoot out of view and come back;
+  LEDs only light where the curve passes near them, and time runs on meanwhile. 3D view: a tap on
+  empty space adds a free point on the plane parallel to the screen through the selected point
+  (else the LED nearest on screen, else the room centre; `OrbitCamera.unproject`); dragging a
+  point moves it in the screen plane at its depth (dropped within 14 dp of an LED it snaps there);
+  turn the model and drag again to change the depth, or "Farther / Nearer" (10 cm along the view
+  direction, `OrbitCamera.towardsViewer`). On the 2D map free points are map positions.
+- Width per keyframe (owner): each point has a width (2-50 cm, default 8 cm), linear in arc length
+  between points like the speed; each LED uses the width at its own place on the path
+  (`PathTrack.ledWidth`). The global Width slider scales all of them (0.25-4x); the tail length
+  stays global.
+- Space: 3D (room-normalized positions) if the space is 3D and no point is a free 2D point, else
+  on the 2D map (u, v; free points in space are then left out, as they are without a 3D map). Metres per unit: the 3D extent, or for 2D the LED spacing (2D maps assume
+  30 LEDs/m; a 3D room's 2D view uses its 3D spacing over the median 2D step).
+- Stored per room (`paths/<storage key>.json`, `rooms/LightPaths`): several named paths, the
+  selected one; a point is `(deviceId, led)` or a free `(u, v)` with colour and speed, so points
+  follow device reorders; in a single-strip view points of other strips are left out.
+- Editing: in effects mode with Path selected, "Edit path": tap an LED (2D: also free space)
+  appends a point; drag a point onto an LED moves it (2D: or to a free spot); tap selects; long
+  press or "Delete point" removes. The overlay draws the curve in the keyframe colours (projected
+  from 3D in the 3D view) and numbered points.
+- Demo paths: every demo room starts with one (`rooms/DemoPaths`): the 3D room's "Up the tree"
+  (13 points a quarter turn apart up the tree, slowing to 0.12 m/s at its top, then out to a free
+  point 1 m behind the room at 2.5 m/s and back to three points on the shelf's lowest row; amber,
+  pink, blue, green), the 2D demos along their strips with a fast free point beside the map.
 
 All effects allocate nothing per frame (checked with the thread allocation counter in
 `Effects3DBenchmarkTest`; `EffectPalette.hsv` used to allocate a `Triple` per LED, now fixed).
@@ -639,13 +700,28 @@ copies the frame once for the screen and builds the `LedFrame` (as before).
   6 dp of the nearest, the one nearest to the camera wins (so the front strip is hit rather than
   the one behind it). A finger move is sampled every 6 dp (`pickAlong`), so fast strokes leave no
   gaps.
-- **Brush, sphere (default)**: around each picked LED every LED within the radius in space is
-  painted (`MapGeometry3D.withinSphere`): a strip 3 cm behind is painted, one 20 cm behind is not
-  (default radius 10 cm = size 1.5 × 2 × spacing). A translucent sphere shows the reach at the
-  picked LED (its on-screen radius from the depth). **Under finger**: every LED within the 2D
-  stroke radius on screen, at any depth.
-- **Light**: the same sphere with the 2D falloff over the 3D distance; the light trail fades as
-  in 2D. **Tap** toggles the picked LED.
+- **Brush, Reach: Visible (default; owner's decision 2026-12-23)**: only what is visible from the
+  current angle. `Projection3D.visibleWithin(x, y, r, tol)`: the LEDs whose screen position is
+  within the disc radius r of the finger; the nearest to the camera of them sets the depth d0;
+  only LEDs with depth ≥ d0 - tol are painted. r = the brush's world radius at the scene centre's
+  scale (`StrokeSize.discPx`, at least a fingertip: 12 dp at the default size), so the disc shown
+  matches the size control; tol = the brush radius, at least two LED spacings, at most 10 cm
+  (`StrokeSize.depthTolM`: 10 cm by default; the cap is my addition: without it a 30 cm brush
+  reached the back of a 26 cm helix, i.e. "visible" would depend on the brush width). A strip 25 cm behind the front one is not painted,
+  one 3 cm behind is (it is not really hidden), and a strip curving away at the front is (its
+  depth changes slowly across the disc). Along a stroke every 6 dp sample has its own d0
+  (`visibleAlong`). The disc is drawn at the finger (a ring) and in the middle while the size
+  changes. Seen through a gap (nothing in front), the strip behind is the front there and is
+  painted: that is what you see. Tests (`VisibleBrushTest`): two strips one behind the other,
+  tree and helix front vs back, the view turned 180° paints the other side and nothing of the
+  first, a strip curving away, strokes.
+- **Brush, Reach: Through**: the old sphere: around each picked LED every LED within the radius
+  in space is painted (`MapGeometry3D.withinSphere`): a strip 3 cm behind is painted, one 20 cm
+  behind is not. A translucent sphere shows the reach at the picked LED. (The earlier third mode
+  "Under finger", every LED under the disc at any depth, was dropped for the two-way switch; old
+  saved settings become Visible.)
+- **Light**: the visible rule as well, intensity `LightTrail.falloff(screen distance to the finger's
+  move, r)`; the light trail fades as in 2D. **Tap** toggles the picked LED.
 - The painted state is the one `MapPainter` of the room (indices are room-global), so 2D and 3D
   views show and change the same colours; painting stops an effect as before.
 
@@ -669,6 +745,12 @@ Kotlin 2.5 / compileSdk 37 is not a quick fit):
 - `app/build/effects3d/paint-3d.png`: the paint view after a brush stroke over the tree (with the
   sphere preview), a dab on the helix, a stroke and the light trail on the shelf, from the front
   and turned 63°.
+- `app/build/effects3d/sweep-3d.png` (`PathAndSweepImagesTest`): Sweep in space for two swipes
+  (up on the front view; right-down on a view turned 63°), 6 frames each, with the arrow.
+- `app/build/effects3d/path.png`: the Path effect, 6 frames over one run, on the 3D room and on the
+  2D demo strip (a flat map), with the curve and numbered points drawn over it.
+- `app/build/effects3d/paint-visible-vs-through.png`: one stroke across the helix with a 30 cm
+  brush, Visible vs Through, from the front and from behind.
 
 ### Not built / open
 
@@ -678,5 +760,7 @@ Kotlin 2.5 / compileSdk 37 is not a quick fit):
   is the expensive part: one radial gradient per lit LED).
 - Fire starts at the room's lowest LED: a strip high up on a shelf burns only with a large flame
   height.
-- 2D effects in the 3D view: the direction (Sweep, Rainbow) is set with the slider only (drag
-  turns the model there).
+- Path: an LED takes one place on the path (its nearest point), so where the path passes the same
+  LED twice it lights only on one pass. The set-up (nearest point per LED) runs on the main thread
+  at every path edit (9 ms for 2000 LEDs on the desktop; a phone is slower).
+- Path in the 2D view of a 3D room: free points in space are not shown there (no 2D position).

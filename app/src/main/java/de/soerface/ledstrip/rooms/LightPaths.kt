@@ -5,10 +5,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * A control point (keyframe) of a light path: snapped to an LED, identified like the rest of the
- * room's data by its device and its index on that device (so it follows when devices are
- * reordered), or a free point on the 2D map ([u], [v] in 2D effect space: 0..1 along the longer
- * side of the LEDs' bounding box).
+ * A control point (keyframe) of a light path, one of:
+ * - snapped to an LED, identified like the rest of the room's data by its device and its index on
+ *   that device (so it follows when devices are reordered);
+ * - a free point in space ([free3D]): [x], [y], [z] in metres in the room frame (right, up,
+ *   front; see `MapGeometry3D.roomX`), anywhere, also outside the room's LEDs;
+ * - a free point on the 2D map: [u], [v] in 2D effect space (0..1 along the longer side of the
+ *   LEDs' bounding box; may lie outside).
  */
 @Serializable
 data class PathPoint(
@@ -17,12 +20,22 @@ data class PathPoint(
     val led: Int = -1,
     val u: Float = 0.5f,
     val v: Float = 0.5f,
+    val free3D: Boolean = false,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val z: Float = 0f,
     /** `0xRRGGBB`. */
     val color: Int = 0xFFB547,
     /** Metres per second at this point (the light's speed changes linearly to the next point's). */
     val speed: Float = 0.5f,
+    /** Metres: how far from the path LEDs light here (changes linearly to the next point's). */
+    val width: Float = DEFAULT_WIDTH,
 ) {
     val snapped: Boolean get() = deviceId != null && led >= 0
+
+    companion object {
+        const val DEFAULT_WIDTH = 0.08f
+    }
 }
 
 /** A named path of a room for the Path effect. */
@@ -50,6 +63,8 @@ class ResolvedPath(val spec: PathSpec, val stored: IntArray)
 object LightPaths {
     const val MIN_SPEED = 0.1f
     const val MAX_SPEED = 3f
+    const val MIN_WIDTH = 0.02f
+    const val MAX_WIDTH = 0.5f
 
     val JSON = Json { ignoreUnknownKeys = true }
 
@@ -58,15 +73,15 @@ object LightPaths {
     fun decode(text: String): SavedPaths = JSON.decodeFromString(SavedPaths.serializer(), text)
 
     /** The point for room LED [index] of [addressing] (its device and index there), with [color] and [speed]. */
-    fun snapTo(addressing: RoomAddressing, index: Int, color: Int, speed: Float): PathPoint? {
+    fun snapTo(addressing: RoomAddressing, index: Int, color: Int, speed: Float, width: Float = PathPoint.DEFAULT_WIDTH): PathPoint? {
         val d = addressing.deviceOf(index)
         if (d < 0) return null
-        return PathPoint(deviceId = addressing.segments[d].deviceId, led = index - addressing.offset(d), color = color, speed = speed)
+        return PathPoint(deviceId = addressing.segments[d].deviceId, led = index - addressing.offset(d), color = color, speed = speed, width = width)
     }
 
-    /** Room LED index of [p] in [addressing], -1 for a free point, null if its device is not there (or has fewer LEDs now). */
+    /** Room LED index of [p] in [addressing], [PathSpec.FREE_2D] / [PathSpec.FREE_3D] for free points, null if its device is not there (or has fewer LEDs now). */
     fun ledOf(p: PathPoint, addressing: RoomAddressing): Int? {
-        if (!p.snapped) return -1
+        if (!p.snapped) return if (p.free3D) PathSpec.FREE_3D else PathSpec.FREE_2D
         val d = addressing.indexOf(p.deviceId!!)
         if (d < 0 || p.led >= addressing.count(d)) return null
         return addressing.offset(d) + p.led
@@ -89,6 +104,10 @@ object LightPaths {
             colors = IntArray(pts.size) { pts[it].color },
             speeds = FloatArray(pts.size) { pts[it].speed.coerceIn(MIN_SPEED, MAX_SPEED) },
             closed = path.closed,
+            xs = FloatArray(pts.size) { pts[it].x },
+            ys = FloatArray(pts.size) { pts[it].y },
+            zs = FloatArray(pts.size) { pts[it].z },
+            widths = FloatArray(pts.size) { pts[it].width.coerceIn(MIN_WIDTH, MAX_WIDTH) },
         )
         return ResolvedPath(spec, stored.toIntArray())
     }

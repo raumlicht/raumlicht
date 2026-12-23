@@ -8,6 +8,13 @@ import de.soerface.ledstrip.calibration.GrayImage
 import de.soerface.ledstrip.calibration.LedMap
 import de.soerface.ledstrip.data.LedMapRepository
 import de.soerface.ledstrip.data.PaintRepository
+import de.soerface.ledstrip.data.PathRepository
+import de.soerface.ledstrip.effects.PathEffect
+import de.soerface.ledstrip.rooms.DemoPaths
+import de.soerface.ledstrip.rooms.LightPath
+import de.soerface.ledstrip.rooms.LightPaths
+import de.soerface.ledstrip.rooms.PathPoint
+import de.soerface.ledstrip.rooms.SavedPaths
 import de.soerface.ledstrip.data.Saved3D
 import de.soerface.ledstrip.mapping3d.LedMap3D
 import de.soerface.ledstrip.data.SavedPaint
@@ -192,6 +199,17 @@ data class EffectsUiState(
     val current: EffectParams get() = params[kind] ?: kind.defaults
 }
 
+/** The open room's light paths (Path effect) and their editing on the map. */
+data class PathUiState(
+    val saved: SavedPaths = SavedPaths(),
+    /** "Edit path": touches on the map add, move and select the current path's points. */
+    val editing: Boolean = false,
+    /** Selected point (index in the current path's points), -1 for none. */
+    val selectedPoint: Int = -1,
+) {
+    val current: LightPath? get() = saved.current
+}
+
 /** The colour row of the map screen. */
 object Palette {
     const val WARM_WHITE = 0xFFB060
@@ -213,6 +231,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private val store = RoomStore.get(application)
     private val maps = LedMapRepository(application)
     private val paints = PaintRepository(application)
+    private val pathRepo = PathRepository(application)
     /** For writes that must finish even when the ViewModel is cleared. */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(DeviceUiState())
@@ -245,6 +264,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private val _effects = MutableStateFlow(EffectsUiState())
     val effects: StateFlow<EffectsUiState> = _effects.asStateFlow()
     private var saveJob: Job? = null
+
+    private val _paths = MutableStateFlow(PathUiState())
+    /** The room's light paths for the Path effect. */
+    val paths: StateFlow<PathUiState> = _paths.asStateFlow()
+    private var pathSaveJob: Job? = null
+    /** Storage key of the room the paths belong to. */
+    private var pathKey: String? = null
 
     /** The geometry of the current map (for hit-testing in the UI); null without a map. */
     val geometry: StateFlow<MapGeometry?> get() = _geometry
@@ -376,6 +402,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val maps2D = loadMaps(fresh, soloDeviceId, addressing)
                 val saved = paints.load(paintKey)
+                // the room's paths (a demo room starts with an example)
+                val savedPaths = pathRepo.load(storageKey) ?: DemoPaths.forRoom(fresh)?.also { pathRepo.save(storageKey, it) } ?: SavedPaths()
+                pathKey = storageKey
+                _paths.value = PathUiState(savedPaths)
                 if (!fresh.demo) store.update { RoomsEditor.select(it, fresh.id) }
                 _state.update {
                     it.copy(
@@ -473,6 +503,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null, ledMap3D = null, loading = false, openingRoomId = null, blinking = null) }
         _paint.update { it.copy(view3D = null, orbit3D = false) }
         _effects.value = EffectsUiState()
+        flushPathSave()
+        pathKey = null
+        _paths.value = PathUiState()
     }
 
     /**
@@ -688,6 +721,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             params = _effects.value.current
             brightness = _paint.value.brightness
         }
+        updatePathEffect()
         _geometry.value = geometry
         _geometry3D.value = g3
         _effectSpace.value = space
@@ -882,6 +916,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             it.effect = kind.create()
             it.params = _effects.value.current
         }
+        updatePathEffect()
+        if (kind != EffectKind.PATH) _paths.update { it.copy(editing = false) }
         if (_effects.value.mode == MapMode.EFFECTS && effectPlayer?.playing != true) startEffects()
         scheduleSave()
     }
@@ -952,6 +988,210 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         } else if (kind.usesOrigin) {
             updateEffect { it.copy(originX = player.space.toEffectX(x1), originY = player.space.toEffectY(y1)) }
         }
+    }
+
+    // ---- light paths (Path effect) ----
+
+    /** Gives the Path effect the current path, resolved to the view's LEDs (it restarts). */
+    private fun updatePathEffect() {
+        val player = effectPlayer ?: return
+        val effect = player.effect as? PathEffect ?: return
+        val addressing = _state.value.session?.addressing ?: return
+        effect.spec = _paths.value.current?.let { LightPaths.resolve(it, addressing).spec }
+        if (!player.playing) player.effect = effect
+    }
+
+    /** Changes the current path (creating one if there is none), saves it soon and plays it. */
+    private fun changePath(select: Int? = null, change: (LightPath) -> LightPath) {
+        _paths.update { st ->
+            var saved = st.saved
+            val cur = saved.current ?: LightPath(id = newPathId(), name = LightPaths.newName(saved.paths)).also {
+                saved = saved.copy(paths = saved.paths + it, selected = it.id)
+            }
+            val changed = change(cur)
+            saved = saved.copy(paths = saved.paths.map { if (it.id == cur.id) changed else it }, selected = cur.id)
+            val sel = (select ?: st.selectedPoint).takeIf { it in changed.points.indices } ?: -1
+            st.copy(saved = saved, selectedPoint = sel)
+        }
+        pathsChanged()
+    }
+
+    private fun pathsChanged() {
+        updatePathEffect()
+        if (_effects.value.mode == MapMode.EFFECTS && effectPlayer?.playing != true) startEffects()
+        pathSaveJob?.cancel()
+        pathSaveJob = viewModelScope.launch {
+            delay(500)
+            flushPathSave()
+        }
+    }
+
+    private fun flushPathSave() {
+        pathSaveJob?.cancel()
+        pathSaveJob = null
+        val key = pathKey ?: return
+        val saved = _paths.value.saved
+        ioScope.launch {
+            try {
+                pathRepo.save(key, saved)
+            } catch (e: Exception) {
+                // best effort
+            }
+        }
+    }
+
+    private fun newPathId(): String = java.util.UUID.randomUUID().toString().take(8)
+
+    /** A new point for room LED [led] (or the free 2D point [u], [v] if [led] < 0): colour and speed like the last point's. */
+    private fun newPoint(led: Int, u: Float = 0.5f, v: Float = 0.5f): PathPoint? {
+        val cur = _paths.value.current
+        val last = cur?.points?.lastOrNull()
+        val n = cur?.points?.size ?: 0
+        val color = if (n == 0) LightPaths.COLORS[0] else last?.color ?: LightPaths.COLORS[n % LightPaths.COLORS.size]
+        val speed = last?.speed ?: 0.5f
+        val width = last?.width ?: PathPoint.DEFAULT_WIDTH
+        if (led < 0) return PathPoint(u = u, v = v, color = color, speed = speed, width = width)
+        val addressing = _state.value.session?.addressing ?: return null
+        return LightPaths.snapTo(addressing, led, color, speed, width)
+    }
+
+    /** The 3D view's camera, for moving a free point nearer or farther ([pathNudgeDepth]). */
+    private var viewCamera: de.soerface.ledstrip.map.OrbitCamera? = null
+
+    fun setViewCamera(cam: de.soerface.ledstrip.map.OrbitCamera?) {
+        viewCamera = cam
+    }
+
+    /** Edit path in the 3D view: a tap on empty space adds a free point at ([x], [y], [z]), metres in the room frame. */
+    fun pathAddFree3D(x: Float, y: Float, z: Float) {
+        val p = newPoint(-1)?.copy(free3D = true, x = x, y = y, z = z) ?: return
+        changePath(select = (_paths.value.current?.points?.size ?: 0)) { it.copy(points = it.points + p) }
+    }
+
+    /** Point [index] dropped in space at ([x], [y], [z]), room frame: it becomes (or stays) a free point there. */
+    fun pathMoveFree3D(index: Int, x: Float, y: Float, z: Float) {
+        changePath(select = index) { path ->
+            val old = path.points.getOrNull(index) ?: return@changePath path
+            val p = PathPoint(free3D = true, x = x, y = y, z = z, color = old.color, speed = old.speed, width = old.width)
+            path.copy(points = path.points.toMutableList().also { it[index] = p })
+        }
+    }
+
+    /** Moves the selected free point in space [deltaM] metres towards the viewer (negative: away), as seen in the 3D view. */
+    fun pathNudgeDepth(deltaM: Float) {
+        val i = _paths.value.selectedPoint
+        val g = _geometry3D.value ?: return
+        val cam = viewCamera ?: return
+        val p = _paths.value.current?.points?.getOrNull(i)?.takeIf { it.free3D } ?: return
+        val d = FloatArray(3)
+        cam.towardsViewer(d)
+        g.toRoomDir(d)
+        pathMoveFree3D(i, p.x + d[0] * deltaM, p.y + d[1] * deltaM, p.z + d[2] * deltaM)
+    }
+
+    /** Width (m) of the selected point. */
+    fun pathPointWidth(width: Float) {
+        val i = _paths.value.selectedPoint
+        if (i < 0) return
+        val w = width.coerceIn(LightPaths.MIN_WIDTH, LightPaths.MAX_WIDTH)
+        changePath { path -> path.copy(points = path.points.mapIndexed { k, p -> if (k == i) p.copy(width = w) else p }) }
+    }
+
+    /** Edit path: a tap on LED [led] (3D view, or near an LED on the 2D map) adds a point there. */
+    fun pathAddLed(led: Int) {
+        val p = newPoint(led) ?: return
+        changePath(select = (_paths.value.current?.points?.size ?: 0)) { it.copy(points = it.points + p) }
+    }
+
+    /** Edit path on the 2D map: a tap at (x, y), map coordinates: on an LED within [hitRadius] it snaps there, else a free point. */
+    fun pathTapMap(x: Float, y: Float, hitRadius: Float) {
+        val led = _geometry.value?.nearest(x, y, hitRadius)
+        if (led != null) return pathAddLed(led)
+        val space = effectPlayer?.space ?: return
+        val p = newPoint(-1, space.toEffectX(x), space.toEffectY(y)) ?: return
+        changePath(select = (_paths.value.current?.points?.size ?: 0)) { it.copy(points = it.points + p) }
+    }
+
+    /** Point [index] of the current path moves onto LED [led] (it keeps its colour and speed). */
+    fun pathMoveToLed(index: Int, led: Int) {
+        val addressing = _state.value.session?.addressing ?: return
+        changePath(select = index) { path ->
+            val old = path.points.getOrNull(index) ?: return@changePath path
+            val p = LightPaths.snapTo(addressing, led, old.color, old.speed, old.width) ?: return@changePath path
+            path.copy(points = path.points.toMutableList().also { it[index] = p })
+        }
+    }
+
+    /** On the 2D map: point [index] dropped at (x, y), map coordinates: onto an LED within [hitRadius], else free there. */
+    fun pathMoveOnMap(index: Int, x: Float, y: Float, hitRadius: Float) {
+        val led = _geometry.value?.nearest(x, y, hitRadius)
+        if (led != null) return pathMoveToLed(index, led)
+        val space = effectPlayer?.space ?: return
+        changePath(select = index) { path ->
+            val old = path.points.getOrNull(index) ?: return@changePath path
+            val p = PathPoint(u = space.toEffectX(x), v = space.toEffectY(y), color = old.color, speed = old.speed, width = old.width)
+            path.copy(points = path.points.toMutableList().also { it[index] = p })
+        }
+    }
+
+    fun pathSelectPoint(index: Int) {
+        _paths.update { it.copy(selectedPoint = if (it.current?.points?.indices?.contains(index) == true) index else -1) }
+    }
+
+    fun pathDeletePoint(index: Int) {
+        changePath(select = (index - 1).coerceAtLeast(0)) { path ->
+            if (index !in path.points.indices) path else path.copy(points = path.points.filterIndexed { k, _ -> k != index })
+        }
+    }
+
+    /** Colour of the selected point. */
+    fun pathPointColor(color: Int) {
+        val i = _paths.value.selectedPoint
+        if (i < 0) return
+        changePath { path -> path.copy(points = path.points.mapIndexed { k, p -> if (k == i) p.copy(color = color and 0xFFFFFF) else p }) }
+    }
+
+    /** Speed (m/s) of the selected point. */
+    fun pathPointSpeed(speed: Float) {
+        val i = _paths.value.selectedPoint
+        if (i < 0) return
+        val v = speed.coerceIn(LightPaths.MIN_SPEED, LightPaths.MAX_SPEED)
+        changePath { path -> path.copy(points = path.points.mapIndexed { k, p -> if (k == i) p.copy(speed = v) else p }) }
+    }
+
+    fun setPathClosed(closed: Boolean) = changePath { it.copy(closed = closed) }
+
+    fun setPathEditing(on: Boolean) {
+        _paths.update { it.copy(editing = on, selectedPoint = if (on) it.selectedPoint else -1) }
+    }
+
+    /** A new, empty path (selected, in edit mode). */
+    fun newPath() {
+        _paths.update { st ->
+            val p = LightPath(id = newPathId(), name = LightPaths.newName(st.saved.paths))
+            st.copy(saved = st.saved.copy(paths = st.saved.paths + p, selected = p.id), editing = true, selectedPoint = -1)
+        }
+        pathsChanged()
+    }
+
+    fun selectPath(id: String) {
+        _paths.update { it.copy(saved = it.saved.copy(selected = id), selectedPoint = -1) }
+        pathsChanged()
+    }
+
+    fun renamePath(name: String) {
+        val n = name.trim().take(40)
+        if (n.isEmpty()) return
+        changePath { it.copy(name = n) }
+    }
+
+    fun deletePath() {
+        _paths.update { st ->
+            val cur = st.saved.current ?: return@update st
+            val rest = st.saved.paths.filter { it.id != cur.id }
+            st.copy(saved = SavedPaths(rest, rest.firstOrNull()?.id), selectedPoint = -1)
+        }
+        pathsChanged()
     }
 
     private fun scheduleSave() {
