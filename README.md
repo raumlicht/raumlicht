@@ -17,10 +17,14 @@ for `/json/info` and power only. On Android 17+ the app asks for the local netwo
 ## Calibration
 
 Three steps: **Frame** (fit the strip inside the corner guides; a stability indicator shows if
-the camera is steady), **Capture** (about 23 frames, ~6 s) and **Check** (the detected LEDs,
+the camera is steady), **Capture** (about 23 frames, ~6 s; if the phone moves while a picture is
+taken, the app says "Hold still…" and takes it again; if it keeps moving or drifts too far, the
+capture stops with a Retry button) and **Check** (the detected LEDs,
 coloured by index from red to violet so you can see the order follows the strip; LEDs that were
 not seen by the camera are estimated from their neighbours and drawn as hollow circles; at the
 ends of the strip at most 3 LEDs are extrapolated, the rest stay at the last position; Retry or Save map).
+The camera is switched off as soon as the last picture is taken ("you can put the phone down");
+the analysis runs over the captured photo.
 
 How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
 
@@ -38,6 +42,16 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   inverse vs. all-on + all-off), then per frame against a synthetic image of the LEDs it lights.
   Small hand shake is compensated; more than 4 % of the image (or a moved final frame) fails
   with "the camera moved".
+- Motion (`MotionMonitor`, `MotionConfig`): the gyroscope (else the rotation vector, else the
+  accelerometer) gives the angular speed, converted to image pixels with the camera's field of
+  view (from focal length and sensor size, fallback 70°; about 8 px per degree at 640 px), so
+  sensor and image registration share one unit. Indicator: Steady < 45 px/s, Moving ≥ 140 px/s,
+  with hysteresis; a worse state must hold 300 ms, a better one shows at once. Without a sensor
+  the indicator uses frame-to-frame image registration. During the capture each frame's speed is
+  measured by the gyroscope (over its exposure) and by registering it against the next camera
+  frame; above 150 px/s the frame is taken again once the phone has been below 60 px/s for
+  300 ms. Abort if one frame cannot be taken within 3 s, if the image drifted more than 3 % from
+  the first frame, or the phone rolled more than 2°.
 - Decoding: per pixel, D = on - off and the sign of pattern - inverse for each bit (ambient
   light cancels). Pixels that are bright and decided in every bit (margin ≥ 0.3 of D) vote for
   their LED; each LED is the weighted centroid of its votes. Outliers are dropped with the strip
@@ -50,8 +64,10 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
 
 `calibration/sim/VirtualCamera` renders what a camera would see of the simulated strip
 (perspective, textured background with a window and a lamp, LED glow and bloom, noise,
-occlusion, hand shake, latency). The unit tests run the whole pipeline against it, and in demo
-mode the calibration screen uses it instead of the real camera.
+occlusion, hand shake, latency) and `SimulatedMotion` moves it (shift, roll, motion blur) while
+feeding a simulated gyroscope. The unit tests run the whole pipeline against it, and in demo
+mode the calibration screen uses it instead of the real camera (long-press the stability
+indicator to shake it).
 
 ## Map screen
 
