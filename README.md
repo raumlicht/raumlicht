@@ -424,11 +424,12 @@ app/src/main/java/de/soerface/ledstrip/
   wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts, demo room scene)
   rooms/                       rooms and devices, room-global LED addressing, room maps (pure Kotlin)
   discovery/                   WLED finder: sweep, mDNS, node lists, MAC de-duplication
-  calibration/                 camera calibration: patterns, registration, decoder, LedMap
+  calibration/                 camera calibration: patterns, registration, decoder, LedMap;
+                               DeviceIdentifier (which device is where), MapMerge (one strip again)
   calibration/sim/             virtual camera (tests and demo mode)
   data/                        rooms (JSON), LED maps and paint (JSON files), old host setting (DataStore)
   ui/                          Compose screens, navigation, theme; DeviceViewModel owns the open room
-  ui/rooms/                    rooms list, room screen (devices), finder
+  ui/rooms/                    rooms list, room screen (devices), finder, identify screen
   ui/test/                     LED test screen and patterns
   ui/calibration/              calibration screen, CameraX capture
   map/                         map painting logic: geometry, viewport, tools, light trail, streaming
