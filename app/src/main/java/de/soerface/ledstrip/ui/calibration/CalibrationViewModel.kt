@@ -52,6 +52,8 @@ data class CalibrationUiState(
     val error: String? = null,
     /** Diagnostics of the last capture (timings, sensors), shown under "Details". */
     val details: String? = null,
+    /** Set by the screen: the motion sensor sends no data, the image alone judges motion. */
+    val motionNote: String? = null,
 )
 
 /** The three-step calibration flow: frame the strip, capture the patterns, check and save. */

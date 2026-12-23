@@ -3,6 +3,7 @@ package de.soerface.ledstrip.calibration
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.tan
 
@@ -74,6 +75,14 @@ class MotionMonitor(
     pxPerRad: Float = pxPerRadian(DEFAULT_FOV_DEGREES, 640),
     private val keepNanos: Long = 15_000_000_000,
     private val smoothingMillis: Float = 80f,
+    /**
+     * For a real sensor: [available] only while samples keep arriving (none for this long means
+     * the sensor stopped or is blocked, e.g. GrapheneOS's Sensors permission) and not if every
+     * sample so far was exactly zero (a blocked sensor may deliver zeros; a real gyro is noisy).
+     * Missing data must not look like a steady phone. 0 = off (simulations with virtual time).
+     */
+    private val staleAfterNanos: Long = 0,
+    private val clock: () -> Long = System::nanoTime,
 ) : MotionProbe {
     @Volatile var pxPerRad: Float = pxPerRad
 
@@ -82,11 +91,42 @@ class MotionMonitor(
     private val samples = ArrayDeque<Sample>()
     private var smoothed = 0f
 
+    /** Sensor events received since the last [reset] (diagnostics). */
+    var events = 0
+        @Synchronized get
+        private set
+    /** Of those, events whose values were all exactly zero. */
+    var zeroEvents = 0
+        @Synchronized get
+        private set
+    private var firstEventNanos = 0L
+    private var lastEventNanos = 0L
+
     override val available: Boolean
-        @Synchronized get() = samples.isNotEmpty()
+        @Synchronized get() {
+            if (samples.isEmpty()) return false
+            if (staleAfterNanos <= 0) return true
+            if (clock() - lastEventNanos > staleAfterNanos) return false
+            return !(events >= MIN_EVENTS_FOR_ZERO_CHECK && zeroEvents == events)
+        }
+
+    /** Event count and rate, for the calibration details. */
+    @Synchronized
+    fun describeEvents(): String {
+        if (events == 0) return "no motion events received"
+        val span = (lastEventNanos - firstEventNanos) / 1e9
+        val rate = if (span > 0) " (%.0f/s)".format((events - 1) / span) else ""
+        val zeros = if (zeroEvents > 0) ", $zeroEvents all-zero" else ""
+        val last = "%.1f s ago".format((clock() - lastEventNanos) / 1e9)
+        return "$events motion events$rate$zeros, last $last" + if (available) "" else ", NOT used (image only)"
+    }
 
     @Synchronized
     fun onAngularVelocity(timeNanos: Long, wx: Float, wy: Float, wz: Float) {
+        if (events == 0) firstEventNanos = timeNanos
+        events++
+        if (wx == 0f && wy == 0f && wz == 0f) zeroEvents++
+        lastEventNanos = max(lastEventNanos, timeNanos)
         val last = samples.lastOrNull()
         if (last != null && timeNanos <= last.t) return
         // gaps (sensor paused) count as at most 50 ms
@@ -101,6 +141,10 @@ class MotionMonitor(
     fun reset() {
         samples.clear()
         smoothed = 0f
+        events = 0
+        zeroEvents = 0
+        firstEventNanos = 0L
+        lastEventNanos = 0L
     }
 
     @Synchronized
@@ -133,6 +177,8 @@ class MotionMonitor(
 
     companion object {
         const val DEFAULT_FOV_DEGREES = 70f
+        /** All-zero samples are only suspicious after this many (a gyro at rest still shows noise). */
+        private const val MIN_EVENTS_FOR_ZERO_CHECK = 20
 
         /** Image pixels per radian of rotation for a field of view [fovDegrees] across [sidePx]. */
         fun pxPerRadian(fovDegrees: Float, sidePx: Int): Float =

@@ -79,4 +79,42 @@ class MotionMonitorTest {
         // and steady again at 38
         assertEquals(Stability.STEADY, indicator.update(38f, 1_000_000_000))
     }
+
+    @Test
+    fun realSensorWithoutDataIsNotAvailable() {
+        var now = 0L
+        val monitor = MotionMonitor(staleAfterNanos = 500_000_000L, clock = { now })
+        assertFalse(monitor.available)
+        assertEquals("no motion events received", monitor.describeEvents())
+        // noisy samples every 10 ms: available
+        for (i in 1..50) {
+            now = i * 10_000_000L
+            monitor.onAngularVelocity(now, 0.001f * (i % 3), -0.002f, 0.0005f)
+        }
+        assertTrue(monitor.available)
+        // the sensor stops: no longer available (not "steady")
+        now += 600_000_000L
+        assertFalse(monitor.available)
+        assertTrue(monitor.describeEvents(), monitor.describeEvents().startsWith("50 motion events"))
+    }
+
+    @Test
+    fun onlyZeroSamplesAreNotAvailable() {
+        var now = 0L
+        val monitor = MotionMonitor(staleAfterNanos = 500_000_000L, clock = { now })
+        for (i in 1..50) {
+            now = i * 10_000_000L
+            monitor.onAngularVelocity(now, 0f, 0f, 0f)
+        }
+        assertFalse(monitor.available)
+        assertTrue(monitor.describeEvents(), monitor.describeEvents().contains("50 all-zero"))
+        // one real sample: the sensor works
+        now += 10_000_000L
+        monitor.onAngularVelocity(now, 0.001f, 0f, 0f)
+        assertTrue(monitor.available)
+        // simulations (staleness off) keep the old behaviour
+        val sim = MotionMonitor()
+        sim.onAngularVelocity(1L, 0f, 0f, 0f)
+        assertTrue(sim.available)
+    }
 }

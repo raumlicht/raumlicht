@@ -144,7 +144,8 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             val context = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
             val capture = remember { CameraCapture(context.applicationContext, vm.config.maxSide) }
-            val monitor = remember { MotionMonitor() }
+            // a real sensor: no samples for 0.5 s (or only zeros) means no data, not "steady"
+            val monitor = remember { MotionMonitor(staleAfterNanos = 500_000_000L) }
             val sensor = remember { MotionSensor(context.applicationContext, monitor) }
             DisposableEffect(sensor) {
                 sensor.start()
@@ -157,6 +158,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                 }
             }
             var cameraError by remember { mutableStateOf<String?>(null) }
+            var sensorSilent by remember { mutableStateOf(false) }
             // the camera runs while framing and capturing; it is stopped as soon as the last
             // frame is taken, so it is clear the phone no longer needs to point at the strip
             val cameraOn = state.step != CalibrationStep.CHECK && !state.captured
@@ -177,14 +179,20 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             }
             DisposableEffect(capture) { onDispose { capture.close() } }
             LaunchedEffect(capture, cameraOn) {
+                val since = System.nanoTime()
                 while (isActive && cameraOn) {
                     val gyro = monitor.available
+                    // there is a motion sensor but it sends nothing usable (e.g. GrapheneOS with
+                    // the Sensors permission denied): the image alone judges the motion
+                    sensorSilent = sensor.kind != MotionSensor.Kind.NONE && !gyro && System.nanoTime() - since > 1_500_000_000L
                     vm.onLiveMotion(if (gyro) monitor.speed() else capture.imageSpeed.value, fromSensor = gyro)
                     delay(50)
                 }
             }
             CalibrationScreen(
-                state = if (cameraError != null) state.copy(error = cameraError) else state,
+                state = (if (cameraError != null) state.copy(error = cameraError) else state).copy(
+                    motionNote = if (sensorSilent) "The motion sensor sends no data (on GrapheneOS: allow the Sensors permission). Using the camera image only." else null,
+                ),
                 demo = false,
                 onBack = back,
                 onStart = {
@@ -198,7 +206,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                             onCaptured = { capture.unbind() },
                             finish = { capture.unlock() },
                             diagnostics = {
-                                "${capture.diagnostics()}\nMotion: ${sensor.describe()}, %.1f px per degree".format(
+                                "${capture.diagnostics()}\nMotion: ${sensor.describe()}, ${monitor.describeEvents()}, %.1f px per degree".format(
                                     monitor.pxPerRad * (Math.PI / 180).toFloat(),
                                 )
                             },
@@ -355,6 +363,9 @@ private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> 
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error)
             state.details?.let { d -> DetailsToggle(d) }
+        }
+        state.motionNote?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Amber)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             StabilityChip(state.stability, onShake)
