@@ -1,0 +1,82 @@
+package de.soerface.ledstrip.calibration
+
+import de.soerface.ledstrip.calibration.sim.CameraPose
+import de.soerface.ledstrip.calibration.sim.SimulatedMotion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.sin
+
+class MotionMonitorTest {
+    private fun feed(motion: SimulatedMotion, monitor: MotionMonitor, fromMs: Long, toMs: Long, onSample: (Long) -> Unit = {}) {
+        var t = fromMs
+        while (t <= toMs) {
+            val w = motion.angularVelocity(t * 1_000_000)
+            monitor.onAngularVelocity(t * 1_000_000, w[0], w[1], w[2])
+            onSample(t)
+            t += 10
+        }
+    }
+
+    @Test
+    fun pxPerRadianFromFieldOfView() {
+        // 70° across 640 px: about 457 px per radian, 8 px per degree
+        assertEquals(457f, MotionMonitor.pxPerRadian(70f, 640), 1f)
+    }
+
+    @Test
+    fun integratesShiftAndRoll() {
+        // 20 px/s to the right and 0.5°/s roll, for 2 s
+        val motion = SimulatedMotion { CameraPose((20.0 * it / 1e9).toFloat(), 0f, (0.5 * PI / 180 * it / 1e9).toFloat()) }
+        val monitor = MotionMonitor(motion.pxPerRad)
+        assertFalse(monitor.available)
+        feed(motion, monitor, 0, 2_000)
+        assertTrue(monitor.available)
+        assertEquals(40f, monitor.netShiftPx(0, 2_000_000_000), 1f)
+        assertEquals(40f, monitor.pathPx(0, 2_000_000_000), 1f)
+        assertEquals(1.0, Math.toDegrees(monitor.rollRad(0, 2_000_000_000).toDouble()), 0.05)
+        assertEquals(20f, monitor.speed(), 1f)
+    }
+
+    @Test
+    fun shakingHasLongPathButLittleNetShift() {
+        val motion = SimulatedMotion { CameraPose((10 * sin(2 * PI * 5 * it / 1e9)).toFloat(), 0f) }
+        val monitor = MotionMonitor(motion.pxPerRad)
+        feed(motion, monitor, 0, 1_000)
+        // 5 periods of ±10 px: 200 px of travel, back where it started
+        assertEquals(200f, monitor.pathPx(0, 1_000_000_000), 10f)
+        assertTrue(monitor.netShiftPx(0, 1_000_000_000) < 2f)
+    }
+
+    @Test
+    fun indicatorDoesNotFlickerAndRecoversQuickly() {
+        val indicator = StabilityIndicator()
+        // a 100 ms burst of fast motion: not long enough to turn red
+        for (t in 0L..1_000L step 20) {
+            val speed = if (t in 400L..500L) 300f else 10f
+            assertEquals("at $t ms", Stability.STEADY, indicator.update(speed, t * 1_000_000))
+        }
+        // sustained: red after ~300 ms
+        var red: Long? = null
+        for (t in 1_000L..2_000L step 20) {
+            if (indicator.update(300f, t * 1_000_000) == Stability.MOVING && red == null) red = t
+        }
+        assertEquals(1_300L, red)
+        // back to steady at once
+        assertEquals(Stability.STEADY, indicator.update(10f, 2_020_000_000))
+    }
+
+    @Test
+    fun indicatorHysteresis() {
+        val indicator = StabilityIndicator()
+        indicator.update(60f, 0)
+        assertEquals(Stability.SLIGHT, indicator.update(60f, 400_000_000))
+        // between leave (32) and enter (45): stays slight
+        assertEquals(Stability.SLIGHT, indicator.update(38f, 500_000_000))
+        assertEquals(Stability.STEADY, indicator.update(30f, 600_000_000))
+        // and steady again at 38
+        assertEquals(Stability.STEADY, indicator.update(38f, 1_000_000_000))
+    }
+}

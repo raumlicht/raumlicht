@@ -61,17 +61,45 @@ class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig =
 
     /**
      * Renders [leds]. The camera is shifted by ([dx], [dy]) pixels, i.e. the scene appears moved
-     * by that amount; null picks a random jitter per [VirtualCameraConfig.jitterPx].
+     * by that amount, and rolled by [roll] radians around the image center; null picks a random
+     * jitter per [VirtualCameraConfig.jitterPx].
      */
-    fun render(leds: LedFrame, dx: Float? = null, dy: Float? = null): Rendered {
+    fun render(leds: LedFrame, dx: Float? = null, dy: Float? = null, roll: Float = 0f): Rendered {
         val c = config
         val jx = dx ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
         val jy = dy ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
+        val img = GrayImage(c.width, c.height)
+        draw(leds, CameraPose(jx, jy, roll), img.data, 1f)
+        finish(img.data)
+        return Rendered(img, jx, jy)
+    }
+
+    /**
+     * Renders [leds] while the camera moves through [poses] during the exposure (motion blur):
+     * the average of the scene at every pose, with sensor noise added once.
+     */
+    fun renderMoving(leds: LedFrame, poses: List<CameraPose>): GrayImage {
+        require(poses.isNotEmpty())
+        val img = GrayImage(config.width, config.height)
+        for (p in poses) draw(leds, p, img.data, 1f / poses.size)
+        finish(img.data)
+        return img
+    }
+
+    private fun draw(leds: LedFrame, pose: CameraPose, d: FloatArray, weight: Float) {
+        val c = config
         val w = c.width
         val h = c.height
-        val img = GrayImage(w, h)
-        val d = img.data
-        for (y in 0 until h) for (x in 0 until w) d[y * w + x] = background(x - jx, y - jy)
+        val cx0 = w / 2f
+        val cy0 = h / 2f
+        val cr = cos(pose.roll)
+        val sr = sin(pose.roll)
+        for (y in 0 until h) for (x in 0 until w) {
+            // image (x, y) back to scene coordinates: undo the shift, then the roll
+            val ux = x - pose.dx - cx0
+            val uy = y - pose.dy - cy0
+            d[y * w + x] += weight * background(cr * ux + sr * uy + cx0, -sr * ux + cr * uy + cy0)
+        }
 
         val core2 = 2f * c.ledSigma * c.ledSigma
         val halo2 = 2f * c.haloSigma * c.haloSigma
@@ -81,10 +109,10 @@ class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig =
             val rgb = leds[i]
             val luma = (0.299f * (rgb shr 16 and 0xFF) + 0.587f * (rgb shr 8 and 0xFF) + 0.114f * (rgb and 0xFF)) / 255f
             if (luma <= 0f) continue
-            val peak = luma * c.ledBrightness
+            val peak = weight * luma * c.ledBrightness
             val (px0, py0) = positions[i]
-            val px = px0 + jx
-            val py = py0 + jy
+            val px = cr * (px0 - cx0) - sr * (py0 - cy0) + cx0 + pose.dx
+            val py = sr * (px0 - cx0) + cr * (py0 - cy0) + cy0 + pose.dy
             val cx = px.roundToInt()
             val cy = py.roundToInt()
             for (y in max(0, cy - r)..min(h - 1, cy + r)) for (x in max(0, cx - r)..min(w - 1, cx + r)) {
@@ -94,11 +122,14 @@ class VirtualCamera(val layout: VirtualLayout, val config: VirtualCameraConfig =
                 d[y * w + x] += peak * (exp(-d2 / core2) + c.haloGain * exp(-d2 / halo2))
             }
         }
+    }
+
+    private fun finish(d: FloatArray) {
+        val c = config
         for (k in d.indices) {
             val v = d[k] + if (c.noise > 0f) (random.nextGaussian() * c.noise).toFloat() else 0f
             d[k] = v.coerceIn(0f, 255f).roundToInt().toFloat()
         }
-        return Rendered(img, jx, jy)
     }
 
     /** Static scene behind the strip, at scene coordinates (x, y). */
