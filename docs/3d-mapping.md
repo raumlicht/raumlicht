@@ -681,7 +681,10 @@ Benchmark, 2000 LEDs (tree 600 + helix 400 + shelf corner 500 + free-form 500), 
 | Breathe | 0.039 | Rain | 0.103 |
 | Plasma | 0.078 | Fire | 0.142 |
 | Chase | 0.005 | Nebula | 0.153 |
-| | | Wave | 0.060 |
+| Path | 0.011 | Wave | 0.060 |
+
+Path (25 points over the 2000 LEDs, run of 2026-12-23): 0.011 ms per frame, 0 bytes allocated per
+frame; its set-up on a path change (curve, timing, nearest point per LED) 9.1 ms.
 
 Even 10-20x slower on a phone this is ≤ 3 ms of the 20 ms frame (50 fps). The player still
 copies the frame once for the screen and builds the `LedFrame` (as before).
