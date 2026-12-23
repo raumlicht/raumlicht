@@ -16,8 +16,11 @@ class CalibrationPatternsTest {
 
     @Test
     fun stepsFor150Leds() {
-        val p = CalibrationPatterns(150)
-        assertEquals(8, p.bits)
+        val fast = CalibrationPatterns(150)
+        assertEquals(8, fast.bits)
+        assertEquals(2 + 8 + 1, fast.steps.size)
+        assertEquals(listOf(0, 7, 1, 6, 2, 5, 3, 4), fast.steps.filterIsInstance<PatternStep.Bit>().map { it.bit })
+        val p = CalibrationPatterns(150, CalibrationConfig().robust())
         assertEquals(2 + 16 + 4 + 1, p.steps.size)
         assertEquals(PatternStep.AllOn, p.steps.first())
         assertEquals(PatternStep.AllOnAgain, p.steps.last())

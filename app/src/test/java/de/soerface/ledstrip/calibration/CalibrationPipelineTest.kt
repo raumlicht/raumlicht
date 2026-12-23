@@ -53,7 +53,8 @@ class CalibrationPipelineTest {
             println("$shape $name: %s, spacing %.1f px, outliers %d".format(acc, result.stats.medianSpacingPx, result.stats.outliersRemoved))
             assertNull("$shape $name: ${result.failure}", result.failure)
             assertTrue("$shape $name: $acc", acc.foundFraction >= 0.85f)
-            assertTrue("$shape $name: $acc", acc.wrongFound <= 1)
+            // dense strips (S-curve: LEDs 3.7 px apart) under strong tilt: the fast sequence may misplace 2
+            assertTrue("$shape $name: $acc", acc.wrongFound <= 2)
             assertTrue("$shape $name: $acc", acc.meanError < 1f)
         }
     }
@@ -69,7 +70,8 @@ class CalibrationPipelineTest {
             assertTrue(acc.toString(), acc.foundFraction >= 0.7f)
             assertTrue(acc.toString(), acc.wrongFound <= 1)
             assertTrue(acc.toString(), acc.meanError < 1f)
-            assertTrue(result.stats.saturation > 0.2f)
+            // the LED level was lowered until the LEDs (almost) stopped clipping
+            assertTrue(result.stats.saturation < 0.2f)
         }
     }
 
@@ -197,9 +199,9 @@ class CalibrationPipelineTest {
     @Test
     fun strongMotionFails() {
         val cam = camera(LayoutShape.FREEFORM)
-        // camera moves steadily: 4 px per frame, 70+ px by the end
+        // camera moves steadily: 7 px per frame, 70+ px by the end
         var k = 0
-        val (captures, _) = capture(cam) { val s = 4f * k++; s to s * 0.3f }
+        val (captures, _) = capture(cam) { val s = 7f * k++; s to s * 0.3f }
         val result = CalibrationDecoder(150).decode(captures)
         assertFalse(result.success)
         assertEquals(FailureReason.MOTION, result.failure?.reason)

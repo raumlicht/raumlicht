@@ -12,10 +12,11 @@ data class CalibrationConfig(
     /** White level (0..255) of lit LEDs during the capture. */
     val ledLevel: Int = CalibrationPatterns.DEFAULT_LEVEL,
     /**
-     * After showing a pattern, wait this long and then take the next camera frame captured after
-     * (show time + settle): covers the UDP send, WLED's update and the camera pipeline.
+     * After showing a pattern, take no frame from before (show time + this): the earliest a change
+     * can show up (UDP, WLED, camera pipeline). From then on the first frame in which the LEDs
+     * changed is taken (see [CalibrationRunner]); phones show a change after ~100-200 ms.
      */
-    val settleMillis: Long = 250,
+    val settleMillis: Long = 70,
     /**
      * If a frame still looks like the previous pattern, keep taking frames for up to this long
      * (adapts to a slow network or device).
@@ -38,8 +39,25 @@ data class CalibrationConfig(
     val minRegistrationScore: Float = 0.3f,
     /** Per pixel, every bit must be decided by at least this fraction of the LED brightness. */
     val minMargin: Float = 0.3f,
-    /** Light every k-th LED in k extra frames to refine positions (0 = off). */
-    val refineEvery: Int = CalibrationPatterns.DEFAULT_REFINE_EVERY,
+    /**
+     * Light every k-th LED in k extra frames to refine positions (0 = off). Measured in the
+     * simulation they improve the mean error by only ~0.05 px (see CaptureModeComparisonTest),
+     * so only the robust mode uses them.
+     */
+    val refineEvery: Int = 0,
+    /**
+     * Show every bit pattern's inverse as well (robust mode). Without (fast mode), a pixel's bit is
+     * decided against the all-on and all-off frames: on if (pattern - off) > 0.5 (on - off).
+     * The inverses make each bit independent of brightness changes between frames (a flickering
+     * LED, auto exposure), at the cost of twice the bit frames.
+     */
+    val inverseFrames: Boolean = false,
+    /**
+     * Adapt to the LEDs' brightness in the camera (see [CalibrationRunner]): if all-on clips,
+     * lower the LED level and retake all-on and all-off; if they still clip, add the sparse
+     * frames (and the inverse frames when most LED pixels clip).
+     */
+    val adaptiveBrightness: Boolean = true,
     /** Fail if fewer than this fraction of the LEDs were detected. */
     val minFoundFraction: Float = 0.3f,
     /** The strip stopped following the stream: wait this long for it to respond again. */
@@ -51,7 +69,10 @@ data class CalibrationConfig(
     val stripRollbackMillis: Long = 4_500,
     /** Abort after this many drop-outs in one capture. */
     val maxStripRecoveries: Int = 4,
-)
+) {
+    /** The same settings with the robust sequence: inverse frames and sparse refinement frames. */
+    fun robust(): CalibrationConfig = copy(inverseFrames = true, refineEvery = CalibrationPatterns.DEFAULT_REFINE_EVERY)
+}
 
 enum class FailureReason { MOTION, NOT_ENOUGH_LEDS }
 
@@ -102,8 +123,10 @@ class CalibrationResult(
  * Decodes the captured structured-light frames (see [CalibrationPatterns]) into LED positions.
  *
  * 1. Every frame is registered (translation) against the all-on reference; too much motion fails.
- * 2. D = all-on - all-off: where LEDs are. For every bit, E = pattern - inverse; per pixel the
- *    bit is the sign of E, and |E| / D is its margin (ambient light cancels in both differences).
+ * 2. D = all-on - all-off: where LEDs are. For every bit, E = pattern - inverse (robust mode) or
+ *    E = 2 (pattern - all-off) - D (fast mode, no inverse frames: the bit is set where the pattern
+ *    is brighter than half way between all-off and all-on); per pixel the bit is the sign of E,
+ *    and |E| / D is its margin (ambient light cancels in both differences).
  * 3. Every pixel that is bright in D and decided in every bit votes for its (Gray-decoded) LED
  *    index, weighted by brightness and margin. Each LED's position is the weighted centroid of
  *    its votes around their peak.
@@ -114,7 +137,7 @@ class CalibrationResult(
  *    the position; this fixes the bias where neighbouring LEDs bloom into each other.
  */
 class CalibrationDecoder(private val ledCount: Int, private val config: CalibrationConfig = CalibrationConfig()) {
-    private val patterns = CalibrationPatterns(ledCount, config.ledLevel, config.refineEvery)
+    private val patterns = CalibrationPatterns(ledCount, config)
 
     /**
      * [hints]: per-frame shifts against the all-on frame measured during the capture (see
@@ -124,6 +147,9 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
     fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0, hints: Map<PatternStep, Shift>? = null): CalibrationResult {
         val on = requireNotNull(captures[PatternStep.AllOn]) { "missing all-on frame" }
         for (step in patterns.steps) requireNotNull(captures[step]) { "missing frame $step" }
+        // the capture may have added inverse and sparse frames (bright LEDs, see CalibrationRunner)
+        sparseSteps = captures.keys.filterIsInstance<PatternStep.Sparse>().sortedBy { it.phase }
+            .takeIf { s -> s.size >= 2 && s.all { it.every == s.size } && s.indices.all { s[it].phase == it } } ?: emptyList()
         val w = on.width
         val h = on.height
         val maxShift = max(2, (config.maxShiftFraction * max(w, h)).roundToInt())
@@ -191,8 +217,8 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         )
     }
 
-    private val sparseSteps: List<PatternStep.Sparse> =
-        if (patterns.refineEvery >= 2) (0 until patterns.refineEvery).map { PatternStep.Sparse(it, patterns.refineEvery) } else emptyList()
+    /** The sparse refinement frames of the capture being decoded (all phases of one k), else empty. */
+    private var sparseSteps: List<PatternStep.Sparse> = emptyList()
 
     /**
      * Shifts from content that should be identical without motion: the repeated all-on frame
@@ -212,17 +238,25 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         val off = captures.getValue(PatternStep.AllOff)
         val shifts = LinkedHashMap<PatternStep, Shift>()
         shifts[PatternStep.AllOn] = Shift.ZERO
-        shifts[PatternStep.AllOff] = Registration.estimate(on, off, maxShift).let { if (it.score >= config.minRegistrationScore) it else Shift(0f, 0f, it.score) }
+        shifts[PatternStep.AllOff] = Registration.estimate(on, off, maxShift, hint(PatternStep.AllOff)).let { if (it.score >= config.minRegistrationScore) it else Shift(0f, 0f, it.score) }
         val onOff = on + off
         for (b in 0 until patterns.bits) {
             val p = PatternStep.Bit(b, false)
             val n = PatternStep.Bit(b, true)
+            if (n !in captures) {
+                // No frame with the same content: the capture's shift if it measured one, else
+                // against all-on (by the background; in the dark by the LEDs, which a subset of
+                // them matches near zero). Either is biased by up to ~1 px when the LEDs bloom
+                // (another set of LEDs); the per-frame pass registers each frame against its LEDs.
+                shifts[p] = hint(p) ?: Registration.estimate(on, captures.getValue(p), maxShift, Shift.ZERO)
+                continue
+            }
             if (spread(listOf(p, n))) {
                 shifts[p] = hint(p)!!
                 shifts[n] = hint(n)!!
                 continue
             }
-            val s = Registration.estimate(onOff, captures.getValue(p) + captures.getValue(n), maxShift)
+            val s = Registration.estimate(onOff, captures.getValue(p) + captures.getValue(n), maxShift, hint(p))
             shifts[p] = s
             shifts[n] = s
         }
@@ -233,11 +267,11 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             for (st in sparseSteps.drop(1)) sum += captures.getValue(st)
             var refSum = on
             repeat(sparseSteps.size - 1) { refSum += off }
-            val s = Registration.estimate(refSum, sum, maxShift)
+            val s = Registration.estimate(refSum, sum, maxShift, hint(sparseSteps[0]))
             for (st in sparseSteps) shifts[st] = s
         }
-        shifts[PatternStep.AllOnAgain] = Registration.estimate(on, captures.getValue(PatternStep.AllOnAgain), maxShift)
-        return shifts
+        shifts[PatternStep.AllOnAgain] = Registration.estimate(on, captures.getValue(PatternStep.AllOnAgain), maxShift, hint(PatternStep.AllOnAgain))
+        return LinkedHashMap<PatternStep, Shift>().also { ordered -> for (st in captures.keys) ordered[st] = shifts.getValue(st) }
     }
 
     /** Per-frame shifts against a synthetic image of the LEDs each frame lights. */
@@ -264,13 +298,14 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             val c = coarse.getValue(step)
             // the ambient moved to where it is in this frame (approximately, by the coarse shift)
             val ambient = if (c.magnitude > 0.05f) off.shifted(-c.dx, -c.dy) else off
-            return Registration.estimate(synthetic, captures.getValue(step) - ambient, maxShift)
+            // near the coarse shift: a strip is periodic, a match a few LEDs away can score as well
+            return Registration.estimate(synthetic, captures.getValue(step) - ambient, maxShift, c)
         }
         // The LED positions from pass 1 may be off as a whole; the all-on frame is the reference
         // by definition, so measure that offset on it and remove it from every frame's shift.
         val anchor = register(PatternStep.AllOn)
         if (anchor.score < config.minRegistrationScore) return coarse
-        for (step in patterns.steps) {
+        for (step in captures.keys) {
             if (step == PatternStep.AllOn || step == PatternStep.AllOff || step == PatternStep.AllOnAgain) continue
             val s = register(step)
             // keep the coarse shift if this frame shows too little to register on
@@ -321,13 +356,10 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         val h = on.height
 
         // 2. differences
-        val d = (on - off).blurred(0.8f)
-        val e = Array(patterns.bits) { b ->
-            (aligned.getValue(PatternStep.Bit(b, false)) - aligned.getValue(PatternStep.Bit(b, true))).blurred(0.8f)
-        }
-        val noise = robustSigma(d.data)
-        val peak = percentile(d.data, 0.999f)
-        val threshold = max(6f * noise, 0.08f * peak).coerceAtLeast(2f)
+        val bits = Bits(aligned)
+        val d = bits.d
+        val noise = bits.noise
+        val threshold = bits.threshold
         var lit = 0
         var clipped = 0
         for (p in d.data.indices) if (d.data[p] > threshold) {
@@ -342,11 +374,11 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         for (y in 0 until h) for (x in 0 until w) {
             val p = y * w + x
             val dv = d.data[p]
-            if (dv <= threshold) continue
+            if (!bits.decide(p)) continue
             var code = 0
             var margin = Float.MAX_VALUE
             for (b in 0 until patterns.bits) {
-                val r = e[b].data[p] / dv
+                val r = bits.r[b]
                 if (r > 0f) code = code or (1 shl b)
                 margin = min(margin, abs(r))
             }
@@ -467,6 +499,58 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             spacing = medianSpacing(xs, ys, isFound)
         }
         return Located(xs, ys, isFound, conf, spacing, outliers, refined, saturation, null, decodedXs, decodedYs, decodedFound)
+    }
+
+    /**
+     * Per-pixel bit decisions from aligned frames. A bit whose inverse frame was captured is the
+     * sign of E = pattern - inverse, its margin |E| / D (D = all-on - all-off). The other bits
+     * (fast mode) are split per pixel: the pixel's level (minus all-off) in every such bit frame,
+     * with 0 and D as the anchors of "own LED off" and "own LED on", sorted and split at the
+     * largest gap; margin = distance from the split over half the range. Not simply at D / 2:
+     * a dimmer frame (a flickering LED) still falls on the right side of the gap, and where
+     * all-on clips the gap adapts as far as the levels allow.
+     */
+    private inner class Bits(aligned: Map<PatternStep, GrayImage>) {
+        private val off = aligned.getValue(PatternStep.AllOff)
+        val d: GrayImage = (aligned.getValue(PatternStep.AllOn) - off).blurred(0.8f)
+        val hasInverse = BooleanArray(patterns.bits) { aligned.containsKey(PatternStep.Bit(it, true)) }
+        private val e = Array(patterns.bits) { b ->
+            val pattern = aligned.getValue(PatternStep.Bit(b, false))
+            if (hasInverse[b]) (pattern - aligned.getValue(PatternStep.Bit(b, true))).blurred(0.8f) else (pattern - off).blurred(0.8f)
+        }
+        val noise = robustSigma(d.data)
+        val threshold = max(6f * noise, 0.08f * percentile(d.data, 0.999f)).coerceAtLeast(2f)
+        private val split = hasInverse.count { !it }
+        private val levels = FloatArray(split + 2)
+
+        /** Signed margin per bit of the last [decide]d pixel: > 0 set, < 0 clear. */
+        val r = FloatArray(patterns.bits)
+
+        /** Decides the bits of pixel [p] into [r]; false if no LED lights it. */
+        fun decide(p: Int): Boolean {
+            val dv = d.data[p]
+            if (dv <= threshold) return false
+            var mid = 0.5f * dv
+            var half = 0.5f * dv
+            if (split > 0) {
+                var n = 0
+                for (b in 0 until patterns.bits) if (!hasInverse[b]) levels[n++] = e[b].data[p]
+                levels[n++] = 0f
+                levels[n] = dv
+                levels.sort()
+                var gap = 0f
+                for (k in 1 until levels.size) {
+                    val g = levels[k] - levels[k - 1]
+                    if (g > gap) {
+                        gap = g
+                        mid = 0.5f * (levels[k] + levels[k - 1])
+                    }
+                }
+                half = 0.5f * (levels.last() - levels.first())
+            }
+            for (b in 0 until patterns.bits) r[b] = if (hasInverse[b]) e[b].data[p] / dv else (e[b].data[p] - mid) / half
+            return true
+        }
     }
 
     private class Vote(val x: Float, val y: Float, val w: Float, val margin: Float)
@@ -728,6 +812,23 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         private const val FINE_PASS_MIN_SHIFT = 0.4f
         /** Frames of a registration group whose capture-time shifts differ more than this are registered on their own. */
         private const val GROUP_SPREAD_PX = 1.5f
+
+        /**
+         * Fraction of the LED pixels (clearly brighter in [on] than in [off]) that are clipped in
+         * [on]: how overexposed the LEDs are. As in [CalibrationStats.saturation].
+         */
+        fun saturation(on: GrayImage, off: GrayImage): Float {
+            if (on.width != off.width || on.height != off.height) return 0f
+            val d = on - off
+            val threshold = max(6f * robustSigma(d.data), 0.08f * percentile(d.data, 0.999f)).coerceAtLeast(2f)
+            var lit = 0
+            var clipped = 0
+            for (p in d.data.indices) if (d.data[p] > threshold) {
+                lit++
+                if (on.data[p] >= 250f) clipped++
+            }
+            return if (lit == 0) 0f else clipped.toFloat() / lit
+        }
 
         /** Noise level of the mostly-background difference image (MAD based). */
         fun robustSigma(values: FloatArray): Float {

@@ -6,8 +6,8 @@ import kotlin.math.max
  * Where the time of a capture went, per pattern step (diagnostics: shown as "Details" on the
  * Check step and on abort, so slow devices can be compared). Times in milliseconds.
  *
- * - wait: from showing the pattern to the first camera frame after the settle time
- * - stale: extra frames waited for because the frame still showed the previous pattern
+ * - wait: from showing the pattern to the first camera frame after the minimum wait
+ * - change: further frames waited for until the LEDs showed the new pattern
  * - retake: time lost in attempts that were taken again (motion) incl. waiting until steady
  * - process: the next frame (image speed), registration and drift checks
  */
@@ -52,6 +52,22 @@ class CaptureTimings(
         dropoutMs += ms
     }
 
+    /** Frames taken without a visible change (the pattern changed none of the visible LEDs). */
+    var unchangedFrames = 0
+    /** Frames that showed the pattern change only partly (exposed while the LEDs switched): the next one was taken. */
+    var partialFrames = 0
+    /** Image motion estimates above the retake speed that were not trusted (see CalibrationRunner.ImageMotion). */
+    var imageIgnored = 0
+    private val brightness = ArrayList<String>()
+    /** Frames of the sequence used (it grows if the LEDs clip). */
+    @Volatile var sequenceFrames = 0
+
+    /** All-on measured at LED [level]: [saturation] = fraction of clipped LED pixels. */
+    @Synchronized
+    fun noteBrightness(level: Int, saturation: Float) {
+        brightness += "level %d: %.0f %% clipped".format(level, 100 * saturation)
+    }
+
     /** Frames rotated back by the gyro roll before registration. */
     var rollCompensated = 0
     /** Why the capture stopped (which check, measured value vs. limit); null if it did not. */
@@ -84,6 +100,10 @@ class CaptureTimings(
         total.add(waitMs + staleMs + retakeMs + processMs)
     }
 
+    /** Total of all accepted steps' times, in seconds. */
+    @Synchronized
+    fun totalSeconds(): Double = total.sum / 1000
+
     /** Gyro speed (px/s) measured over an accepted (i.e. steady) frame. */
     @Synchronized
     fun addGyroSpeed(pxPerSecond: Float) {
@@ -102,10 +122,12 @@ class CaptureTimings(
             appendLine("Per frame ($steps frames):")
             appendLine(line("total", total))
             appendLine(line("wait", wait))
-            appendLine(line("stale", stale))
+            appendLine(line("change", stale))
             appendLine(line("retake", retake))
             appendLine(line("process", process))
-            appendLine("Retakes $retakes (gyro $retakesByGyro, image $retakesByImage), stale timeouts $staleTimeouts")
+            if (sequenceFrames > 0) appendLine("Sequence: $sequenceFrames frames" + if (brightness.isEmpty()) "" else " (${brightness.joinToString(" -> ")})")
+            appendLine("Retakes $retakes (gyro $retakesByGyro, image $retakesByImage), stale timeouts $staleTimeouts, unchanged $unchangedFrames, partial frames $partialFrames")
+            if (imageIgnored > 0) appendLine("Image motion not trusted $imageIgnored times (no texture or weak match, gyro decides)")
             gyroAtRest()?.let { appendLine("Gyro while steady: median %.0f px/s (retake above %.0f)".format(it, retakeSpeed)) }
             if (maxDriftPx >= 0f) appendLine("Drift from first frame: max %.0f px (limit %.0f)".format(maxDriftPx, driftLimitPx))
             if (maxRollDegrees >= 0f) appendLine("Roll from first frame: max %.1f° (limit %.0f°), %d frames rotated back".format(maxRollDegrees, maxRollLimit, rollCompensated))

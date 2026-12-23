@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -80,17 +81,33 @@ sealed interface CaptureOutcome {
 }
 
 /**
- * Runs the capture: shows every pattern of [CalibrationPatterns] on [output], waits for it to be
- * visible ([CalibrationConfig.settleMillis], then the next camera frame taken after that) and
- * collects the frames. [decode] turns them into a [CalibrationResult].
+ * Runs the capture: shows every pattern on [output], takes the first camera frame in which the
+ * LEDs show it, and collects the frames. [decode] turns them into a [CalibrationResult].
+ *
+ * Timing: a pattern change reaches the camera after the network, WLED and the camera pipeline
+ * (~100-250 ms on phones, varying). No frame from before (show + [CalibrationConfig.settleMillis])
+ * is looked at, nor one whose exposure started before the show (if the camera tells). From then
+ * on every frame is compared with the previous pattern's frame on the LED pixels (tolerating a
+ * pixel or two of motion) and the first one that changed is taken; if it differs from the frame
+ * after it, it was exposed while the LEDs switched, and that next frame is taken instead. As soon
+ * as a frame is accepted the next pattern is shown, and the frame is processed meanwhile.
+ *
+ * Brightness: after all-on and all-off the runner measures how many LED pixels clip. Above
+ * [DIM_ABOVE_SATURATION] it halves the LED level (down to [MIN_LEVEL]) and takes the two again;
+ * if they still clip it adds the sparse refinement frames, and above [ROBUST_ABOVE_SATURATION]
+ * the inverse frames too (overexposed LEDs bloom into each other, which only those resolve).
  *
  * Motion ([MotionConfig]): for every frame the camera speed while it was exposed is measured by
- * the gyroscope ([motion], if available) and by registering it against the next camera frame.
- * A frame taken while the camera moved fast is not used: the runner reports `holdStill`, waits
- * until the camera has been steady for a moment and takes it again. If that does not succeed
- * within [MotionConfig.maxRetakeMillis], or the camera drifted or rolled further from the first
- * frame than registration can compensate, the capture is aborted. Small shifts are left to the
- * registration in [CalibrationDecoder].
+ * the gyroscope ([motion], if available) and by registering it against the next camera frame
+ * (which shows the same LEDs). A frame taken while the camera moved fast is not used: the runner
+ * reports `holdStill`, waits until the camera has been steady for a moment and takes it again.
+ * If that does not succeed within [MotionConfig.maxRetakeMillis], or the camera drifted or rolled
+ * further from the first frame than registration can compensate, the capture is aborted. Small
+ * shifts are left to the registration in [CalibrationDecoder].
+ *
+ * Image motion is only trusted where it can be: without background texture (a dark room, where
+ * the strip is the only light) the frames show nothing but LEDs, and with a gyroscope such image
+ * estimates never stop the capture (see [ImageMotion.counts]).
  */
 class CalibrationRunner(
     private val output: LedOutput,
@@ -102,8 +119,15 @@ class CalibrationRunner(
     /** Whether the device itself says it follows the stream (WLED's `live`); null: image only. */
     private val link: StripLink? = null,
 ) {
-    val patterns = CalibrationPatterns(output.ledCount, config.ledLevel, config.refineEvery)
-    val totalFrames: Int get() = patterns.steps.size
+    /** The patterns at the current LED level (lowered during the capture if the LEDs clip). */
+    var patterns = CalibrationPatterns(output.ledCount, config)
+        private set
+
+    /** The current sequence: [CalibrationPatterns.steps], extended if the LEDs clip. */
+    private var steps: List<PatternStep> = patterns.steps
+
+    /** Frames of the current sequence (it may grow once the brightness of the LEDs is known). */
+    val totalFrames: Int get() = steps.size
 
     /** Where the time went (diagnostics), filled by [capture]. */
     val timings = CaptureTimings(motionConfig.retakeSpeed, motionConfig.maxRollDegrees)
@@ -120,8 +144,9 @@ class CalibrationRunner(
     private enum class LossCause { IMAGE, DEVICE }
 
     suspend fun capture(onProgress: (CaptureProgress) -> Unit = {}): CaptureOutcome {
-        val steps = patterns.steps
-        val accepted = arrayOfNulls<Accepted>(steps.size)
+        patterns = CalibrationPatterns(output.ledCount, config)
+        steps = patterns.steps
+        var accepted = arrayOfNulls<Accepted>(steps.size)
         var reference: GrayImage? = null
         var referenceTime = 0L
         var previous: GrayImage? = null
@@ -134,6 +159,10 @@ class CalibrationRunner(
         var shakeGyro: Float? = null
         var shakeImage: Float? = null
         var recoveries = 0
+        /** Step index and time at which its pattern was already shown (right after the step before was accepted). */
+        var preShown: Pair<Int, Long>? = null
+        val gyro = motion?.takeIf { it.available } != null
+        timings.sequenceFrames = steps.size
         fun abort(reason: CaptureAbort, k: Int, detail: String, message: String = "$detail ${reasonHint(reason)}"): CaptureOutcome.Aborted {
             timings.stopped = "Stopped at frame ${k + 1}/$totalFrames: $detail"
             return CaptureOutcome.Aborted(reason, message, k, retakes, detail)
@@ -152,37 +181,53 @@ class CalibrationRunner(
             val last = (from - 1).takeIf { it >= 0 }?.let { accepted[it] }
             lastShift = last?.shift
             lastRoll = last?.roll ?: 0f
+            preShown = null
         }
         onProgress(CaptureProgress(0, totalFrames, null))
         var k = 0
         // the step whose stale frame was already retaken once after the strip proved to respond
         var staleRetried = -1
+        // accepted steps in a row (just before k) whose frame showed no change
+        var unchangedRun = 0
+        // slowest time from showing a pattern to the frame that showed it, so far
+        var maxLatency = 0L
         steps@ while (k < steps.size) {
             val step = steps[k]
             var firstFailure: Long? = null
             val stepStart = clock()
             while (true) {
-                val shownAt = clock()
-                if (firstFailure != null && shownAt > firstFailure!! + motionConfig.maxRetakeMillis * 1_000_000) {
-                    // steady again in between, but every attempt was blurred: give up
-                    return shakingAbort(k)
+                val pre = preShown?.takeIf { it.first == k }
+                preShown = null
+                val shownAt: Long
+                if (pre != null) {
+                    shownAt = pre.second
+                } else {
+                    shownAt = clock()
+                    if (firstFailure != null && shownAt > firstFailure!! + motionConfig.maxRetakeMillis * 1_000_000) {
+                        // steady again in between, but every attempt was blurred: give up
+                        return shakingAbort(k)
+                    }
+                    output.show(patterns.frame(step))
                 }
-                output.show(patterns.frame(step))
-                delay(config.settleMillis)
-                var frame = frameAfter(shownAt + config.settleMillis * 1_000_000)
+                val earliest = shownAt + config.settleMillis * 1_000_000
+                val wait = (earliest - clock()) / 1_000_000
+                if (wait > 0) delay(wait)
+                var frame = frameAfter(earliest)
+                // a frame exposed before the pattern was shown cannot show it
+                while (frame.exposureNanos != null && frame.exposureNanos!! < shownAt) frame = frameAfter(frame.timestampNanos + 1)
                 repeat(config.skipFrames) { frame = frameAfter(frame.timestampNanos + 1) }
                 val gotFrame = clock()
-                // If the frame still shows the previous pattern (WLED or the network were slow),
-                // wait for further frames, up to settleExtensionMillis.
-                val deadline = frame.timestampNanos + config.settleExtensionMillis * 1_000_000
-                var changed = false
+                // Wait for the first frame that shows the change (the network, WLED and the
+                // camera lag vary), up to settleExtensionMillis.
+                // Until the latency is known, wait up to settleExtensionMillis; then a few times the
+                // slowest change seen so far: a pattern may legitimately change none of the visible
+                // LEDs (only a few of them in view), and that must not cost the full time.
+                val extension = if (maxLatency == 0L) config.settleExtensionMillis * 1_000_000
+                else (2 * maxLatency + UNCHANGED_MARGIN_NANOS).coerceAtLeast(MIN_UNCHANGED_WAIT_NANOS).coerceAtMost(config.settleExtensionMillis * 1_000_000)
+                val deadline = max(frame.timestampNanos, shownAt + extension)
+                var changed: Boolean
                 while (true) {
-                    changed = when {
-                        step == PatternStep.AllOff -> reference?.let { LedMask.of(it, frame.image) } != null
-                        // the mask is where the LEDs were in the first frame: follow the camera's drift
-                        ledMask != null && previous != null -> ledMask!!.changed(previous!!, frame.image, lastShift ?: Shift.ZERO, lastRoll)
-                        else -> true
-                    }
+                    changed = changed(step, frame.image, reference, previous, ledMask, lastShift ?: Shift.ZERO, lastRoll)
                     if (changed || frame.timestampNanos >= deadline) break
                     frame = frameAfter(frame.timestampNanos + 1)
                 }
@@ -193,7 +238,12 @@ class CalibrationRunner(
                 // answering. Never keep such a frame: pause, wait for the strip, retake.
                 val cause = when {
                     link?.following() == false -> LossCause.DEVICE
-                    !changed && k > 0 && staleRetried != k -> LossCause.IMAGE
+                    // All-off must darken the strip and all-on again must look like the first all-on.
+                    // A bit pattern may leave the visible LEDs as they were (few of them in view),
+                    // but not three in a row: a strip that froze on its last frame (packets lost;
+                    // WLED holds it for 2.5 s before it even leaves realtime mode) looks like that.
+                    !changed && k > 0 && staleRetried != k &&
+                        (step == PatternStep.AllOff || step == PatternStep.AllOnAgain || unchangedRun >= MAX_UNCHANGED_RUN) -> LossCause.IMAGE
                     else -> null
                 }
                 if (cause != null) {
@@ -204,7 +254,7 @@ class CalibrationRunner(
                         return abort(CaptureAbort.STRIP_NOT_RESPONDING, k, "The strip dropped out $recoveries times.", STRIP_NOT_RESPONDING)
                     }
                     onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, false, null, stripLost = true))
-                    val probe = recoverStrip(step, accepted)
+                    val probe = recoverStrip(step, accepted, lastShift ?: Shift.ZERO)
                     val pausedMs = ms(lostAt, clock())
                     timings.addDropout(pausedMs)
                     if (probe == null) {
@@ -220,23 +270,36 @@ class CalibrationRunner(
                     // the strip may have stopped following
                     val from = if (cause == LossCause.IMAGE) {
                         staleRetried = k
-                        k
+                        k - unchangedRun
                     } else {
                         val since = lostAt - config.stripRollbackMillis * 1_000_000
                         (0 until k).firstOrNull { accepted[it]!!.time >= since } ?: k
                     }
                     timings.framesRetakenAfterDropout += k - from + 1
                     rollBack(from)
+                    unchangedRun = 0
+                    // the phone may have drifted during the pause: registration starts from where the
+                    // probe found the LEDs, not from before the pause (a periodic strip has local
+                    // optima a few LEDs apart)
+                    if (from > 0) lastShift = probe.shift
                     // the probe's last frame is what the strip shows now: the next pattern must differ from it
-                    previous = probe
+                    previous = probe.image
                     k = from
                     onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, false, null, stripLost = false))
                     continue@steps
                 }
 
-                // the next camera frame shows the same pattern: how far did the image move?
-                val next = frameAfter(frame.timestampNanos + 1)
-                val imageSpeed = imageSpeed(frame, next)
+                // The frame in which the change first shows may have been exposed while the LEDs
+                // switched: if the next frame differs, it shows only the new pattern; take that.
+                // Either way the frame and the one after it show the same LEDs, so registering
+                // them against each other measures motion, not the pattern change.
+                var next = frameAfter(frame.timestampNanos + 1)
+                if (changed && !sameLeds(step, frame.image, next.image, reference, previous, ledMask, lastShift ?: Shift.ZERO, lastRoll)) {
+                    frame = next
+                    next = frameAfter(frame.timestampNanos + 1)
+                    timings.partialFrames++
+                }
+                val image = imageMotion(frame, next)
                 val gyroSpeed = motion?.takeIf { it.available }?.let { m ->
                     // over the exposure if the camera tells when that was, else a window before arrival
                     val from = frame.exposureNanos?.let { it - EXPOSURE_MARGIN_NANOS } ?: (frame.timestampNanos - motionConfig.exposureWindowMillis * 1_000_000)
@@ -244,11 +307,44 @@ class CalibrationRunner(
                     if (to > from) m.pathPx(from, to) / ((to - from) / 1e9f) else 0f
                 }
                 val gyroShaky = (gyroSpeed ?: 0f) > motionConfig.retakeSpeed
-                val imageShaky = (imageSpeed ?: 0f) > motionConfig.retakeSpeed
+                val imageCounts = image?.counts(gyroSpeed != null) == true
+                val imageShaky = imageCounts && image!!.speed > motionConfig.retakeSpeed
+                if (image != null && !imageCounts && image.speed > motionConfig.retakeSpeed) timings.imageIgnored++
+                val reportedSpeed = image?.takeIf { it.counts(false) }?.speed
 
                 if (!gyroShaky && !imageShaky) {
                     val raw = frame.image
-                    var image = raw
+                    if (step == PatternStep.AllOff && reference != null) {
+                        // how bright are the LEDs? (all-on minus all-off, clipped pixels)
+                        val saturation = CalibrationDecoder.saturation(reference!!, raw)
+                        timings.noteBrightness(patterns.level, saturation)
+                        val adapted = adaptBrightness(patterns, saturation, config)
+                        if (adapted?.dimmed == true) {
+                            rollBack(0)
+                            patterns = adapted.patterns
+                            steps = patterns.steps
+                            accepted = arrayOfNulls(steps.size)
+                            // what the strip shows now: all off; all-on must differ from it
+                            previous = raw
+                            k = 0
+                            onProgress(CaptureProgress(0, totalFrames, null, retakes))
+                            continue@steps
+                        }
+                        if (adapted != null) {
+                            patterns = adapted.patterns
+                            steps = patterns.steps
+                            accepted = accepted.copyOf(steps.size)
+                        }
+                        timings.sequenceFrames = steps.size
+                    }
+                    // show the next pattern now: the camera sees it only after its lag, and the
+                    // registration below runs meanwhile
+                    if (k + 1 < steps.size) {
+                        val t = clock()
+                        output.show(patterns.frame(steps[k + 1]))
+                        preShown = (k + 1) to t
+                    }
+                    var image2 = raw
                     var appliedRoll = 0f
                     val ref = reference
                     val time = frameTime(frame)
@@ -266,7 +362,7 @@ class CalibrationRunner(
                     var shift = if (ref == null) {
                         Shift.ZERO
                     } else if (ref.width == raw.width && ref.height == raw.height) {
-                        register(ref, raw)
+                        register(ref, raw, lastShift)
                     } else {
                         null
                     }
@@ -275,27 +371,29 @@ class CalibrationRunner(
                     if (ref != null && shift != null && roll != null && abs(roll) > motionConfig.compensateRollDegrees) {
                         val rad = Math.toRadians(roll.toDouble()).toFloat()
                         val unrolled = raw.unrolled(rad)
-                        val s2 = register(ref, unrolled)
+                        val s2 = register(ref, unrolled, lastShift)
                         if (s2.score > shift.score) {
-                            image = unrolled
+                            image2 = unrolled
                             appliedRoll = rad
                             shift = s2
                             timings.rollCompensated++
                         }
                     }
-                    if (ref != null) driftAbort(shift, image, referenceTime, time)?.let { detail ->
+                    if (ref != null) driftAbort(shift, image2, referenceTime, time)?.let { detail ->
                         return abort(CaptureAbort.DRIFT, k, detail)
                     }
                     if (ref == null) {
-                        reference = image
+                        reference = image2
                         referenceTime = time
                     }
-                    accepted[k] = Accepted(raw, image, time, shift, appliedRoll)
-                    if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image) }
+                    accepted[k] = Accepted(raw, image2, time, shift, appliedRoll)
+                    if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image2) }
                     previous = raw
                     lastShift = shift?.takeIf { it.score >= config.minRegistrationScore } ?: lastShift
                     lastRoll = appliedRoll
-                    if (!changed && k > 0) timings.staleTimeouts++
+                    if (!changed && k > 0) timings.unchangedFrames++
+                    unchangedRun = if (!changed && k > 0) unchangedRun + 1 else 0
+                    if (changed && k > 0) maxLatency = max(maxLatency, frame.timestampNanos - shownAt)
                     gyroSpeed?.let { timings.addGyroSpeed(it) }
                     timings.addStep(
                         waitMs = ms(shownAt, gotFrame),
@@ -303,7 +401,7 @@ class CalibrationRunner(
                         retakeMs = ms(stepStart, shownAt),
                         processMs = ms(staleDone, clock()),
                     )
-                    onProgress(CaptureProgress(k + 1, totalFrames, shift, retakes, false, imageSpeed))
+                    onProgress(CaptureProgress(k + 1, totalFrames, shift, retakes, false, reportedSpeed))
                     break
                 }
 
@@ -313,9 +411,9 @@ class CalibrationRunner(
                 if (gyroShaky) timings.retakesByGyro++
                 if (imageShaky) timings.retakesByImage++
                 shakeGyro = gyroSpeed
-                shakeImage = imageSpeed
+                shakeImage = image?.takeIf { imageCounts }?.speed
                 val failedAt = firstFailure ?: frame.timestampNanos.also { firstFailure = it }
-                onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, true, imageSpeed))
+                onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, true, reportedSpeed))
                 if (!waitUntilSteady(failedAt + motionConfig.maxRetakeMillis * 1_000_000)) {
                     return shakingAbort(k)
                 }
@@ -334,12 +432,63 @@ class CalibrationRunner(
     }
 
     /**
+     * Whether [image] shows the pattern of [step] rather than the one before ([previous], the
+     * last accepted frame). On the LED pixels ([mask], from all-on and all-off) with a tolerance
+     * of [CHANGE_TOLERANCE_PX] (hand-held drift since the previous frame must not look like a
+     * change). Before the mask exists: all-off by darkening against the all-on [reference],
+     * all-on (after a pause or a brightness change) by brightening against [previous].
+     */
+    private fun changed(
+        step: PatternStep, image: GrayImage, reference: GrayImage?, previous: GrayImage?,
+        mask: LedMask?, shift: Shift, roll: Float,
+    ): Boolean {
+        val tol = CHANGE_TOLERANCE_PX
+        return when {
+            step == PatternStep.AllOff -> {
+                val ref = reference ?: return true
+                val m = LedMask.of(ref, image) ?: return false
+                (m.difference(ref, image, tolerance = tol) ?: 1f) >= CHANGED
+            }
+            mask != null && previous != null -> {
+                if ((mask.difference(previous, image, shift, roll, tol) ?: 1f) >= CHANGED) return true
+                // all on again: no change is needed where the visible LEDs were all lit in the
+                // last pattern; it must look like the first all-on frame (if the camera held still)
+                step == PatternStep.AllOnAgain && reference != null && roll == 0f && shift.magnitude < 1.5f &&
+                    (mask.difference(reference, image, tolerance = tol) ?: 1f) < SAME
+            }
+            previous != null && step == PatternStep.AllOn -> {
+                val m = LedMask.of(image, previous) ?: return false
+                (m.difference(previous, image, tolerance = tol) ?: 1f) >= CHANGED
+            }
+            else -> true
+        }
+    }
+
+    /** Whether two consecutive frames show the same LEDs (see [changed]); true if it cannot tell. */
+    private fun sameLeds(
+        step: PatternStep, a: GrayImage, b: GrayImage, reference: GrayImage?, previous: GrayImage?,
+        mask: LedMask?, shift: Shift, roll: Float,
+    ): Boolean {
+        val m = when {
+            step == PatternStep.AllOff -> reference?.let { LedMask.of(it, a) }
+            mask != null -> mask
+            step == PatternStep.AllOn && previous != null -> LedMask.of(a, previous)
+            else -> null
+        } ?: return true
+        val s = if (m === mask) shift else Shift.ZERO
+        val r = if (m === mask) roll else 0f
+        return (m.difference(a, b, s, r, 1) ?: 0f) < SAME
+    }
+
+    /**
      * The strip stopped following: keeps sending, waits for the device to be live again (if
      * [link] can tell) and checks with the camera that it shows all-on and all-off again (and,
      * once known, the same LEDs as in the first frames). Returns the last probe frame (what the
-     * strip shows now), or null after [CalibrationConfig.stripRecoverMillis].
+     * strip shows now) and where the LEDs are now, or null after [CalibrationConfig.stripRecoverMillis].
      */
-    private suspend fun recoverStrip(step: PatternStep, accepted: Array<Accepted?>): GrayImage? {
+    private class Probe(val image: GrayImage, val shift: Shift)
+
+    private suspend fun recoverStrip(step: PatternStep, accepted: Array<Accepted?>, lastShift: Shift): Probe? {
         val deadline = clock() + config.stripRecoverMillis * 1_000_000
         val on = patterns.frame(PatternStep.AllOn)
         val off = patterns.frame(PatternStep.AllOff)
@@ -358,12 +507,23 @@ class CalibrationRunner(
             val a = showAndTake(first) ?: continue
             val shownAt = clock()
             output.show(second)
-            delay(config.settleMillis)
-            var b = frameAfter(shownAt + config.settleMillis * 1_000_000)
+            delay(probeSettle)
+            var b = frameAfter(shownAt + probeSettle * 1_000_000)
             val until = b.timestampNanos + config.settleExtensionMillis * 1_000_000
             while (true) {
                 val (onImg, offImg) = if (nextIsAllOn) a.image to b.image else b.image to a.image
-                if (stripResponds(onImg, offImg, refD)) return b.image
+                val shift = stripResponds(onImg, offImg, refD, lastShift)
+                if (shift != null) {
+                    // Once more back to the first pattern: a strip that froze on some pattern and
+                    // then switched to its own effect (WLED after 2.5 s without packets: often all
+                    // LEDs lit) passes one switch, not the switch back.
+                    val c = showAndTake(first) ?: break
+                    val (on2, off2) = if (nextIsAllOn) c.image to b.image else b.image to c.image
+                    if (stripResponds(on2, off2, refD, lastShift) == null) break
+                    output.show(second)
+                    delay(probeSettle)
+                    return Probe(frameAfter(clock()).image, shift)
+                }
                 if (b.timestampNanos >= until || clock() >= deadline) break
                 b = frameAfter(b.timestampNanos + 1)
             }
@@ -374,35 +534,46 @@ class CalibrationRunner(
     private suspend fun showAndTake(frame: LedFrame): CameraFrame? {
         val shownAt = clock()
         output.show(frame)
-        delay(config.settleMillis)
-        return frameAfter(shownAt + config.settleMillis * 1_000_000)
+        delay(probeSettle)
+        return frameAfter(shownAt + probeSettle * 1_000_000)
     }
+
+    /** The probe after a drop-out waits a fixed, generous time per pattern (it has no LED mask to wait for the change). */
+    private val probeSettle: Long get() = max(config.settleMillis, PROBE_SETTLE_MILLIS)
 
     /**
      * All-on minus all-off shows LEDs, and (if the first frames are known) the same LEDs as then:
-     * a strip playing its own effect does not pass, nor does one that stays dark.
+     * a strip playing its own effect does not pass, nor does one that stays dark. Returns where
+     * the LEDs are now relative to the first frame (registered), or null.
      */
-    private fun stripResponds(on: GrayImage, off: GrayImage, refD: GrayImage?): Boolean {
-        LedMask.of(on, off) ?: return false
-        if (refD == null || refD.width != on.width || refD.height != on.height) return true
-        return register(refD, on - off).score >= PROBE_MIN_SCORE
+    private fun stripResponds(on: GrayImage, off: GrayImage, refD: GrayImage?, lastShift: Shift): Shift? {
+        LedMask.of(on, off) ?: return null
+        if (refD == null || refD.width != on.width || refD.height != on.height) return lastShift
+        val mask = LedMask.of(refD) ?: return lastShift
+        val d = on - off
+        // where the LEDs are now: the phone may have drifted during the pause, so register (near
+        // the last known shift); a strip playing its own effect does not match anyway
+        val s = register(refD, d, lastShift).takeIf { it.score >= PROBE_REGISTER_SCORE } ?: lastShift
+        return s.takeIf { mask.lit(d, s) >= PROBE_MIN_LIT }
     }
 
     /** When the frame was taken: its exposure start if known, else its arrival. */
     private fun frameTime(f: CameraFrame): Long = f.exposureNanos ?: f.timestampNanos
 
-    private fun register(ref: GrayImage, image: GrayImage): Shift =
-        Registration.estimate(ref, image, max(2, (config.maxShiftFraction * max(image.width, image.height)).roundToInt()))
+    private fun register(ref: GrayImage, image: GrayImage, prior: Shift? = null): Shift =
+        Registration.estimate(ref, image, max(2, (config.maxShiftFraction * max(image.width, image.height)).roundToInt()), prior ?: Shift.ZERO)
 
     /**
      * Null if registration can still align the frame with the first one, else why not (measured
-     * value and limit). By the image if it registers reliably, else by the gyroscope.
+     * value and limit). By the image if it registers reliably, else by the gyroscope. With a
+     * gyroscope, a frame without background texture (only LEDs: a dark room) is not reliable:
+     * a frame lighting other LEDs than all-on can match it shifted along the strip.
      */
     private fun driftAbort(shift: Shift?, image: GrayImage, referenceTime: Long, time: Long): String? {
         val side = max(image.width, image.height)
         val limit = motionConfig.maxDriftFraction * side
-        val reliable = shift != null && shift.score >= config.minRegistrationScore
         val m = motion?.takeIf { it.available }
+        val reliable = shift != null && shift.score >= config.minRegistrationScore && (m == null || textured(image))
         if (reliable) {
             timings.noteDrift(shift!!.magnitude, limit)
             if (shift.magnitude > limit) {
@@ -433,7 +604,8 @@ class CalibrationRunner(
 
     /**
      * Waits until the camera has been slower than [MotionConfig.steadySpeed] for
-     * [MotionConfig.steadyHoldMillis] (by the gyroscope if available, and by the image).
+     * [MotionConfig.steadyHoldMillis] (by the gyroscope if available, and by the image where it
+     * [ImageMotion.counts]).
      * False if that did not happen before [deadlineNanos].
      */
     private suspend fun waitUntilSteady(deadlineNanos: Long): Boolean {
@@ -446,7 +618,8 @@ class CalibrationRunner(
             val gyro = motion?.takeIf { it.available }
             val window = 100_000_000L
             val gyroOk = gyro == null || gyro.pathPx(t - window, t) / (window / 1e9f) < c.steadySpeed
-            val imageOk = (imageSpeed(prev, cur) ?: 0f) < c.steadySpeed
+            val image = imageMotion(prev, cur)
+            val imageOk = image == null || !image.counts(gyro != null) || image.speed < c.steadySpeed
             if (gyroOk && imageOk) {
                 val since = steadySince ?: t.also { steadySince = it }
                 if (t - since >= c.steadyHoldMillis * 1_000_000) return true
@@ -459,10 +632,22 @@ class CalibrationRunner(
     }
 
     /**
-     * Speed of the image between two camera frames (px/s), by registering them at half
-     * resolution; null if they do not register reliably (dark, noisy) or are too far apart.
+     * Image motion between two camera frames that show the same LEDs: speed (px/s, by
+     * registering them at half resolution), the registration's NCC [score] and whether the frame
+     * has background [textured] beyond the LEDs.
      */
-    private fun imageSpeed(a: CameraFrame, b: CameraFrame): Float? {
+    class ImageMotion(val speed: Float, val score: Float, val textured: Boolean) {
+        /**
+         * Whether this estimate may make the capture retake a frame (or wait). Without a
+         * gyroscope it is all there is: if the frames register at all. With one, only a confident
+         * estimate on a textured frame: on a nearly black frame with nothing but LEDs (a dark
+         * room) the noise and the LED pattern decide the match, not the camera's motion.
+         */
+        fun counts(gyro: Boolean): Boolean = if (gyro) textured && score >= CONFIDENT_SCORE else score >= IMAGE_SPEED_MIN_SCORE
+    }
+
+    /** [ImageMotion] from [a] to [b]; null if they are too far apart in time or size differs. */
+    private fun imageMotion(a: CameraFrame, b: CameraFrame): ImageMotion? {
         val dt = (b.timestampNanos - a.timestampNanos) / 1e9f
         if (dt <= 0f || dt > 0.5f) return null
         if (a.image.width != b.image.width || a.image.height != b.image.height) return null
@@ -470,23 +655,36 @@ class CalibrationRunner(
         val sa = if (factor > 1) a.image.downscaled(factor) else a.image
         val sb = if (factor > 1) b.image.downscaled(factor) else b.image
         val maxShift = max(4, (config.maxShiftFraction * max(sa.width, sa.height)).roundToInt())
-        val s = Registration.estimate(sa, sb, maxShift)
-        if (s.score < IMAGE_SPEED_MIN_SCORE) return null
-        return s.magnitude * factor / dt
+        // prior zero: a far match that is barely better (an LED pattern matching itself one LED
+        // further along the strip) is not motion
+        val s = Registration.estimate(sa, sb, maxShift, Shift.ZERO)
+        return ImageMotion(s.magnitude * factor / dt, s.score, textured(a.image))
+    }
+
+    /**
+     * Whether the frame shows more than LEDs on black: the spread (MAD) of a heavily downscaled
+     * copy, so sensor noise averages out and the few LED pixels do not count.
+     */
+    private fun textured(image: GrayImage): Boolean {
+        val small = image.downscaled(max(1, max(image.width, image.height) / 80))
+        return CalibrationDecoder.robustSigma(small.data) >= MIN_TEXTURE
     }
 
     /**
      * The pixels where LEDs are (from all-on minus all-off), to tell whether a frame shows a new
      * pattern: consecutive patterns always switch at least a quarter of the LEDs.
      */
-    private class LedMask(private val width: Int, private val pixels: IntArray, private val meanD: Float) {
+    internal class LedMask(private val width: Int, private val pixels: IntArray, private val meanD: Float) {
         /**
-         * Whether the LED pixels changed between two raw frames. The mask is in the coordinates
-         * of the first frame; [shift] and [roll] (the latest frame's registration, see
-         * [GrayImage.unrolled]) move it to where the LEDs are now.
+         * How much the LED pixels changed from [previous] to [current], as a fraction of the mean
+         * LED brightness; null if the LEDs left the picture. A pixel counts only as far as it is
+         * outside the range of [previous] within [tolerance] pixels around it, so a shift of up to
+         * that much is no change. The mask is in the coordinates of the first frame; [shift] and
+         * [roll] (the latest frame's registration, see [GrayImage.unrolled]) move it to where the
+         * LEDs are now.
          */
-        fun changed(previous: GrayImage, current: GrayImage, shift: Shift = Shift.ZERO, roll: Float = 0f): Boolean {
-            if (previous.width != current.width || previous.height != current.height) return true
+        fun difference(previous: GrayImage, current: GrayImage, shift: Shift = Shift.ZERO, roll: Float = 0f, tolerance: Int = 1): Float? {
+            if (previous.width != current.width || previous.height != current.height) return null
             val w = current.width
             val h = current.height
             val identity = abs(shift.dx) < 0.5f && abs(shift.dy) < 0.5f && roll == 0f && w == width
@@ -494,10 +692,10 @@ class CalibrationRunner(
             val sn = kotlin.math.sin(roll)
             val cx = w / 2f
             val cy = h / 2f
-            var sum = 0f
+            val qs = IntArray(pixels.size)
             var n = 0
             for (p in pixels) {
-                val q = if (identity) p else {
+                qs[n++] = if (identity) p else {
                     val ux = p % width + shift.dx - cx
                     val uy = p / width + shift.dy - cy
                     val x = (c * ux - sn * uy + cx).roundToInt()
@@ -505,20 +703,82 @@ class CalibrationRunner(
                     if (x < 0 || y < 0 || x >= w || y >= h) continue
                     y * w + x
                 }
-                sum += abs(current.data[q] - previous.data[q])
+            }
+            if (n < 4) return null // the LEDs left the picture: cannot tell
+            return differenceAt(previous, current, qs, n, tolerance)
+        }
+
+        private fun differenceAt(previous: GrayImage, current: GrayImage, qs: IntArray, n: Int, tolerance: Int): Float {
+            val w = current.width
+            val h = current.height
+            val pd = previous.data
+            var sum = 0f
+            for (i in 0 until n) {
+                val q = qs[i]
+                val qx = q % w
+                val qy = q / w
+                var lo = Float.MAX_VALUE
+                var hi = -Float.MAX_VALUE
+                for (y in max(0, qy - tolerance)..min(h - 1, qy + tolerance)) {
+                    val row = y * w
+                    for (x in max(0, qx - tolerance)..min(w - 1, qx + tolerance)) {
+                        val v = pd[row + x]
+                        if (v < lo) lo = v
+                        if (v > hi) hi = v
+                    }
+                }
+                if (lo > hi) continue
+                val v = current.data[q]
+                sum += max(0f, v - hi) + max(0f, lo - v)
+            }
+            return sum / n / meanD
+        }
+
+        /**
+         * How clearly the LEDs of this mask are lit in the difference image [d] (all-on minus
+         * all-off, taken now): the mean over the mask pixels (moved by [shift]) of the brightest
+         * value within a pixel, relative to the mask's own brightness, counting pixels that got
+         * clearly darker against it. About 1 for the same LEDs lit as when the mask was made,
+         * however few of them are in view; about 0 for a dark strip or one playing its own
+         * animation (which makes the difference positive and negative alike).
+         */
+        fun lit(d: GrayImage, shift: Shift): Float {
+            val w = d.width
+            val h = d.height
+            var sum = 0f
+            var n = 0
+            for (p in pixels) {
+                val x = (p % width + shift.dx).roundToInt()
+                val y = (p / width + shift.dy).roundToInt()
+                if (x < 0 || y < 0 || x >= w || y >= h) continue
+                var hi = -Float.MAX_VALUE
+                var lo = Float.MAX_VALUE
+                for (yy in max(0, y - 1)..min(h - 1, y + 1)) for (xx in max(0, x - 1)..min(w - 1, x + 1)) {
+                    val v = d.data[yy * w + xx]
+                    if (v > hi) hi = v
+                    if (v < lo) lo = v
+                }
+                sum += hi.coerceAtMost(meanD) + min(0f, lo)
                 n++
             }
-            if (n < 4) return true // the LEDs left the picture: cannot tell, do not wait
-            return sum / n >= 0.2f * meanD
+            return if (n < 4) 0f else sum / n / meanD
         }
 
         companion object {
+            /** The LED pixels of an all-on minus all-off difference [d], null if it shows none. */
+            fun of(d: GrayImage): LedMask? = fromDifference(d)
+
             /** Null if there is no clear difference between [on] and [off] (stale frame). */
             fun of(on: GrayImage, off: GrayImage): LedMask? {
                 if (on.width != off.width || on.height != off.height) return null
-                val d = on - off
+                return fromDifference(on - off)
+            }
+
+            private fun fromDifference(d: GrayImage): LedMask? {
                 val sigma = CalibrationDecoder.robustSigma(d.data)
-                val peak = CalibrationDecoder.percentile(d.data, 0.999f)
+                // the peak from the brightest few pixels, not a percentile: a handful of small
+                // LEDs in view are far fewer than 0.1 % of the pixels
+                val peak = largest(d.data, PEAK_PIXELS)
                 if (peak < max(8f * sigma, 10f)) return null
                 val t = max(6f * sigma, 0.2f * peak)
                 var count = 0
@@ -531,7 +791,7 @@ class CalibrationRunner(
                     idx[n++] = p
                     sum += d.data[p]
                 }
-                return LedMask(on.width, idx, sum / count)
+                return LedMask(d.width, idx, sum / count)
             }
         }
     }
@@ -543,14 +803,75 @@ class CalibrationRunner(
     fun decode(outcome: CaptureOutcome.Completed, createdAtMillis: Long = 0): CalibrationResult =
         decode(outcome.captures, createdAtMillis, outcome.shifts)
 
+    /** A change of the sequence: [dimmed] = lower LED level, all-on and all-off are taken again. */
+    class Adaptation(val patterns: CalibrationPatterns, val dimmed: Boolean)
+
     companion object {
+        /**
+         * What to do after all-on and all-off showed [saturation] (fraction of clipped LED
+         * pixels) at [current]: halve the LED level (down to [MIN_LEVEL]); at the lowest level
+         * add the sparse refinement frames, and above [ROBUST_ABOVE_SATURATION] the inverse frames
+         * as well. Null: keep the sequence.
+         */
+        fun adaptBrightness(current: CalibrationPatterns, saturation: Float, config: CalibrationConfig): Adaptation? {
+            if (!config.adaptiveBrightness || saturation < DIM_ABOVE_SATURATION) return null
+            val p = current
+            if (p.level / 2 >= MIN_LEVEL) return Adaptation(CalibrationPatterns(p.ledCount, p.level / 2, p.refineEvery, p.inverse), true)
+            val refine = if (p.refineEvery >= 2) p.refineEvery else CalibrationPatterns.DEFAULT_REFINE_EVERY
+            val inverse = p.inverse || saturation >= ROBUST_ABOVE_SATURATION
+            if (refine == p.refineEvery && inverse == p.inverse) return null
+            return Adaptation(CalibrationPatterns(p.ledCount, p.level, refine, inverse), false)
+        }
+
         const val STRIP_NOT_RESPONDING =
             "The LED strip stopped responding (Wi-Fi?). Check that it is powered and on the same network, then retry."
         const val STRIP_NOT_SEEN =
             "The camera does not see the LED strip respond, although it is connected. Check that the strip is in view and lit, then retry."
         private const val IMAGE_SPEED_MIN_SCORE = 0.4f
-        /** The probe's all-on minus all-off must match the capture's at least this well (NCC). */
-        private const val PROBE_MIN_SCORE = 0.4f
+        /** With a gyroscope, image motion counts only from this NCC score on (and with texture). */
+        private const val CONFIDENT_SCORE = 0.5f
+        /** Spread (luma) of a downscaled frame from which it has background texture. */
+        private const val MIN_TEXTURE = 2.5f
+        /** A frame shows the new pattern if its LED pixels changed by this fraction of their brightness. */
+        private const val CHANGED = 0.07f
+        /** Two frames show the same LEDs if they differ by less than this (else one is partial). */
+        private const val SAME = 0.04f
+        /** Hand-held drift between two patterns' frames that must not look like a pattern change. */
+        private const val CHANGE_TOLERANCE_PX = 1
+        /** After the first changes: wait for a change at most 2x the slowest one so far plus this. */
+        private const val UNCHANGED_MARGIN_NANOS = 100_000_000L
+        private const val MIN_UNCHANGED_WAIT_NANOS = 350_000_000L
+        /** Bit frames in a row that may show no change before the strip counts as frozen. */
+        private const val MAX_UNCHANGED_RUN = 2
+        /** The LED peak brightness is the PEAK_PIXELS-th brightest pixel of a difference image. */
+        private const val PEAK_PIXELS = 12
+
+        /** The [k]-th largest value (k >= 1). */
+        internal fun largest(values: FloatArray, k: Int): Float {
+            val top = FloatArray(k) { -Float.MAX_VALUE }
+            for (v in values) {
+                if (v <= top[k - 1]) continue
+                var i = k - 1
+                while (i > 0 && top[i - 1] < v) {
+                    top[i] = top[i - 1]
+                    i--
+                }
+                top[i] = v
+            }
+            return top[k - 1]
+        }
+
+        /** Fraction of clipped LED pixels in all-on from which the LED level is halved. */
+        const val DIM_ABOVE_SATURATION = 0.15f
+        /** Still that clipped at [MIN_LEVEL]: add sparse frames; from this fraction on the inverse frames too. */
+        const val ROBUST_ABOVE_SATURATION = 0.35f
+        /** Lowest LED level the brightness adaptation goes to. */
+        const val MIN_LEVEL = 32
+        /** The probe's all-on minus all-off must light the capture's LED pixels at least this much (see [LedMask.lit]). */
+        private const val PROBE_MIN_LIT = 0.5f
+        /** The probe's registration is used from this NCC score on (else the last known shift). */
+        private const val PROBE_REGISTER_SCORE = 0.2f
+        private const val PROBE_SETTLE_MILLIS = 300L
         /** While the device is not live: re-send the current pattern this often. */
         private const val RESEND_MILLIS = 250L
         /** Longest wait for a single camera frame. */

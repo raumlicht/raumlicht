@@ -95,7 +95,7 @@ class CalibrationMotionTest {
 
     @Test
     fun shortJerkIsRetaken() = runTest {
-        val run = calibrate { tremor(it) + jerk(it, 2.5, 2.9, 20.0) }
+        val run = calibrate { tremor(it) + jerk(it, 1.0, 1.4, 20.0) }
         assertGoodMap(run, "jerk")
         assertTrue((run.outcome as CaptureOutcome.Completed).retakes >= 1)
         assertTrue(run.progress.any { it.holdStill })
@@ -137,8 +137,8 @@ class CalibrationMotionTest {
 
     @Test
     fun panBeyondLimitAborts() = runTest {
-        // a real pan, 3°/s: slow enough for every single frame, but 10° after ~3.5 s
-        val run = calibrate { tremor(it) + CameraPose((3.0 * pxPerDegree * it).toFloat(), (0.8 * pxPerDegree * it).toFloat()) }
+        // a real pan, 4°/s: slow enough for every single frame, but 6° after ~1.5 s
+        val run = calibrate { tremor(it) + CameraPose((4.0 * pxPerDegree * it).toFloat(), (1.0 * pxPerDegree * it).toFloat()) }
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
         outcome as CaptureOutcome.Aborted
@@ -150,10 +150,10 @@ class CalibrationMotionTest {
 
     @Test
     fun smallRollIsCompensated() = runTest {
-        // 0.4°/s around the lens axis: ~3-4° by the end; frames are rotated back by the gyro roll
+        // 1°/s around the lens axis: ~2-3° by the end; frames are rotated back by the gyro roll
         val runner = arrayOfNulls<CalibrationRunner>(1)
-        val run = calibrate(onRunner = { runner[0] = it }) { tremor(it) + CameraPose(0f, 0f, (0.4 * PI / 180 * it).toFloat()) }
-        assertGoodMap(run, "roll 0.4°/s")
+        val run = calibrate(onRunner = { runner[0] = it }) { tremor(it) + CameraPose(0f, 0f, (1.0 * PI / 180 * it).toFloat()) }
+        assertGoodMap(run, "roll 1°/s")
         val t = runner[0]!!.timings
         println(t.summary())
         assertTrue(t.rollCompensated > 5)
@@ -161,8 +161,8 @@ class CalibrationMotionTest {
 
     @Test
     fun rollBeyondLimitAborts() = runTest {
-        // 1.5°/s around the lens axis: over 5° after ~3.5 s
-        val run = calibrate { CameraPose(0f, 0f, (1.5 * PI / 180 * it).toFloat()) }
+        // 3°/s around the lens axis: over 5° after ~1.7 s
+        val run = calibrate { CameraPose(0f, 0f, (3.0 * PI / 180 * it).toFloat()) }
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
         outcome as CaptureOutcome.Aborted
@@ -180,7 +180,7 @@ class CalibrationMotionTest {
 
     @Test
     fun withoutGyroShortJerkIsRetaken() = runTest {
-        val run = calibrate(gyro = false) { tremor(it) + jerk(it, 2.5, 2.9, 20.0) }
+        val run = calibrate(gyro = false) { tremor(it) + jerk(it, 1.0, 1.4, 20.0) }
         assertGoodMap(run, "jerk, no gyro")
         assertTrue((run.outcome as CaptureOutcome.Completed).retakes >= 1)
     }

@@ -27,13 +27,14 @@ class CaptureTimingsTest {
         config: CalibrationConfig = CalibrationConfig(),
         motion: MotionProbe? = null,
         source: FrameSource? = null,
+        reportExposure: Boolean = true,
     ): Setup {
         val cam = camera(LayoutShape.SPIRAL, VirtualCameraConfig(noise = 3f))
         val device = SimulatedWledDevice(cam.layout, backgroundScope, SimulatedWledDevice.Transport.DIRECT)
         val clock = { currentTime * 1_000_000 }
         val history = LedHistory(device.leds.value, clock)
         backgroundScope.launch(Dispatchers.Unconfined) { device.leds.collect { history.record(it) } }
-        val frames = source ?: VirtualFrameSource(cam, history, clock, fps = 30, latencyMillis = latencyMillis)
+        val frames = source ?: VirtualFrameSource(cam, history, clock, fps = 30, latencyMillis = latencyMillis, reportExposure = reportExposure)
         return Setup(CalibrationRunner(device.openOutput(150), frames, config, clock, motion))
     }
 
@@ -59,17 +60,18 @@ class CaptureTimingsTest {
         assertEquals(0, t.staleTimeouts)
         val summary = t.summary()
         println(summary)
-        assertTrue(summary, summary.contains("Per frame (23 frames)"))
+        assertTrue(summary, summary.contains("Per frame (11 frames)"))
     }
 
     @Test
     fun staleFramesShowUpAsStaleWait() = runTest {
-        // the camera lags 150 ms, the app waits only 30 ms: frames are stale and waited for
-        val s = setup(latencyMillis = 150, config = CalibrationConfig(settleMillis = 30))
+        // the camera lags 150 ms (no exposure timestamps), the app waits only 30 ms: frames are
+        // stale and waited for until the change shows
+        val s = setup(latencyMillis = 150, config = CalibrationConfig(settleMillis = 30), reportExposure = false)
         capture(s.runner).getOrThrow()
         val summary = s.runner.timings.summary()
         println(summary)
-        val staleAvg = Regex("stale\\s+avg\\s+(\\d+)").find(summary)!!.groupValues[1].toInt()
+        val staleAvg = Regex("change\\s+avg\\s+(\\d+)").find(summary)!!.groupValues[1].toInt()
         assertTrue(summary, staleAvg >= 50)
     }
 
@@ -91,7 +93,7 @@ class CaptureTimingsTest {
             override fun netShiftPx(fromNanos: Long, toNanos: Long) = 0f
             override fun rollRad(fromNanos: Long, toNanos: Long) = 0f
         }
-        val s = setup(motion = probe)
+        val s = setup(motion = probe, reportExposure = false)
         val start = currentTime
         val outcome = capture(s.runner).getOrThrow()
         assertTrue(outcome is CaptureOutcome.Aborted)

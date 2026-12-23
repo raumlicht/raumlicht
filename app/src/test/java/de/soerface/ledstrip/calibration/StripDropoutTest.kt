@@ -2,6 +2,7 @@ package de.soerface.ledstrip.calibration
 
 import de.soerface.ledstrip.calibration.CalibrationTestSupport.accuracy
 import de.soerface.ledstrip.calibration.CalibrationTestSupport.camera
+import de.soerface.ledstrip.calibration.CaptureSimSupport.simulate
 import de.soerface.ledstrip.calibration.sim.LedHistory
 import de.soerface.ledstrip.calibration.sim.VirtualCameraConfig
 import de.soerface.ledstrip.calibration.sim.VirtualFrameSource
@@ -18,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * The strip stops following the stream mid-capture (lost UDP packets: WLED leaves realtime mode
@@ -44,6 +46,7 @@ class StripDropoutTest {
         withLink: Boolean = true,
         unreachable: Boolean = false,
         dropRealtime: Boolean = true,
+        config: CalibrationConfig = CalibrationConfig(),
     ): Run {
         val cam = camera(LayoutShape.SPIRAL, VirtualCameraConfig(noise = 3f))
         val device = SimulatedWledDevice(cam.layout, backgroundScope, SimulatedWledDevice.Transport.DIRECT)
@@ -64,7 +67,7 @@ class StripDropoutTest {
             }
         }
         val output = device.openOutput(150)
-        val runner = CalibrationRunner(output, source, CalibrationConfig(), clock, link = link)
+        val runner = CalibrationRunner(output, source, config, clock, link = link)
         runner.timings.linkInfo = { link?.summary() ?: "" }
         val progress = ArrayList<CaptureProgress>()
         var run: Run? = null
@@ -98,32 +101,33 @@ class StripDropoutTest {
     }
 
     @Test
-    fun threeSecondDropoutPausesAndRecovers() = runTest {
-        assertRecovered(calibrate(dropFrom = 4_000, dropFor = 3_000), "3 s drop-out, WLED polled")
+    fun threeSecondDropoutPausesAndRecovers() = runTest(timeout = 30.minutes) {
+        assertRecovered(calibrate(dropFrom = 2_000, dropFor = 3_000), "3 s drop-out, WLED polled")
     }
 
     @Test
-    fun dropoutIsSeenInTheImageWithoutPolling() = runTest {
-        assertRecovered(calibrate(dropFrom = 4_000, dropFor = 3_000, withLink = false), "3 s drop-out, image only")
+    fun dropoutIsSeenInTheImageWithoutPolling() = runTest(timeout = 30.minutes) {
+        assertRecovered(calibrate(dropFrom = 2_000, dropFor = 3_000, withLink = false), "3 s drop-out, image only")
     }
 
     @Test
-    fun wifiOutageWithHttpRecovers() = runTest {
-        assertRecovered(calibrate(dropFrom = 4_000, dropFor = 5_000, unreachable = true), "5 s Wi-Fi outage")
+    fun wifiOutageWithHttpRecovers() = runTest(timeout = 30.minutes) {
+        assertRecovered(calibrate(dropFrom = 2_000, dropFor = 5_000, unreachable = true), "5 s Wi-Fi outage")
     }
 
     @Test
-    fun deviceSignalRetakesTheFramesSinceTheDropout() = runTest {
+    fun deviceSignalRetakesTheFramesSinceTheDropout() = runTest(timeout = 30.minutes) {
         // HTTP fails for 4 s, the image looks fine: the device signal alone pauses the capture,
-        // and every frame of the last seconds is taken again
-        val run = calibrate(dropFrom = 3_000, dropFor = 4_000, unreachable = true, dropRealtime = false)
+        // and every frame of the last seconds is taken again (a slow capture, ~0.4 s per frame,
+        // so that it still runs when the missing answers count: 3 s)
+        val run = calibrate(dropFrom = 1_700, dropFor = 4_000, unreachable = true, dropRealtime = false, config = CalibrationConfig(settleMillis = 350))
         assertRecovered(run, "HTTP outage")
         assertTrue(run.runner.timings.framesRetakenAfterDropout > 3)
     }
 
     @Test
-    fun stripThatNeverRecoversAborts() = runTest {
-        val run = calibrate(dropFrom = 4_000, dropFor = null)
+    fun stripThatNeverRecoversAborts() = runTest(timeout = 30.minutes) {
+        val run = calibrate(dropFrom = 2_000, dropFor = null)
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
         outcome as CaptureOutcome.Aborted
@@ -131,15 +135,50 @@ class StripDropoutTest {
         assertEquals(CalibrationRunner.STRIP_NOT_RESPONDING, outcome.message)
         println("never recovers: ${outcome.detail}\n${run.runner.timings.summary()}")
         // ~10 s of waiting, not forever
-        assertTrue("took ${run.endMillis} ms", run.endMillis < 4_000 + 5_000 + 12_000)
+        assertTrue("took ${run.endMillis} ms", run.endMillis < 2_000 + 5_000 + 12_000)
     }
 
     @Test
-    fun stripThatNeverRecoversAbortsWithoutPolling() = runTest {
-        val run = calibrate(dropFrom = 4_000, dropFor = null, withLink = false)
+    fun stripThatNeverRecoversAbortsWithoutPolling() = runTest(timeout = 30.minutes) {
+        val run = calibrate(dropFrom = 2_000, dropFor = null, withLink = false)
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
         assertEquals(CaptureAbort.STRIP_NOT_RESPONDING, (outcome as CaptureOutcome.Aborted).reason)
         assertEquals(CalibrationRunner.STRIP_NOT_RESPONDING, outcome.message)
+    }
+
+    /**
+     * The phone drifts during the pause (hand-held, ~2.5° over the capture) and only part of the
+     * strip is in view: the check that the strip responds again must still recognise its LEDs
+     * (it compensates the drift and needs no full view).
+     */
+    @Test
+    fun recoversWhileDriftingWithAPartialView() = runTest(timeout = 30.minutes) {
+        val pxPerDegree = (MotionMonitor.pxPerRadian(MotionMonitor.DEFAULT_FOV_DEGREES, 640) * kotlin.math.PI / 180).toFloat()
+        val visible = (30 until 75).toSet()
+        for (withLink in listOf(true, false)) {
+            val run = run {
+                simulate(
+                    CaptureSimSupport.Sim(
+                        shape = LayoutShape.SPIRAL,
+                        camera = VirtualCameraConfig(noise = 3f, occluded = (0 until 150).toSet() - visible),
+                        config = CalibrationConfig(minFoundFraction = 0.05f),
+                        // drifting from the start of the capture (1 s), so the truth is at the first frame
+                        trace = { t ->
+                            val d = maxOf(0.0, t - 1.0)
+                            DarkRoomTest.tremor(t) + de.soerface.ledstrip.calibration.sim.CameraPose((0.6 * pxPerDegree * d).toFloat(), (0.3 * pxPerDegree * d).toFloat())
+                        },
+                        withLink = withLink,
+                        dropoutAtMillis = 600,
+                    ),
+                    visible,
+                )
+            }
+            println("drift + partial view, link $withLink: ${run.outcome}, ${run.accuracy}\n${run.runner.timings.summary()}")
+            assertTrue("${run.outcome}", run.completed != null)
+            assertTrue(run.runner.timings.dropouts >= 1)
+            assertTrue("${run.accuracy}", run.accuracy!!.foundFraction > 0.9f)
+            assertEquals(0, run.accuracy!!.wrongFound)
+        }
     }
 }

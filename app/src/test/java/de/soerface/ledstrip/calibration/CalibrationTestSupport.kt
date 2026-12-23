@@ -15,13 +15,22 @@ object CalibrationTestSupport {
     /**
      * Renders every pattern step with [camera]; [shiftFor] can force a camera shift per step
      * (null = the camera's own jitter). Returns the captures and the shift of the all-on frame.
+     * Like the runner, it lowers the LED level and extends the sequence if all-on clips
+     * ([CalibrationRunner.adaptBrightness]).
      */
     fun capture(
         camera: VirtualCamera,
         config: CalibrationConfig = CalibrationConfig(),
         shiftFor: (PatternStep) -> Pair<Float, Float>? = { null },
     ): Pair<Map<PatternStep, GrayImage>, Pair<Float, Float>> {
-        val patterns = CalibrationPatterns(camera.layout.size, config.ledLevel)
+        var patterns = CalibrationPatterns(camera.layout.size, config)
+        while (true) {
+            val on = camera.render(patterns.frame(PatternStep.AllOn), 0f, 0f).image
+            val off = camera.render(patterns.frame(PatternStep.AllOff), 0f, 0f).image
+            val a = CalibrationRunner.adaptBrightness(patterns, CalibrationDecoder.saturation(on, off), config) ?: break
+            patterns = a.patterns
+            if (!a.dimmed) break
+        }
         var refShift = 0f to 0f
         val captures = patterns.steps.associateWith { step ->
             val s = shiftFor(step)
