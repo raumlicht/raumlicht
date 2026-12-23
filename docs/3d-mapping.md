@@ -356,3 +356,69 @@ this stays well under the 300 ms budget. Decoding a view (23 frames, 480x640) ta
 - **Demo mode:** a 3D simulated device (tree layout), with the virtual camera's pose driven by a
   "virtual walk" control (drag around a ring or a slider, as in the draft) instead of physically
   walking.
+
+## As built: phase 2a (the 3D calibration flow in the app)
+
+Plain Kotlin in `calibration3d` (JVM-tested), Android glue in `ui/calibration3d`.
+
+- **`StatusAnimation`:** UNSEEN red `(255, 36, 12)` blinking at 2 Hz (50 % duty; a little
+  green so its luma is ~98, pure red is only ~76); ONE_VIEW amber `(255, 140, 0)` pulsing at
+  1 Hz between 8 % and 100 % (cosine); LOCATED dim green `(0, 40, 8)`, steady; before the
+  first view all dim white `(60, 60, 60)`. Streamed at 30 fps between captures.
+- **`NeedyLedCounter`** (preview analysis): frames box-downscaled 2x, kept for the last 1 s
+  (at most one per 60 ms). VARYING mode (after the first view): peaks in max − min over the
+  window ≥ 35 luma that stand out against a ring of radius 3 px by ≥ 25 and ≥ 40 % of their
+  value; peaks within 1.6 px merge. So only LEDs that blink or pulse count: lamps, windows and
+  the dim green located LEDs do not. BRIGHT mode (before the first view: the strip is steady
+  dim white) uses the max image instead. The window is reset when the phone moves (raw gyro
+  speed ≥ 140 px/s) and after each capture. On rendered frames of the tree it counts 85–97 %
+  of the needy LEDs in view with no false spots, and 0 when all are located.
+- **`AutoCapture`** (state machine, ticked every 50 ms): steady (indicator "Steady") for
+  1 s, ≥ 3 needy LEDs in view (first view: ≥ 10 LEDs), ≥ 15° from every earlier view's
+  direction (rotation vector; unknown = not blocking), then a 1.2 s countdown with one
+  haptic tick. "Moving" (not "slight movement") or the scene no longer qualifying cancels it.
+  Additionally the phone must have moved (gyro ≥ 140 px/s once) since the last capture, so it
+  never captures twice at the same spot, also without a rotation sensor. On by default, a
+  toggle, and "Capture now".
+- **`WalkSession`:** runs the status stream, the preview loop and the auto-capture loop. A
+  capture stops the status stream, runs the normal `CalibrationRunner` (with motion re-takes)
+  with `CalibrationConfig(minFoundFraction = 0.05)`, restarts the status stream, decodes,
+  builds the `ViewObservation` (intrinsics of the actual frame, gravity averaged from 0.5 s
+  before the capture to its end, orientation at its start) and calls `addView` on a
+  single-thread dispatcher. The camera keeps running. Hints: first view, capturing,
+  analysing ("you can already walk on"), all located, step back (the latest view is pending
+  with TOO_FEW_SHARED), too close (< 15°), nothing needy in view, hold still, good spot.
+  `removeView`/retake of the last view; `restore` re-adds saved views.
+- **Sensors:** `MotionSensor(orientationSensors = true)` also keeps 20 s of accelerometer
+  samples (`averageAccelerometer`) plus a low-pass, and the game rotation vector (else the
+  rotation vector; the game one has no magnetometer jumps near power supplies). The display
+  rotation for gravity/orientation is derived from `SENSOR_ORIENTATION − rotationDegrees` of
+  the analysis frames, so it matches how they were rotated upright.
+- **Camera2 (`Camera3D`):** at bind, if the back camera lists `DISTORTION_CORRECTION_MODE_OFF`
+  and some other mode, OFF is requested on preview and analysis (Camera2 interop). A session
+  capture callback records the `SCALER_CROP_REGION` and `DISTORTION_CORRECTION_MODE` of the
+  results. Intrinsics: `fromCamera2(LENS_INTRINSIC_CALIBRATION, LENS_DISTORTION,
+  PRE_CORRECTION_ACTIVE_ARRAY, ACTIVE_ARRAY, stream size and rotation as delivered, crop region
+  from the results, distortionCorrected = the reported mode ≠ OFF)`; without a lens calibration
+  from focal length and sensor size; else a 70° field of view. If the result's size differs
+  from the decoded frame it is rescaled (guards against a changed downscale).
+- **Result:** `LedMap3DView` (drag to orbit, pinch to zoom, y up; located amber, one view
+  blue, guessed grey ring, camera positions as dots, a floor ring), stats (counts, mean
+  reprojection px, ±cm, strip length check against `1/spacing` LEDs/m, flat notice), Add view
+  and Save. Saved as `ledmaps/<key>.3d.json` (`Saved3D`: the map plus every view's
+  intrinsics, detections, gravity and orientation, no photos); opening the 3D calibration
+  again continues with those views ("Start over" drops them). The map screen shows a "3D"
+  indicator in the top bar and a "3D map" menu entry; the device screen has a "3D
+  calibration" button. The saved model is read-only there (Add views, Delete).
+- **Demo:** `VirtualWalk` orbits a virtual camera around `VirtualLayout3D` TREE (demo LED
+  count) at 2 m, following a target angle and height at walking pace (100°/s, 100 cm/s); it
+  renders the simulated device's actual LED state (status colours and patterns) and feeds a
+  simulated gyro, gravity and rotation vector from the same pose. The screen shows a ring to
+  drag the phone around (grey dots: captured views) and a height slider.
+- **Spacing:** fixed at 30 LEDs/m for now (the owner's strip); no setting yet.
+- **Tests:** `StatusAnimationTest`, `AutoCaptureTest` (steady / needy / angle / countdown /
+  cancel / busy), `NeedyLedCounterTest` (rendered frames, window and lamp ignored),
+  `Saved3DTest`, and `WalkSessionTest`: the whole walk on the JVM in virtual time (simulated
+  WLED device, virtual camera, real runner and decoder) auto-captures at 0°, 40°, …, all
+  views link, all 150 LEDs end LOCATED after 8 views (mean 0.01 cm), it does not capture
+  twice at one spot, 10° is too close and 30° is enough.
