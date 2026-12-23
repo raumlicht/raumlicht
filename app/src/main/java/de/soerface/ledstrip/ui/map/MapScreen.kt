@@ -68,12 +68,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.soerface.ledstrip.calibration.LedMap
+import de.soerface.ledstrip.effects.EffectKind
+import de.soerface.ledstrip.effects.EffectParams
+import de.soerface.ledstrip.effects.EffectSpace
 import de.soerface.ledstrip.map.MapGeometry
 import de.soerface.ledstrip.map.MapPainter
 import de.soerface.ledstrip.map.PaintTool
 import de.soerface.ledstrip.map.Viewport
 import de.soerface.ledstrip.ui.DeviceUiState
 import de.soerface.ledstrip.ui.DeviceViewModel
+import de.soerface.ledstrip.ui.EffectsUiState
+import de.soerface.ledstrip.ui.MapMode
 import de.soerface.ledstrip.ui.Palette
 import de.soerface.ledstrip.ui.PaintUiState
 import de.soerface.ledstrip.ui.test.TestPattern
@@ -89,6 +94,10 @@ interface MapInput {
     fun rangeTap(x: Float, y: Float, hitRadius: Float)
     fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float)
     fun lightEnd()
+    /** Effects mode: a tap at (x, y). */
+    fun effectTap(x: Float, y: Float)
+    /** Effects mode: a drag from (x0, y0) (where the finger went down) to (x1, y1). */
+    fun effectDrag(x0: Float, y0: Float, x1: Float, y1: Float, minLength: Float)
 }
 
 @Composable
@@ -98,6 +107,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
     val geometry by viewModel.geometry.collectAsStateWithLifecycle()
     val colors by viewModel.mapColors.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val effects by viewModel.effects.collectAsStateWithLifecycle()
     BackHandler(onBack = onDisconnect)
     val input = remember(viewModel) {
         object : MapInput {
@@ -106,6 +116,9 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
             override fun rangeTap(x: Float, y: Float, hitRadius: Float) = viewModel.rangeTap(x, y, hitRadius)
             override fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) = viewModel.light(x0, y0, x1, y1, radius)
             override fun lightEnd() = viewModel.lightEnd()
+            override fun effectTap(x: Float, y: Float) = viewModel.effectTap(x, y)
+            override fun effectDrag(x0: Float, y0: Float, x1: Float, y1: Float, minLength: Float) =
+                viewModel.effectDrag(x0, y0, x1, y1, minLength)
         }
     }
     val map = state.ledMap ?: return
@@ -117,8 +130,13 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         map = map,
         geometry = g,
         paint = paint,
+        effects = effects,
         colors = shown,
         input = input,
+        onMode = viewModel::setMode,
+        onEffect = viewModel::setEffect,
+        onEffectParams = viewModel::updateEffect,
+        onResetEffect = viewModel::resetEffect,
         onTool = viewModel::setTool,
         onColor = viewModel::setColor,
         onHue = viewModel::setHue,
@@ -127,7 +145,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         onFill = viewModel::fillAll,
         onClear = viewModel::clearAll,
         onPattern = viewModel::setPattern,
-        onShowPainting = viewModel::showPainting,
+        onResume = viewModel::resumeMap,
         onPower = viewModel::setOn,
         onCalibrate = onCalibrate,
         onTests = onTests,
@@ -142,8 +160,13 @@ fun MapScreen(
     map: LedMap,
     geometry: MapGeometry,
     paint: PaintUiState,
+    effects: EffectsUiState,
     colors: IntArray?,
     input: MapInput,
+    onMode: (MapMode) -> Unit,
+    onEffect: (EffectKind) -> Unit,
+    onEffectParams: ((EffectParams) -> EffectParams) -> Unit,
+    onResetEffect: () -> Unit,
     onTool: (PaintTool) -> Unit,
     onColor: (Int) -> Unit,
     onHue: (Float) -> Unit,
@@ -152,7 +175,7 @@ fun MapScreen(
     onFill: () -> Unit,
     onClear: () -> Unit,
     onPattern: (TestPattern?) -> Unit,
-    onShowPainting: () -> Unit,
+    onResume: () -> Unit,
     onPower: (Boolean) -> Unit,
     onCalibrate: () -> Unit,
     onTests: () -> Unit,
@@ -220,6 +243,18 @@ fun MapScreen(
                 .padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                MapMode.entries.forEachIndexed { i, m ->
+                    SegmentedButton(
+                        selected = effects.mode == m,
+                        onClick = { onMode(m) },
+                        shape = SegmentedButtonDefaults.itemShape(i, MapMode.entries.size),
+                        icon = {},
+                        label = { Text(if (m == MapMode.PAINT) "Paint" else "Effects") },
+                    )
+                }
+            }
+            val effectsMode = effects.mode == MapMode.EFFECTS
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 InteractiveMap(
                     geometry = geometry,
@@ -229,6 +264,7 @@ fun MapScreen(
                     rangeStart = paint.rangeStart,
                     brightness = paint.brightness,
                     input = input,
+                    effects = effects.takeIf { effectsMode },
                     modifier = Modifier.fillMaxSize(),
                 )
                 state.pattern?.let { p ->
@@ -239,7 +275,7 @@ fun MapScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp)) {
                             Text("${p.label} running", style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = onShowPainting) { Text("Stop") }
+                            TextButton(onClick = onResume) { Text("Stop") }
                         }
                     }
                 }
@@ -253,6 +289,18 @@ fun MapScreen(
                 }
             }
 
+            if (effectsMode) {
+                EffectsPanel(
+                    effects = effects,
+                    brightness = paint.brightness,
+                    onEffect = onEffect,
+                    onParams = onEffectParams,
+                    onReset = onResetEffect,
+                    onBrightness = onBrightness,
+                )
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                return@Column
+            }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 PaintTool.entries.forEachIndexed { i, t ->
                     SegmentedButton(
@@ -271,20 +319,7 @@ fun MapScreen(
             )
             ColorRow(paint, onColor, onHue)
             if (paint.customSelected) HueSlider(paint.hue, onHue)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Brightness", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp))
-                Slider(
-                    value = paint.brightness,
-                    onValueChange = onBrightness,
-                    valueRange = 0.05f..1f,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "${(paint.brightness * 100).roundToInt()} %",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.width(44.dp).padding(start = 8.dp),
-                )
-            }
+            BrightnessRow(paint.brightness, onBrightness)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                 OutlinedButton(onClick = onFill, modifier = Modifier.weight(1f)) { Text("Fill all") }
                 OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("Clear all") }
@@ -303,7 +338,21 @@ private fun hint(paint: PaintUiState, map: LedMap): String = when (paint.tool) {
     PaintTool.LIGHT -> "Swipe over the strip: the LEDs under your finger light up and fade out behind it. Nothing is painted."
 }
 
-private fun ledColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
+@Composable
+internal fun BrightnessRow(brightness: Float, onBrightness: (Float) -> Unit) {
+    LabeledSlider("Brightness", brightness, onBrightness, 0.05f..1f, "${(brightness * 100).roundToInt()} %")
+}
+
+@Composable
+internal fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, valueText: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp), maxLines = 1)
+        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f).height(36.dp))
+        Text(valueText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp).padding(start = 8.dp), maxLines = 1)
+    }
+}
+
+internal fun ledColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
 
 @Composable
 private fun ColorRow(paint: PaintUiState, onColor: (Int) -> Unit, onHue: (Float) -> Unit) {
@@ -338,7 +387,7 @@ private fun ColorRow(paint: PaintUiState, onColor: (Int) -> Unit, onHue: (Float)
 }
 
 @Composable
-private fun Swatch(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun Swatch(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         Modifier
             .size(40.dp)
@@ -387,8 +436,12 @@ fun InteractiveMap(
     rangeStart: Int?,
     brightness: Float,
     input: MapInput,
+    /** Non-null in effects mode: touches go to the effect, and its direction or origin is drawn. */
+    effects: EffectsUiState? = null,
     modifier: Modifier = Modifier,
 ) {
+    val space = remember(geometry) { EffectSpace.of(geometry) }
+    val currentEffects by rememberUpdatedState(effects)
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     // one state object for the whole lifetime: the gesture handler below keeps a reference to it
     var viewport by remember { mutableStateOf<Viewport?>(null) }
@@ -418,11 +471,21 @@ fun InteractiveMap(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val t = currentTool
+                    val fx = currentEffects
                     var transform = false
                     var moved = false
                     var last = down.position
                     fun stroke(a: Offset, b: Offset) {
                         val v = vp() ?: return
+                        if (fx != null) {
+                            if (moved) {
+                                currentInput.effectDrag(
+                                    v.toMapX(down.position.x), v.toMapY(down.position.y), v.toMapX(b.x), v.toMapY(b.y),
+                                    v.toMapDistance(16.dp.toPx()),
+                                )
+                            }
+                            return
+                        }
                         val (brushR, lightR, _) = radii(v)
                         val x0 = v.toMapX(a.x)
                         val y0 = v.toMapY(a.y)
@@ -434,7 +497,7 @@ fun InteractiveMap(
                             else -> {}
                         }
                     }
-                    finger = down.position
+                    finger = down.position.takeIf { fx == null }
                     stroke(last, last)
                     while (true) {
                         val event = awaitPointerEvent()
@@ -460,14 +523,16 @@ fun InteractiveMap(
                         if ((pos - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                         if (pos != last) stroke(last, pos)
                         last = pos
-                        finger = pos
+                        if (fx == null) finger = pos
                         change.consume()
                     }
                     finger = null
                     if (t == PaintTool.LIGHT) currentInput.lightEnd()
                     if (!transform && !moved) {
                         val v = vp()
-                        if (v != null) {
+                        if (v != null && fx != null) {
+                            currentInput.effectTap(v.toMapX(down.position.x), v.toMapY(down.position.y))
+                        } else if (v != null) {
                             val hit = radii(v).third
                             val x = v.toMapX(down.position.x)
                             val y = v.toMapY(down.position.y)
@@ -495,6 +560,7 @@ fun InteractiveMap(
                 )
             }
             drawLeds(geometry, v, colors, brightness)
+            effects?.let { drawEffectOverlay(it, space, v) }
             rangeStart?.takeIf { it < geometry.size }?.let { i ->
                 val r = ledRadius(geometry, v)
                 drawCircle(Amber, radius = r * 2f, center = Offset(v.toScreenX(geometry.xs[i]), v.toScreenY(geometry.ys[i])), style = Stroke(2.dp.toPx()))

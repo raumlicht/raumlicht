@@ -9,6 +9,10 @@ import de.soerface.ledstrip.calibration.LedMap
 import de.soerface.ledstrip.data.LedMapRepository
 import de.soerface.ledstrip.data.PaintRepository
 import de.soerface.ledstrip.data.SavedPaint
+import de.soerface.ledstrip.effects.EffectKind
+import de.soerface.ledstrip.effects.EffectParams
+import de.soerface.ledstrip.effects.EffectPlayer
+import de.soerface.ledstrip.effects.EffectSpace
 import de.soerface.ledstrip.map.MapGeometry
 import de.soerface.ledstrip.map.MapPainter
 import de.soerface.ledstrip.map.PaintSession
@@ -82,6 +86,20 @@ data class PaintUiState(
     val rangeStart: Int? = null,
 )
 
+/** What the map screen does: paint by touch, or play an effect in space. */
+enum class MapMode { PAINT, EFFECTS }
+
+/** Effects on the map screen. */
+data class EffectsUiState(
+    val mode: MapMode = MapMode.PAINT,
+    val kind: EffectKind = EffectKind.SWEEP,
+    /** Parameters per effect, for those the user changed. */
+    val params: Map<EffectKind, EffectParams> = emptyMap(),
+) {
+    /** Parameters of the selected effect. */
+    val current: EffectParams get() = params[kind] ?: kind.defaults
+}
+
 /** The colour row of the map screen. */
 object Palette {
     const val WARM_WHITE = 0xFFB060
@@ -119,17 +137,23 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Painting on the map of the connected device; null without a map. */
     private var paintSession: PaintSession? = null
-    private val paintSource = MutableStateFlow<PaintSession?>(null)
+    /** Effects on the map of the connected device; null without a map. */
+    private var effectPlayer: EffectPlayer? = null
+    /** What the map shows: the painted state or the effect. */
+    private val displaySource = MutableStateFlow<StateFlow<IntArray>?>(null)
+
+    private val _effects = MutableStateFlow(EffectsUiState())
+    val effects: StateFlow<EffectsUiState> = _effects.asStateFlow()
     private var saveJob: Job? = null
 
     /** The geometry of the current map (for hit-testing in the UI); null without a map. */
     val geometry: StateFlow<MapGeometry?> get() = _geometry
     private val _geometry = MutableStateFlow<MapGeometry?>(null)
 
-    /** Colours of the painted state (with the light trail) to draw on the map; null without a map. */
+    /** Colours to draw on the map: the painted state (with the light trail) or the effect; null without a map. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val mapColors: StateFlow<IntArray?> = paintSource
-        .flatMapLatest { it?.display ?: flowOf(null) }
+    val mapColors: StateFlow<IntArray?> = displaySource
+        .flatMapLatest { it ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
@@ -193,8 +217,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 _state.update { it.copy(loading = false, session = session, pattern = null, ledMap = map, mapPhoto = photo) }
                 saved?.let { restoreSettings(it) }
                 setupPainting(map, saved?.colors?.toIntArray())
-                // show the painted state again, so the strip looks as it was left (if anything is lit)
-                if (saved != null && saved.colors.any { it != 0 }) paintSession?.start()
+                // show the painted state or the effect again, so the strip looks as it was left
+                if (_effects.value.mode == MapMode.EFFECTS) startEffects()
+                else if (saved != null && saved.colors.any { it != 0 }) paintSession?.start()
             } catch (e: Exception) {
                 d?.close()
                 _state.update { it.copy(loading = false, session = null, error = e.message ?: e.toString()) }
@@ -213,6 +238,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         device = null
         previewSource.value = null
         _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null) }
+        _effects.value = EffectsUiState()
     }
 
     /** The simulated device in demo mode (for the virtual camera), else null. */
@@ -224,6 +250,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun beginCalibration(): LedOutput? {
         paintSession?.stop()
+        effectPlayer?.stop()
         patternJob?.cancel()
         patternJob = null
         _state.update { it.copy(pattern = null) }
@@ -232,6 +259,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Shows the painted state again if anything is painted, else stops streaming (WLED resumes its own effect). */
     fun endCalibration() {
+        if (_effects.value.mode == MapMode.EFFECTS && effectPlayer != null) {
+            startEffects()
+            return
+        }
         val session = paintSession
         if (session != null && session.painter.painted().any { it != 0 }) session.start() else output?.release()
     }
@@ -262,11 +293,14 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun setupPainting(map: LedMap?, colors: IntArray?) {
         paintSession?.stop()
+        val wasPlaying = effectPlayer?.playing == true
+        effectPlayer?.stop()
         _paint.update { it.copy(rangeStart = null) }
         val out = output
         if (map == null || out == null || map.ledCount != out.ledCount) {
             paintSession = null
-            paintSource.value = null
+            effectPlayer = null
+            displaySource.value = null
             _geometry.value = null
             return
         }
@@ -274,11 +308,39 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val session = PaintSession(MapPainter(geometry, colors), out, viewModelScope)
         session.brightness = _paint.value.brightness
         paintSession = session
+        val e = _effects.value
+        effectPlayer = EffectPlayer(EffectSpace.of(geometry), out, viewModelScope).apply {
+            effect = e.kind.create()
+            params = e.current
+            brightness = _paint.value.brightness
+        }
         _geometry.value = geometry
-        paintSource.value = session
+        updateDisplaySource()
+        if (wasPlaying) effectPlayer?.start()
+    }
+
+    private fun updateDisplaySource() {
+        displaySource.value = if (_effects.value.mode == MapMode.EFFECTS) effectPlayer?.display else paintSession?.display
+    }
+
+    private fun stopPattern() {
+        if (patternJob != null || _state.value.pattern != null) {
+            patternJob?.cancel()
+            patternJob = null
+            _state.update { it.copy(pattern = null) }
+        }
     }
 
     private fun restoreSettings(saved: SavedPaint) {
+        _effects.update {
+            EffectsUiState(
+                mode = MapMode.entries.firstOrNull { m -> m.name == saved.mode } ?: MapMode.PAINT,
+                kind = EffectKind.entries.firstOrNull { k -> k.name == saved.effect } ?: it.kind,
+                params = saved.effectParams.mapNotNull { (k, v) ->
+                    EffectKind.entries.firstOrNull { e -> e.name == k }?.let { e -> e to v }
+                }.toMap(),
+            )
+        }
         _paint.update {
             it.copy(
                 tool = saved.tool?.let { t -> PaintTool.entries.firstOrNull { e -> e.name == t } } ?: it.tool,
@@ -294,10 +356,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** A paint action happened: stop a test pattern, send, and save soon. */
     private inline fun painting(action: (MapPainter) -> Unit) {
         val session = paintSession ?: return
-        if (patternJob != null || _state.value.pattern != null) {
-            patternJob?.cancel()
-            patternJob = null
-            _state.update { it.copy(pattern = null) }
+        stopPattern()
+        if (_effects.value.mode != MapMode.PAINT) {
+            effectPlayer?.stop()
+            _effects.update { it.copy(mode = MapMode.PAINT) }
+            updateDisplaySource()
         }
         action(session.painter)
         session.start()
@@ -323,6 +386,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun setBrightness(brightness: Float) {
         _paint.update { it.copy(brightness = brightness) }
         paintSession?.brightness = brightness
+        effectPlayer?.brightness = brightness
         scheduleSave()
     }
 
@@ -345,11 +409,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** Light: the finger moved (or rests, if equal) from (x0, y0) to (x1, y1). Nothing is saved. */
     fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) {
         val session = paintSession ?: return
-        if (_state.value.pattern != null) {
-            patternJob?.cancel()
-            patternJob = null
-            _state.update { it.copy(pattern = null) }
-        }
+        stopPattern()
         session.lightMove(x0, y0, x1, y1, radius, _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
     }
 
@@ -361,8 +421,84 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearAll() = painting { it.clearAll() }
 
-    /** Stops a running test pattern and shows the painted state again. */
-    fun showPainting() = painting { }
+    /** Stops a running test pattern and shows the painted state or the effect again. */
+    fun resumeMap() {
+        if (_effects.value.mode == MapMode.EFFECTS) startEffects() else painting { }
+    }
+
+    // ---- effects ----
+
+    /** Switches between painting and effects. Back to painting shows the painted state again. */
+    fun setMode(mode: MapMode) {
+        if (_effects.value.mode == mode) return
+        _effects.update { it.copy(mode = mode) }
+        if (mode == MapMode.EFFECTS) {
+            startEffects()
+        } else {
+            effectPlayer?.stop()
+            stopPattern()
+            updateDisplaySource()
+            val session = paintSession
+            if (session != null && session.painter.painted().any { it != 0 }) session.start() else output?.release()
+        }
+        scheduleSave()
+    }
+
+    private fun startEffects() {
+        val player = effectPlayer ?: return
+        stopPattern()
+        paintSession?.stop()
+        updateDisplaySource()
+        player.start()
+    }
+
+    fun setEffect(kind: EffectKind) {
+        _effects.update { it.copy(kind = kind) }
+        effectPlayer?.let {
+            it.effect = kind.create()
+            it.params = _effects.value.current
+        }
+        if (_effects.value.mode == MapMode.EFFECTS && effectPlayer?.playing != true) startEffects()
+        scheduleSave()
+    }
+
+    /** Changes the selected effect's parameters. */
+    fun updateEffect(change: (EffectParams) -> EffectParams) {
+        _effects.update { it.copy(params = it.params + (it.kind to change(it.current))) }
+        effectPlayer?.params = _effects.value.current
+        scheduleSave()
+    }
+
+    /** Resets the selected effect's parameters to its defaults. */
+    fun resetEffect() = updateEffect { _effects.value.kind.defaults }
+
+    /** A tap on the map (map coordinates) in effects mode: moves the origin and fires a ripple there. */
+    fun effectTap(x: Float, y: Float) {
+        val player = effectPlayer ?: return
+        val u = player.space.toEffectX(x)
+        val v = player.space.toEffectY(y)
+        if (_effects.value.kind.usesOrigin) updateEffect { it.copy(originX = u, originY = v) }
+        if (!player.playing) startEffects()
+        player.tap(u, v)
+    }
+
+    /**
+     * A drag on the map in effects mode from (x0, y0) to (x1, y1), map coordinates: sets the
+     * direction (along the drag) or moves the origin, depending on the effect.
+     */
+    fun effectDrag(x0: Float, y0: Float, x1: Float, y1: Float, minLength: Float) {
+        val player = effectPlayer ?: return
+        val kind = _effects.value.kind
+        if (kind.usesDirection) {
+            val dx = x1 - x0
+            val dy = y1 - y0
+            if (dx * dx + dy * dy < minLength * minLength) return
+            val deg = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
+            updateEffect { it.copy(angle = (deg + 360f) % 360f) }
+        } else if (kind.usesOrigin) {
+            updateEffect { it.copy(originX = player.space.toEffectX(x1), originY = player.space.toEffectY(y1)) }
+        }
+    }
 
     private fun scheduleSave() {
         saveJob?.cancel()
@@ -378,6 +514,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val key = _state.value.session?.mapKey ?: return
         val painter = paintSession?.painter ?: return
         val p = _paint.value
+        val e = _effects.value
         val saved = SavedPaint(
             colors = painter.painted().toList(),
             brightness = p.brightness,
@@ -386,6 +523,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             hue = p.hue,
             customSelected = p.customSelected,
             showPhoto = p.showPhoto,
+            mode = e.mode.name,
+            effect = e.kind.name,
+            effectParams = e.params.mapKeys { it.key.name },
         )
         ioScope.launch {
             try {
@@ -415,9 +555,16 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun setPattern(pattern: TestPattern?) {
         val out = output ?: return
         paintSession?.stop()
+        effectPlayer?.stop()
         patternJob?.cancel()
         _state.update { it.copy(pattern = pattern) }
         if (pattern == null) {
+            // handed back to WLED: nothing of ours runs, so the map shows the painting again
+            if (_effects.value.mode == MapMode.EFFECTS) {
+                _effects.update { it.copy(mode = MapMode.PAINT) }
+                updateDisplaySource()
+                scheduleSave()
+            }
             out.release()
             return
         }

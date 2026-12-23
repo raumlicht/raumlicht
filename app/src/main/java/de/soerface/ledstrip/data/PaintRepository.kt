@@ -1,13 +1,14 @@
 package de.soerface.ledstrip.data
 
 import android.content.Context
+import de.soerface.ledstrip.effects.EffectParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 
-/** What the user painted on a device's map, and the map screen's settings. */
+/** What the user painted on a device's map, the map screen's settings and its effects. */
 @Serializable
 data class SavedPaint(
     /** `0xRRGGBB` per LED, 0 = off. */
@@ -18,6 +19,12 @@ data class SavedPaint(
     val hue: Float? = null,
     val customSelected: Boolean = false,
     val showPhoto: Boolean = true,
+    /** "PAINT" or "EFFECTS". */
+    val mode: String? = null,
+    /** Name of the selected effect kind. */
+    val effect: String? = null,
+    /** Parameters per effect kind name. */
+    val effectParams: Map<String, EffectParams> = emptyMap(),
 )
 
 /** Painted states, one JSON file per device (same keys as [LedMapRepository]). */
