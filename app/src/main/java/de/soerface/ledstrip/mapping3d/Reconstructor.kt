@@ -147,14 +147,14 @@ fun issueSummary(issues: List<LedIssue>): List<String> {
  * the image) to an LED at least 3 indices away: the strip overlaps itself in this view (a rolled
  * up reel, a dense bundle). 0 with fewer than 10 detections.
  */
-fun crowdedFraction(detections: List<Detection>, factor: Double = 0.5): Double {
+fun crowdedFraction(detections: List<Detection>, factor: Double = 0.5, strips: StripBreaks = StripBreaks.NONE): Double {
     if (detections.size < 10) return 0.0
     val byIndex = detections.associateBy { it.index }
-    val steps = detections.mapNotNull { d -> byIndex[d.index + 1]?.let { kotlin.math.hypot(it.x - d.x, it.y - d.y) } }.sorted()
+    val steps = detections.mapNotNull { d -> byIndex[d.index + 1]?.takeIf { strips.adjacent(d.index) }?.let { kotlin.math.hypot(it.x - d.x, it.y - d.y) } }.sorted()
     if (steps.size < 5) return 0.0
     val limit = factor * steps[steps.size / 2]
     val crowded = detections.count { d ->
-        detections.any { o -> abs(o.index - d.index) >= 3 && kotlin.math.hypot(o.x - d.x, o.y - d.y) < limit }
+        detections.any { o -> (abs(o.index - d.index) >= 3 || !strips.same(o.index, d.index)) && kotlin.math.hypot(o.x - d.x, o.y - d.y) < limit }
     }
     return crowded.toDouble() / detections.size
 }
@@ -165,14 +165,14 @@ fun crowdedFraction(detections: List<Detection>, factor: Double = 0.5): Double {
  * ±1, ±2) lies within [factor] median neighbour steps was most likely decoded wrong (a missed or
  * corrupted bit). Only LEDs with at least one detected neighbour count.
  */
-fun misfitIndices(detections: List<Detection>, factor: Double = 4.0): Int {
+fun misfitIndices(detections: List<Detection>, factor: Double = 4.0, strips: StripBreaks = StripBreaks.NONE): Int {
     if (detections.size < 5) return 0
     val byIndex = detections.associateBy { it.index }
-    val steps = detections.mapNotNull { d -> byIndex[d.index + 1]?.let { kotlin.math.hypot(it.x - d.x, it.y - d.y) } }.sorted()
+    val steps = detections.mapNotNull { d -> byIndex[d.index + 1]?.takeIf { strips.adjacent(d.index) }?.let { kotlin.math.hypot(it.x - d.x, it.y - d.y) } }.sorted()
     if (steps.size < 3) return 0
     val limit = factor * steps[steps.size / 2] + 3.0
     return detections.count { d ->
-        val near = listOf(-2, -1, 1, 2).mapNotNull { byIndex[d.index + it] }
+        val near = listOf(-2, -1, 1, 2).mapNotNull { byIndex[d.index + it]?.takeIf { o -> strips.same(o.index, d.index) } }
         near.isNotEmpty() && near.none { o -> kotlin.math.hypot(o.x - d.x, o.y - d.y) <= limit * abs(o.index - d.index) }
     }
 }
@@ -258,8 +258,10 @@ class Reconstructor(
     val ledCount: Int,
     val spacingM: Double = 1.0 / 30,
     val config: ReconstructionConfig = ReconstructionConfig(),
+    /** Several strips (a room): LEDs across a boundary are not neighbours (spacing, interpolation). */
+    val strips: StripBreaks = StripBreaks.NONE,
 ) {
-    private class View(val obs: ViewObservation) {
+    private inner class View(val obs: ViewObservation) {
         val det: Map<Int, Detection> = obs.detections.associateBy { it.index }
         val levelling: Mat3? = obs.gravityCam?.let { Geometry3D.levelling(it) }
         val tilt = obs.gravityCam?.let { Geometry3D.tangentBasis(it) }
@@ -272,7 +274,7 @@ class Reconstructor(
         var rms: Double? = null
         /** Robust residual scale of its detections, px per axis. */
         var sigma: Double = 1.0
-        val crowded = crowdedFraction(obs.detections)
+        val crowded = crowdedFraction(obs.detections, strips = strips)
 
         fun uses(i: Int) = linked && i in det && i !in outliers
     }
@@ -284,7 +286,7 @@ class Reconstructor(
     private var refHeading = 0.0
     private var reference: View? = null
     private var focal = 1.0
-    private val bundle = BundleAdjuster(config.bundle, spacingM)
+    private val bundle = BundleAdjuster(config.bundle, spacingM, strips)
 
     /** Time spent in bundle adjustment during the last [addView], ms (diagnostics). */
     var lastBundleMillis = 0.0
@@ -406,7 +408,7 @@ class Reconstructor(
             return
         }
         // scale from the strip spacing
-        val dists = rp.points.keys.filter { it + 1 in rp.points }.map { (rp.points.getValue(it) - rp.points.getValue(it + 1)).norm }.sorted()
+        val dists = rp.points.keys.filter { it + 1 in rp.points && strips.adjacent(it) }.map { (rp.points.getValue(it) - rp.points.getValue(it + 1)).norm }.sorted()
         val scale = if (dists.isNotEmpty()) spacingM / dists[dists.size / 2] else spacingM
         va.r = va.levelling!!
         va.c = Vec3.ZERO
@@ -503,7 +505,7 @@ class Reconstructor(
             }, config.inlierPx)
             if (rp == null) continue
             if (rp.inliers.size < config.minInliers || rp.inliers.size < config.minInlierFraction * shared.size || rp.medianParallax < minPar) continue
-            val dists = rp.points.keys.filter { it + 1 in rp.points }.map { (rp.points.getValue(it) - rp.points.getValue(it + 1)).norm }.sorted()
+            val dists = rp.points.keys.filter { it + 1 in rp.points && strips.adjacent(it) }.map { (rp.points.getValue(it) - rp.points.getValue(it + 1)).norm }.sorted()
             if (dists.size < 3) continue
             val scale = spacingM / dists[dists.size / 2]
             val r = lev * Mat3.rotY(rp.theta)
@@ -556,7 +558,7 @@ class Reconstructor(
         val key = pend.map { it.obs.id } to linkedViews().map { it.obs.id }
         if (key == clusterKey) return false
         clusterKey = key
-        val sub = Reconstructor(ledCount, spacingM, config).also { it.clustersEnabled = false }
+        val sub = Reconstructor(ledCount, spacingM, config, strips).also { it.clustersEnabled = false }
         for (v in pend) sub.addView(v.obs)
         if (!sub.initialized) return false
         val subLinked = sub.views.filter { it.linked }
@@ -583,7 +585,7 @@ class Reconstructor(
         if (subLinked.size > linkedViews().size) {
             // start over from the cluster's views first; keep it if it links more
             val order = subLinked.map { it.obs } + views.map { it.obs }.filter { o -> subLinked.none { it.obs.id == o.id } }
-            val alt = Reconstructor(ledCount, spacingM, config).also { it.clustersEnabled = false }
+            val alt = Reconstructor(ledCount, spacingM, config, strips).also { it.clustersEnabled = false }
             for (o in order) alt.addView(o)
             if (alt.views.count { it.linked } > linkedViews().size) {
                 adopt(alt, views.map { it.obs.id })
@@ -636,15 +638,27 @@ class Reconstructor(
         for (dir in listOf(-1, 1)) {
             for (k in 1..15) {
                 val j = i + dir * k
-                if (j !in 0 until ledCount) break
+                if (j !in 0 until ledCount || !strips.same(i, j)) break
                 val p = points[j] ?: continue
                 depths += (v.r * (p - v.c)).z
                 break
             }
         }
         if (depths.isNotEmpty()) return depths.average()
+        // nothing placed on this strip yet (another strip of a room): from its LED spacing in
+        // this view, as for the first view; the median depth of the other strips can be far off
+        if (!strips.isEmpty) spacingDepth(v, i)?.let { return it }
         val all = points.filterNotNull().map { (v.r * (it - v.c)).z }.filter { it > 0 }.sorted()
         return if (all.isEmpty()) 1.0 else all[all.size / 2]
+    }
+
+    /** Depth at which [v]'s detections of [i]'s strip are one spacing apart (median), null with < 3 pairs. */
+    private fun spacingDepth(v: View, i: Int): Double? {
+        val ids = v.det.keys.filter { strips.same(it, i) && it !in v.outliers }.sorted()
+        val rays = ids.associateWith { ray(v, it).let { d -> d / d.z } }
+        val dists = ids.filter { it + 1 in rays && strips.adjacent(it) }.map { (rays.getValue(it) - rays.getValue(it + 1)).norm }.sorted()
+        if (dists.size < 3) return null
+        return spacingM / dists[dists.size / 2]
     }
 
     // --- bundle adjustment ------------------------------------------------------------------
@@ -871,7 +885,7 @@ class Reconstructor(
                 rayAngleDegrees = st.rayAngleDegrees, reprojectionErrorPx = st.reprojectionErrorPx, issue = st.issue,
             )
         }
-        val pairs = (0 until ledCount - 1).filter { states[it].status == LedStatus.LOCATED && states[it + 1].status == LedStatus.LOCATED }
+        val pairs = (0 until ledCount - 1).filter { strips.adjacent(it) && states[it].status == LedStatus.LOCATED && states[it + 1].status == LedStatus.LOCATED }
         val ratio = if (pairs.isEmpty()) Double.NaN else pairs.sumOf { (pos[it]!! - pos[it + 1]!!).norm } / (pairs.size * spacingM)
         val poses = linked.map { v ->
             ViewPose(v.obs.id, v.c - origin, Quaternion.fromMatrix(v.r.transposed()), v.rms ?: Double.NaN, v.det.size - v.outliers.size)
@@ -893,26 +907,31 @@ class Reconstructor(
         val r = v.levelling ?: Mat3.fromRows(Vec3(1.0, 0.0, 0.0), Vec3(0.0, -1.0, 0.0), Vec3(0.0, 0.0, -1.0))
         val ids = v.det.keys.sorted()
         val rays = ids.associateWith { ray(v, it).let { d -> d / d.z } }
-        val dists = ids.filter { it + 1 in rays }.map { (rays.getValue(it) - rays.getValue(it + 1)).norm }.sorted()
+        val dists = ids.filter { it + 1 in rays && strips.adjacent(it) }.map { (rays.getValue(it) - rays.getValue(it + 1)).norm }.sorted()
         val depth = if (dists.isEmpty()) 1.0 else spacingM / dists[dists.size / 2]
         for (i in ids) out[i] = r.tMul(rays.getValue(i) * depth)
     }
 
     private fun distanceToLocated(states: List<LedState>, i: Int): Int {
         var best = ledCount
-        for (j in 0 until ledCount) if (states[j].status == LedStatus.LOCATED) best = min(best, abs(j - i))
+        for (j in 0 until ledCount) if (states[j].status == LedStatus.LOCATED && strips.same(i, j)) best = min(best, abs(j - i))
         return best
     }
 
     private fun distanceToMeasured(measured: BooleanArray, i: Int): Int {
         var best = ledCount
-        for (j in 0 until ledCount) if (measured[j]) best = min(best, abs(j - i))
+        for (j in 0 until ledCount) if (measured[j] && strips.same(i, j)) best = min(best, abs(j - i))
         return best
     }
 
     /** Fills unmeasured LEDs: linear between measured neighbours, extrapolated a little at the ends. */
     private fun interpolate(pos: Array<Vec3?>) {
-        val known = (0 until ledCount).filter { pos[it] != null }
+        // each strip on its own; a strip with nothing measured stays at the origin
+        for (r in strips.ranges(ledCount)) interpolate(pos, r)
+    }
+
+    private fun interpolate(pos: Array<Vec3?>, range: IntRange) {
+        val known = range.filter { pos[it] != null }
         if (known.isEmpty()) return
         for (k in 0 until known.size - 1) {
             val a = known[k]
@@ -921,11 +940,11 @@ class Reconstructor(
         }
         fun extend(from: Int, step: Int) {
             val last = pos[from]!!
-            val prev = pos.getOrNull(from - step)
+            val prev = (from - step).takeIf { it in range }?.let { pos[it] }
             val dir = if (prev != null) (last - prev).normalized() else Vec3.ZERO
             var i = from + step
             var n = 1
-            while (i in 0 until ledCount) {
+            while (i in range) {
                 pos[i] = last + dir * (spacingM * min(n, config.maxExtrapolated))
                 i += step
                 n++
@@ -963,5 +982,39 @@ class Reconstructor(
             val extent = proj.max() - proj.min()
             return sqrt(max(0.0, minEig)) / extent
         }
+    }
+}
+
+/**
+ * Where new strips begin in a room's LED index (several devices): consecutive indices across a
+ * boundary are not neighbours on a strip.
+ */
+class StripBreaks(breaks: Collection<Int>) {
+    private val sorted = breaks.filter { it > 0 }.toSortedSet().toIntArray()
+
+    val isEmpty: Boolean get() = sorted.isEmpty()
+
+    /** Strip number of LED [i]. */
+    fun stripOf(i: Int): Int {
+        var k = java.util.Arrays.binarySearch(sorted, i)
+        if (k < 0) k = -k - 1 else k += 1
+        return k
+    }
+
+    fun same(i: Int, j: Int): Boolean = sorted.isEmpty() || stripOf(i) == stripOf(j)
+
+    /** LED [i] and [i] + 1 are neighbours on one strip. */
+    fun adjacent(i: Int): Boolean = sorted.isEmpty() || java.util.Arrays.binarySearch(sorted, i + 1) < 0
+
+    /** The strips as index ranges of 0 until [ledCount]. */
+    fun ranges(ledCount: Int): List<IntRange> {
+        val starts = listOf(0) + sorted.filter { it < ledCount }
+        return starts.mapIndexed { k, a -> a until (starts.getOrNull(k + 1) ?: ledCount) }.filter { !it.isEmpty() }
+    }
+
+    override fun toString(): String = "StripBreaks(${sorted.toList()})"
+
+    companion object {
+        val NONE = StripBreaks(emptyList())
     }
 }

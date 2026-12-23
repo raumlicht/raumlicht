@@ -108,7 +108,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
     val sim = if (session.demo) deviceViewModel.simulatedScene else null
     LaunchedEffect(output) {
         val out = output ?: return@LaunchedEffect
-        vm.setup(out, sim, deviceViewModel.loadSaved3D(), deviceViewModel::linkMonitor, deviceViewModel::streamInfo)
+        vm.setup(out, sim, deviceViewModel.loadSaved3D(), deviceViewModel::linkMonitor, deviceViewModel::streamInfo, session.addressing.breaks.sorted())
     }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val walk by vm.walkState.collectAsStateWithLifecycle()

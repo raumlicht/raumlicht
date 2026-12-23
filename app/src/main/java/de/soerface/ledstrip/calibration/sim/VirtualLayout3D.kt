@@ -64,6 +64,23 @@ class VirtualLayout3D(
     companion object {
         const val MAX_EMISSION_DEGREES = 80.0
 
+        /**
+         * Several strips in one room: [parts] moved by their offsets (cm), in LED order (the
+         * room's devices one after the other). Their cores all occlude.
+         */
+        fun combine(parts: List<Pair<VirtualLayout3D, Vec3>>): VirtualLayout3D {
+            require(parts.isNotEmpty())
+            val sdfs = parts.mapNotNull { (l, o) -> l.coreSdf?.let { f -> { q: Vec3 -> f(q - o) } } }
+            return VirtualLayout3D(
+                parts.first().first.shape,
+                parts.flatMap { (l, o) -> l.positions.map { it + o } },
+                parts.flatMap { it.first.normals },
+                parts.first().first.spacingCm,
+                if (sdfs.isEmpty()) null else { q -> sdfs.minOf { it(q) } },
+                parts.maxOf { it.first.coreRadius },
+            )
+        }
+
         fun create(shape: Layout3DShape, ledCount: Int = 150, spacingCm: Double = 100.0 / 30): VirtualLayout3D {
             val length = (ledCount - 1) * spacingCm
             return when (shape) {

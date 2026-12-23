@@ -41,6 +41,8 @@ data class BundleConfig(
 internal class BundleAdjuster(
     private val config: BundleConfig,
     private val spacing: Double,
+    /** Several strips: no spacing or smoothness term across a boundary. */
+    private val strips: StripBreaks = StripBreaks.NONE,
 ) {
     class Camera(
         var r: Mat3,
@@ -152,12 +154,12 @@ internal class BundleAdjuster(
         val ss = config.spacingSigma * spacing
         val sm = config.smoothSigma * spacing
         for (i in 0 until points.size - 1) {
-            if (ledIndex[i + 1] != ledIndex[i] + 1) continue
+            if (ledIndex[i + 1] != ledIndex[i] + 1 || !strips.adjacent(ledIndex[i])) continue
             val r = ((points[i] - points[i + 1]).norm - spacing) / ss
             cost += r * r
         }
         for (i in 1 until points.size - 1) {
-            if (ledIndex[i - 1] != ledIndex[i] - 1 || ledIndex[i + 1] != ledIndex[i] + 1) continue
+            if (ledIndex[i - 1] != ledIndex[i] - 1 || ledIndex[i + 1] != ledIndex[i] + 1 || !strips.adjacent(ledIndex[i - 1]) || !strips.adjacent(ledIndex[i])) continue
             val d = (points[i - 1] - points[i] * 2.0 + points[i + 1]) / sm
             cost += d dot d
         }
@@ -269,7 +271,7 @@ internal class BundleAdjuster(
         // spacing
         val ss = config.spacingSigma * spacing
         for (i in 0 until points.size - 1) {
-            if (ledIndex[i + 1] != ledIndex[i] + 1) continue
+            if (ledIndex[i + 1] != ledIndex[i] + 1 || !strips.adjacent(ledIndex[i])) continue
             val d = points[i] - points[i + 1]
             val len = d.norm
             if (len < 1e-12) continue
@@ -292,7 +294,7 @@ internal class BundleAdjuster(
         val w2 = 1 / (sm * sm)
         val coef = doubleArrayOf(1.0, -2.0, 1.0)
         for (i in 1 until points.size - 1) {
-            if (ledIndex[i - 1] != ledIndex[i] - 1 || ledIndex[i + 1] != ledIndex[i] + 1) continue
+            if (ledIndex[i - 1] != ledIndex[i] - 1 || ledIndex[i + 1] != ledIndex[i] + 1 || !strips.adjacent(ledIndex[i - 1]) || !strips.adjacent(ledIndex[i])) continue
             val d = points[i - 1] - points[i] * 2.0 + points[i + 1]
             for (a in 0..2) {
                 for (s in 0..2) {

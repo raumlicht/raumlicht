@@ -20,6 +20,7 @@ import de.soerface.ledstrip.mapping3d.Quaternion
 import de.soerface.ledstrip.mapping3d.ReconstructionMessage
 import de.soerface.ledstrip.mapping3d.ReconstructionUpdate
 import de.soerface.ledstrip.mapping3d.misfitIndices
+import de.soerface.ledstrip.mapping3d.StripBreaks
 import de.soerface.ledstrip.mapping3d.Reconstructor
 import de.soerface.ledstrip.mapping3d.StatusCounts
 import de.soerface.ledstrip.mapping3d.Vec3
@@ -195,7 +196,10 @@ class WalkSession(
     private val link: StripLinkMonitor? = null,
     /** DDP send statistics for the details. */
     private val streamInfo: () -> String? = { null },
+    /** Several strips (a room): where each begins in the LED index. */
+    private val stripBreaks: List<Int> = emptyList(),
 ) {
+    private val strips = StripBreaks(stripBreaks)
     private val _state = MutableStateFlow(WalkState())
     val state: StateFlow<WalkState> = _state.asStateFlow()
 
@@ -206,7 +210,7 @@ class WalkSession(
     /** The latest live frame (the demo mode shows it as the preview). */
     val preview: StateFlow<CameraFrame?> = _preview.asStateFlow()
 
-    private val reconstructor = Reconstructor(ledCount, spacingM)
+    private val reconstructor = Reconstructor(ledCount, spacingM, strips = strips)
     private val observations = ArrayList<ViewObservation>()
     private val orientations = HashMap<Int, Mat3>()
     private var nextId = 0
@@ -476,7 +480,7 @@ class WalkSession(
         while (true) {
             val orientation = sensors.orientation()
             val start = clock()
-            val runner = CalibrationRunner(output, camera, config.decoder.copy(colorPatterns = colorPatterns), clock, sensors.motion.takeIf { it.available }, config.motion, link)
+            val runner = CalibrationRunner(output, camera, config.decoder.copy(colorPatterns = colorPatterns, stripBreaks = stripBreaks, waitForSlowestDevice = stripBreaks.isNotEmpty()), clock, sensors.motion.takeIf { it.available }, config.motion, link)
             runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
             _state.update { it.copy(captureTotal = runner.totalFrames) }
             val linkJob = link?.let { l -> scope.launch { l.run() } }
@@ -564,7 +568,7 @@ class WalkSession(
             applyUpdate(update, showMessages = true)
             refreshGuide()
             movedSinceCapture = false
-            val misfits = misfitIndices(obs.detections)
+            val misfits = misfitIndices(obs.detections, strips = strips)
             finishCapture(error = null, details = details(runner, decodeMs, update) + "\nView ${id + 1}: ${obs.detections.size} LEDs found, " +
                 "$misfits far from their strip neighbours (likely decoded wrong)" +
                 (if (gravity == null) ", no gravity" else "") + (if (orientation == null) ", no rotation sensor" else ""))

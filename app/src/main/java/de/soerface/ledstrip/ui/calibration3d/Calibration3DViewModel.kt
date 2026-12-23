@@ -105,6 +105,7 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
     /** Starts the walk once per screen (later calls are ignored), continuing [saved] views if given. */
     /** Creates a monitor of whether the device follows the stream, per capture. */
     private var linkFactory: () -> StripLinkMonitor? = { null }
+    private var stripBreaks: List<Int> = emptyList()
     private var streamInfo: () -> String? = { null }
 
     fun setup(
@@ -113,7 +114,9 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         saved: Saved3D?,
         linkFactory: () -> StripLinkMonitor? = { null },
         streamInfo: () -> String? = { null },
+        stripBreaks: List<Int> = emptyList(),
     ) {
+        this.stripBreaks = stripBreaks
         this.linkFactory = linkFactory
         this.streamInfo = streamInfo
         _session.value?.let { s ->
@@ -152,8 +155,8 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         val out = output ?: return
         val w = walk
         val link = linkFactory()
-        val session = if (w != null) WalkSession(ledCount, out, w, w, viewModelScope, link = link, streamInfo = streamInfo)
-        else WalkSession(ledCount, out, PhoneCamera(), PhoneSensors(), viewModelScope, link = link, streamInfo = streamInfo)
+        val session = if (w != null) WalkSession(ledCount, out, w, w, viewModelScope, link = link, streamInfo = streamInfo, stripBreaks = stripBreaks)
+        else WalkSession(ledCount, out, PhoneCamera(), PhoneSensors(), viewModelScope, link = link, streamInfo = streamInfo, stripBreaks = stripBreaks)
         session.colorPatterns = _ui.value.colorPatterns
         _session.value = session
         _ui.update { it.copy(screen = Screen3D.WALK, result = null, restored = restore.size) }

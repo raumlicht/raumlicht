@@ -7,6 +7,7 @@ import de.soerface.ledstrip.mapping3d.Vec3
 import de.soerface.ledstrip.wled.sim.LayoutShape
 import de.soerface.ledstrip.wled.sim.VirtualLayout
 import java.util.Random
+import kotlin.math.abs
 import kotlin.math.cos
 
 /**
@@ -70,7 +71,10 @@ class VirtualCamera3D(
             val c = pose.toCamera(p)
             val px = intrinsics.project(c)
             val facing = layout.facing(i, pose.position)
-            val inside = px != null && px.first in 3.0..(intrinsics.width - 4.0) && px.second in 3.0..(intrinsics.height - 4.0)
+            // the distortion polynomial folds points far outside the field of view back into the
+            // frame (k2 < 0): a real lens does not see them, so the pinhole position must be near too
+            val near = c.z > 0 && abs(c.x / c.z * intrinsics.fx) < intrinsics.width && abs(c.y / c.z * intrinsics.fy) < intrinsics.height
+            val inside = near && px != null && px.first in 3.0..(intrinsics.width - 4.0) && px.second in 3.0..(intrinsics.height - 4.0)
             if (px != null && inside && facing >= minCos) vis += i
             gains += (0.35 + 0.65 * facing.coerceAtLeast(0.0)).toFloat()
             if (px == null) (-1000f to -1000f) else (px.first.toFloat() to px.second.toFloat())
