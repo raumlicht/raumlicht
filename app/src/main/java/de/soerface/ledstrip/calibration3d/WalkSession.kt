@@ -79,8 +79,13 @@ interface WalkSensors {
 }
 
 data class WalkConfig(
-    /** 3D views see only part of the strip: accept a view with a few LEDs (every view counts). */
-    val decoder: CalibrationConfig = CalibrationConfig(minFoundFraction = 0.03f),
+    /**
+     * 3D views see only part of the strip: accept a view with a few LEDs (every view counts).
+     * The fast sequence plus every 3rd LED in 3 frames (14 frames): without them the LED
+     * centres of a dense view are biased by their neighbours' light (in the simulation the
+     * focal length came out ~2 % off; reprojection 0.12 instead of 0.03 px).
+     */
+    val decoder: CalibrationConfig = CalibrationConfig(minFoundFraction = 0.03f, refineEvery = 3),
     /** Hand-held 3D views: wait longer for a steady moment before giving up on a frame. */
     val motion: MotionConfig = MotionConfig(maxRetakeMillis = 6_000),
     /** A capture stopped by shaking is started again by itself this many times. */
@@ -167,7 +172,7 @@ data class WalkState(
  * JVM tests: between captures the strip shows each LED's status ([StatusAnimation]), the live
  * preview is analysed for LEDs that still need work ([NeedyLedCounter]), and [AutoCapture]
  * starts a capture when the phone is steady at a new spot with needy LEDs in view. A capture
- * runs the normal 23-pattern [CalibrationRunner], decodes the view and adds it to the
+ * runs the normal [CalibrationRunner] sequence, decodes the view and adds it to the
  * [Reconstructor] (on its own single thread); the camera keeps running throughout.
  *
  * [start] launches the loops in [scope]; [stop] ends them (the output is left as it is).

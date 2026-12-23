@@ -166,7 +166,8 @@ class WalkSessionTest {
         s.stop()
         assertTrue("capture was not queued", queued)
         val cfg = s.config.decoder
-        val patterns = CalibrationPatterns(150, cfg.ledLevel, cfg.refineEvery).let { p -> p.steps.map { p.frame(it) }.toSet() }
+        val sequence = CalibrationPatterns(150, cfg)
+        val patterns = sequence.let { p -> p.steps.map { p.frame(it) }.toSet() }
         val shown = synchronized(rec!!.shown) { rec!!.shown.toList() }
         // within each capture: from its first pattern to its last, nothing else
         var inCapture = false
@@ -192,7 +193,7 @@ class WalkSessionTest {
         check()
         val captures = shown.count { it.first in patterns }
         println("frames shown ${shown.size}, pattern frames $captures, foreign frames during captures ${bad.size}")
-        assertTrue("$captures", captures >= 4 * 23)
+        assertTrue("$captures", captures >= 4 * sequence.steps.size)
         assertTrue("foreign frames at ${bad.take(10)}", bad.isEmpty())
     }
 

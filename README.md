@@ -41,7 +41,9 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   sparse refinement frames (every 4th LED in 4 frames), above 35 % also each bit's inverse (the
   "robust" sequence of up to 0.1.47, 23 frames; `CalibrationConfig.robust()`). Measured in the
   simulation the sparse frames improve the mean error by only ~0.05-0.2 px unless the LEDs bloom,
-  so the fast sequence leaves them out. Fast against robust through the whole runner, all four
+  so the 2D sequence leaves them out. The 3D walk adds every 3rd LED in 3 frames (14 frames):
+  in its dense views the LED centres are otherwise pulled by their neighbours' light (simulated
+  reconstruction: reprojection 0.12 instead of 0.03 px, focal length ~2 % off). Fast against robust through the whole runner, all four
   layouts (`CaptureModeComparisonTest`; time = simulated capture, 30 fps camera, 75 ms latency):
 
   | condition | mode | found % (min) | mean err px | max err px | wrong | frames | time s |

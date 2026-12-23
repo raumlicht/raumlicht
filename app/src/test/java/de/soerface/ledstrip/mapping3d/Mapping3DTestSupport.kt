@@ -30,7 +30,7 @@ data class Accuracy3D(
 
 object Mapping3DTestSupport {
     /** For 3D views: most angles see only part of the strip, so accept a view with few LEDs. */
-    val DECODER = CalibrationConfig(minFoundFraction = 0.05f)
+    val DECODER = CalibrationConfig(minFoundFraction = 0.05f, refineEvery = 3)
 
     /** A portrait 480x640 analysis image, ~65° vertical field of view, mild barrel distortion. */
     val INTRINSICS = CameraIntrinsics(480, 640, 500.0, 500.0, 239.5, 319.5, k1 = 0.06, k2 = -0.03)
@@ -47,7 +47,7 @@ object Mapping3DTestSupport {
         detectionNoisePx: Double = 0.0,
     ): SimView {
         val cam = VirtualCamera3D(layout, pose, INTRINSICS, camera.copy(seed = seed))
-        val (captures, _) = CalibrationTestSupport.capture(cam.camera)
+        val (captures, _) = CalibrationTestSupport.capture(cam.camera, DECODER)
         val t0 = System.nanoTime()
         val result = CalibrationDecoder(layout.size, DECODER).decode(captures)
         val ms = (System.nanoTime() - t0) / 1e6
