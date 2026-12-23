@@ -23,7 +23,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the playlist running with the screen off: a foreground service (type mediaPlayback) with
+ * Keeps the playlist running with the screen off: a foreground service (type mediaPlayback, and
+ * microphone while the music reaction listens) with
  * the notification "LED Strip: playing <preset>" (Hold, Next, Stop) and a partial wake lock, so the
  * CPU keeps computing frames. The frames themselves come from the ViewModel (see
  * [PlaybackBridge]); its output keeps the Wi-Fi lock and the DDP keep-alive. The service stops
@@ -56,10 +57,7 @@ class PlaybackService : Service() {
         }
         val status = PlaybackBridge.status.value
         // in the foreground first in any case (startForegroundService requires it), then maybe stop
-        ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, notification(status),
-            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
-        )
+        enterForeground(status)
         if (status == null) {
             stop()
             return START_NOT_STICKY
@@ -74,8 +72,29 @@ class PlaybackService : Service() {
                     if (s == null) stop() else getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(s))
                 }
             }
+            scope.launch {
+                // the microphone on or off: declare it (or not) as a type of the service
+                PlaybackBridge.micActive.collect { PlaybackBridge.status.value?.let { s -> enterForeground(s) } }
+            }
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * In the foreground as mediaPlayback, plus microphone while the music reaction listens
+     * (Android 11+; allowed only while the app is in the foreground, as when the user turns music
+     * on: if not, it stays mediaPlayback and the mic hears silence in the background).
+     */
+    private fun enterForeground(status: PlaybackBridge.Status?) {
+        val media = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+        val mic = Build.VERSION.SDK_INT >= 30 && PlaybackBridge.micActive.value &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(status), if (mic) media or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else media)
+        } catch (e: Exception) {
+            // not allowed now (in the background): without the microphone
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(status), media)
+        }
     }
 
     private fun stop() {
@@ -108,7 +127,8 @@ class PlaybackService : Service() {
             .setContentTitle(if (s != null) "LED Strip: playing ${s.preset}" else "LED Strip")
             .setContentText(
                 (s?.room?.takeIf { it.isNotBlank() }?.let { "Playlist in $it" } ?: "Playlist") +
-                    if (s?.held == true) " · holding this preset" else "",
+                    (if (s?.held == true) " · holding this preset" else if ((s?.bars ?: 0) > 0) " · every ${s?.bars} bars" else "") +
+                    if (PlaybackBridge.micActive.value) " · listening to the music" else "",
             )
             .setOngoing(true)
             .setOnlyAlertOnce(true)

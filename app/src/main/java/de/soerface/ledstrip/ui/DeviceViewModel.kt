@@ -11,6 +11,13 @@ import de.soerface.ledstrip.data.PaintRepository
 import de.soerface.ledstrip.data.PathRepository
 import de.soerface.ledstrip.data.PresetRepository
 import de.soerface.ledstrip.playlist.PlaybackBridge
+import de.soerface.ledstrip.data.SettingsRepository
+import de.soerface.ledstrip.effects.ModInputs
+import de.soerface.ledstrip.music.DemoAudioInput
+import de.soerface.ledstrip.music.MicAudioInput
+import de.soerface.ledstrip.music.MusicEngine
+import de.soerface.ledstrip.music.MusicReactor
+import de.soerface.ledstrip.music.MusicState
 import de.soerface.ledstrip.playlist.PlaylistRunner
 import de.soerface.ledstrip.playlist.PlaybackService
 import de.soerface.ledstrip.rooms.DemoPresets
@@ -232,8 +239,35 @@ data class PresetsUiState(
     val activePreset: String? = null,
     /** "Hold": the playlist stays on the entry playing (its time stands still) until resumed or Next. */
     val held: Boolean = false,
+    /** Switching by bars of the music: bars left of the entry playing (-1: by time). */
+    val barsLeft: Int = -1,
 ) {
     val playing: Boolean get() = playingEntry >= 0
+}
+
+/** Music reaction ("React to music"), as shown in the UI. */
+data class MusicUiState(
+    val on: Boolean = false,
+    /** The demo beat was chosen (true) or the microphone (false); null: the room's default (demo rooms: the beat). */
+    val demoChoice: Boolean? = null,
+    /** The open room is a demo room (the demo beat is offered). */
+    val demoRoom: Boolean = false,
+    /** Audio is being analysed (an effect plays with music on). */
+    val listening: Boolean = false,
+    val locked: Boolean = false,
+    val bpm: Float = 0f,
+    val level: Float = 0f,
+    val silent: Boolean = true,
+    val latencyMs: Int = (MusicReactor.DEFAULT_LATENCY * 1000).toInt(),
+    /** Sync test: a white flash on every beat instead of the effect. */
+    val flashTest: Boolean = false,
+    val error: String? = null,
+) {
+    /** The synthetic demo beat is used instead of the microphone. */
+    val demoBeat: Boolean get() = demoRoom && (demoChoice ?: true)
+
+    /** The microphone is on. */
+    val micActive: Boolean get() = listening && !demoBeat
 }
 
 /** The colour row of the map screen. */
@@ -308,6 +342,32 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var runner: PlaylistRunner? = null
     /** The playlist entries the [runner] plays (a snapshot, rebuilt when the playlist changes). */
     private var playing: List<PlaylistEntry> = emptyList()
+    /** Bars of music the playlist entry has played (switching by bars). */
+    private var barsInEntry = 0
+
+    private val settings = SettingsRepository(application)
+    private val _music = MutableStateFlow(MusicUiState())
+    /** Music reaction. */
+    val music: StateFlow<MusicUiState> = _music.asStateFlow()
+    private var engine: MusicEngine? = null
+    /** The engine runs the demo beat (true) or the microphone. */
+    private var engineDemo = false
+    private val musicSnap = MusicState()
+    private val reactor = MusicReactor().apply { onBar = { onMusicBar() } }
+
+    init {
+        viewModelScope.launch {
+            settings.musicLatencyMs.first()?.let { ms -> _music.update { it.copy(latencyMs = ms) } }
+            reactor.latency = _music.value.latencyMs / 1000.0
+        }
+        // starts and stops the audio as needed (music on and an effect playing), and shows what it hears
+        viewModelScope.launch {
+            while (isActive) {
+                updateMusic()
+                delay(250)
+            }
+        }
+    }
 
     init {
         PlaybackBridge.controls = object : PlaybackBridge.Controls {
@@ -780,6 +840,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             effect = _effects.value.kind.create()
             params = _effects.value.current
             brightness = _paint.value.brightness
+            live = ::musicInputs
+            flashTest = _music.value.flashTest
         }
         updatePathEffect()
         _geometry.value = geometry
@@ -1472,6 +1534,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         playlistJob = viewModelScope.launch {
             while (isActive) {
                 delay(250)
+                // switching by bars while the music has a beat, else by time
+                if (r.paused != (_presets.value.held || barsLive())) syncPause()
                 val i = r.update(nowSeconds())
                 if (i >= 0) playEntry(i, _presets.value.saved.playlist.fadeSeconds)
             }
@@ -1485,10 +1549,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         var k = i
         repeat(playing.size) {
             if (showPreset(playing[k].presetId, fade)) {
+                barsInEntry = 0
                 val e = playing[k]
                 val index = _presets.value.saved.playlist.entries.indexOf(e)
                 val ends = SystemClock.elapsedRealtime() + (r.remaining(nowSeconds()) * 1000).toLong()
-                _presets.update { it.copy(playingEntry = index.coerceAtLeast(0), entryEndsAt = ends) }
+                val bars = if (barsLive()) _presets.value.saved.playlist.bars else -1
+                _presets.update { it.copy(playingEntry = index.coerceAtLeast(0), entryEndsAt = ends, barsLeft = bars) }
                 publishPlayback()
                 return true
             }
@@ -1518,8 +1584,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private fun syncPause() {
         val r = runner ?: return
         val now = nowSeconds()
-        if (_presets.value.held) r.pause(now) else r.resume(now)
-        _presets.update { it.copy(entryEndsAt = SystemClock.elapsedRealtime() + (r.remaining(now) * 1000).toLong()) }
+        val bars = barsLive()
+        if (_presets.value.held || bars) r.pause(now) else r.resume(now)
+        val left = if (bars) (_presets.value.saved.playlist.bars - barsInEntry).coerceAtLeast(1) else -1
+        _presets.update { it.copy(entryEndsAt = SystemClock.elapsedRealtime() + (r.remaining(now) * 1000).toLong(), barsLeft = left) }
         publishPlayback()
     }
 
@@ -1528,7 +1596,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         playlistJob = null
         runner = null
         playing = emptyList()
-        if (_presets.value.playing || _presets.value.held) _presets.update { it.copy(playingEntry = -1, entryEndsAt = 0, held = false) }
+        if (_presets.value.playing || _presets.value.held) _presets.update { it.copy(playingEntry = -1, entryEndsAt = 0, held = false, barsLeft = -1) }
         PlaybackBridge.status.value = null
     }
 
@@ -1550,6 +1618,104 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ---- music reaction ----
+
+    /** The live inputs for the player's frame at [clockMillis] (monotonic). */
+    private fun musicInputs(clockMillis: Long): ModInputs {
+        val fresh = _music.value.on && engine?.snapshot(musicSnap) == true
+        return reactor.update(clockMillis / 1000.0, musicSnap, fresh)
+    }
+
+    /** "React to music" on or off (the UI asked for the microphone permission before). */
+    fun setMusic(on: Boolean) {
+        _music.update { it.copy(on = on, error = null) }
+        if (!on) {
+            _music.update { it.copy(flashTest = false) }
+            effectPlayer?.flashTest = false
+        }
+        updateMusic()
+    }
+
+    /** Demo rooms: the synthetic beat (true) or the microphone. */
+    fun setDemoBeat(on: Boolean) {
+        _music.update { it.copy(demoChoice = on) }
+        updateMusic()
+    }
+
+    fun setMusicLatency(ms: Int) {
+        val v = ms.coerceIn(0, MAX_LATENCY_MS)
+        _music.update { it.copy(latencyMs = v) }
+        reactor.latency = v / 1000.0
+        ioScope.launch { runCatching { settings.setMusicLatencyMs(v) } }
+    }
+
+    fun setFlashTest(on: Boolean) {
+        _music.update { it.copy(flashTest = on) }
+        effectPlayer?.flashTest = on
+    }
+
+    /** Runs the audio while music is on and an effect plays (else stops it: the mic is off), and shows what it hears. */
+    private fun updateMusic() {
+        val m = _music.value
+        val demoRoom = _state.value.session?.demo == true
+        if (demoRoom != m.demoRoom) _music.update { it.copy(demoRoom = demoRoom) }
+        val want = m.on && effectPlayer?.playing == true && _effects.value.mode == MapMode.EFFECTS
+        val demo = _music.value.demoBeat
+        var e = engine
+        if (e != null && (!want || engineDemo != demo || !e.running)) {
+            val failed = e.error
+            e.stop()
+            engine = null
+            e = null
+            if (failed != null) _music.update { it.copy(on = false, error = failed) }
+        }
+        if (e == null && want && _music.value.on) {
+            val app = getApplication<Application>()
+            e = MusicEngine { if (demo) DemoAudioInput() else MicAudioInput(app) }
+            engineDemo = demo
+            engine = e
+            e.start()
+        }
+        val listening = engine != null
+        val st = musicSnap
+        _music.update {
+            it.copy(
+                listening = listening,
+                locked = listening && reactor.inputs.locked,
+                bpm = if (listening) st.bpm else 0f,
+                level = if (listening) st.level else 0f,
+                silent = !listening || st.silent,
+            )
+        }
+        val mic = _music.value.micActive
+        if (PlaybackBridge.micActive.value != mic) {
+            PlaybackBridge.micActive.value = mic
+            // the playlist's service then declares (or drops) the microphone
+            if (PlaybackBridge.status.value != null) PlaybackService.start(getApplication())
+        }
+    }
+
+    /** Switching presets by bars: the music has a beat, music is on and the playlist has a bar count. */
+    private fun barsLive(): Boolean =
+        runner != null && _presets.value.saved.playlist.bars > 0 && _music.value.on && reactor.inputs.locked && reactor.inputs.live > 0.5f
+
+    /** A new bar of music (from the player's frame): counts it for the playlist and switches on the last. */
+    private fun onMusicBar() {
+        val r = runner ?: return
+        if (!barsLive() || _presets.value.held) return
+        barsInEntry++
+        val bars = _presets.value.saved.playlist.bars
+        if (barsInEntry >= bars) {
+            playEntry(r.next(nowSeconds()), _presets.value.saved.playlist.fadeSeconds)
+            syncPause()
+        } else {
+            _presets.update { it.copy(barsLeft = bars - barsInEntry) }
+            publishPlayback()
+        }
+    }
+
+    fun setPlaylistBars(bars: Int) = changePresets { it.copy(playlist = it.playlist.copy(bars = bars.coerceAtLeast(0))) }
+
     /** What the notification shows. */
     private fun publishPlayback() {
         val st = _presets.value
@@ -1560,6 +1726,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             preset = name,
             endsAt = st.entryEndsAt,
             held = st.held,
+            bars = if (st.barsLeft >= 0) st.saved.playlist.bars else 0,
         )
     }
 
@@ -1660,10 +1827,15 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        engine?.stop()
+        engine = null
+        PlaybackBridge.micActive.value = false
         disconnect()
     }
 
     companion object {
+        /** Largest latency offset for the music, ms. */
+        const val MAX_LATENCY_MS = 300
         const val POLL_MILLIS = 4_000L
         const val INFO_TIMEOUT_MILLIS = 4_000L
         /** Layout of each simulated strip in a demo room, by its place in the room. */

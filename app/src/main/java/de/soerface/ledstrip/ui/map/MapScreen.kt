@@ -125,6 +125,15 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
     val space by viewModel.effectSpace.collectAsStateWithLifecycle()
     val paths by viewModel.paths.collectAsStateWithLifecycle()
     val presets by viewModel.presets.collectAsStateWithLifecycle()
+    val music by viewModel.music.collectAsStateWithLifecycle()
+    val musicActions = remember(viewModel) {
+        object : MusicActions {
+            override fun setOn(on: Boolean) = viewModel.setMusic(on)
+            override fun demoBeat(on: Boolean) = viewModel.setDemoBeat(on)
+            override fun latency(ms: Int) = viewModel.setMusicLatency(ms)
+            override fun flashTest(on: Boolean) = viewModel.setFlashTest(on)
+        }
+    }
     val presetActions = remember(viewModel) {
         object : PresetActions {
             override fun save(name: String?) = viewModel.savePreset(name)
@@ -139,6 +148,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
             override fun shuffle(on: Boolean) = viewModel.setShuffle(on)
             override fun crossfade(seconds: Float) = viewModel.setCrossfade(seconds)
             override fun hold() = viewModel.toggleHold()
+            override fun bars(bars: Int) = viewModel.setPlaylistBars(bars)
             override fun play(from: Int) = viewModel.playPlaylist(from)
             override fun next() = viewModel.nextInPlaylist()
             override fun stop() = viewModel.stopPlaylist()
@@ -241,6 +251,8 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         pathActions = pathActions,
         presets = presets,
         presetActions = presetActions,
+        music = music,
+        musicActions = musicActions,
     )
 }
 
@@ -292,6 +304,8 @@ fun MapScreen(
     pathActions: PathActions? = null,
     presets: de.soerface.ledstrip.ui.PresetsUiState? = null,
     presetActions: PresetActions? = null,
+    music: de.soerface.ledstrip.ui.MusicUiState? = null,
+    musicActions: MusicActions? = null,
 ) {
     val show3D = geometry3D != null && input3D != null && (paint.view3D ?: true)
     val session = state.session
@@ -482,6 +496,8 @@ fun MapScreen(
                     pathActions = pathActions,
                     presets = presets,
                     presetActions = presetActions,
+                    music = music,
+                    musicActions = musicActions,
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 return@Column

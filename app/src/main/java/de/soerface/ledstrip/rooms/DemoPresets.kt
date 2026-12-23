@@ -28,6 +28,7 @@ object DemoPresets {
             add("Nebula", EffectKind.PLASMA, EffectKind.PLASMA.defaults.copy(palette = EffectPalette.NEON))
             add("Campfire", EffectKind.FIRE, EffectKind.FIRE.defaults)
             add("Lighthouse", EffectKind.SPIN, EffectKind.SPIN.defaults)
+            add("Spectrum", EffectKind.SPECTRUM, EffectKind.SPECTRUM.defaults)
             if (path != null) add(path.name, EffectKind.PATH, EffectKind.PATH.defaults, path)
         } else {
             val mid = space.nearest2D(0.5f, 0.5f).coerceAtLeast(0)
@@ -35,6 +36,7 @@ object DemoPresets {
             add("Ocean waves", EffectKind.SWEEP, sweep.copy(waves = 4f, solid = false, palette = EffectPalette.OCEAN, size = 1f, angle = 30f))
             add("Ripples", EffectKind.RIPPLE, EffectKind.RIPPLE.defaults.copy(palette = EffectPalette.NEON, originX = space.u[mid], originY = space.v[mid]))
             add("Plasma", EffectKind.PLASMA, EffectKind.PLASMA.defaults)
+            add("Spectrum", EffectKind.SPECTRUM, EffectKind.SPECTRUM.defaults.copy(inSpace = false, angle = 0f))
             if (path != null) add(path.name, EffectKind.PATH, EffectKind.PATH.defaults, path)
         }
         val entries = listOf(0, 1, 2, 3, list.size - 1).distinct().filter { it in list.indices }.map { PlaylistEntry(list[it].id, 20f) }

@@ -27,6 +27,10 @@ internal fun EffectSpace.metres(): Float = if (metresPerUnit.isNaN() || metresPe
  * anything else counter-clockwise. Colours follow the height.
  */
 class SpinEffect : Effect {
+    override fun beatMode(params: EffectParams) = BeatMode.STEP
+
+    override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = PERIOD
+
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val ox = params.origin3X
         val oz = params.origin3Z

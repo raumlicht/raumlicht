@@ -15,6 +15,8 @@ object PlaybackBridge {
         val endsAt: Long,
         /** "Hold": the playlist stays on this preset. */
         val held: Boolean = false,
+        /** Switching by bars of the music: every this many (0: by time). */
+        val bars: Int = 0,
     )
 
     interface Controls {
@@ -25,6 +27,9 @@ object PlaybackBridge {
     }
 
     val status = MutableStateFlow<Status?>(null)
+
+    /** The microphone is in use (music reaction): the service then also declares the microphone type. */
+    val micActive = MutableStateFlow(false)
 
     /** Set by the ViewModel; called on the main thread. */
     @Volatile

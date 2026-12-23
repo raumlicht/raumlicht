@@ -192,6 +192,18 @@ class PathEffect : Effect {
         start = t
     }
 
+    /** A beat runs the path again from its start, like a tap. */
+    override fun trigger(t: Double) {
+        start = t
+    }
+
+    override fun beatMode(params: EffectParams) = BeatMode.TRIGGER
+
+    override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double {
+        val tr = track(space) ?: return Double.NaN
+        return if (params.pathMode == PathMode.PING_PONG) 2 * tr.timing.total else tr.timing.total
+    }
+
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val tr = track(space)
         if (tr == null) {

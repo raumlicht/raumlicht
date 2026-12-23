@@ -68,6 +68,8 @@ fun EffectsPanel(
     pathActions: PathActions? = null,
     presets: de.soerface.ledstrip.ui.PresetsUiState? = null,
     presetActions: PresetActions? = null,
+    music: de.soerface.ledstrip.ui.MusicUiState? = null,
+    musicActions: MusicActions? = null,
 ) {
     val kind = effects.kind
     val p = effects.current
@@ -106,6 +108,25 @@ fun EffectsPanel(
             )
             TextButton(onClick = onReset) { Text("Reset") }
         }
+        if (music != null && musicActions != null) MusicSection(music, musicActions, kind, p, onParams)
+        if (kind == EffectKind.SPECTRUM) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                FilterChip(selected = !p.alongStrip, onClick = { onParams { it.copy(alongStrip = false) } }, label = { Text("Along the direction") })
+                FilterChip(selected = p.alongStrip, onClick = { onParams { it.copy(alongStrip = true) } }, label = { Text("Along the strip") })
+                FilterChip(selected = !p.bars, onClick = { onParams { it.copy(bars = false) } }, label = { Text("Brightness") })
+                FilterChip(selected = p.bars, onClick = { onParams { it.copy(bars = true) } }, label = { Text("Bars (height)") })
+            }
+            if (p.bars) {
+                Text(
+                    "Bars: each band's level is a height, measured up the room (or the map). Lay the bands out sideways (Right, or along the strip) for a classic analyser.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (kind == EffectKind.PATH && paths != null && pathActions != null) {
             PathPanel(paths, p, pathActions, onParams)
         }
@@ -127,13 +148,13 @@ fun EffectsPanel(
                 }
             }
         }
-        if (kind.usesDirection && has3D && p.inSpace) {
+        if (kind.usesDirection && !(kind == EffectKind.SPECTRUM && p.alongStrip) && has3D && p.inSpace) {
             Text(
                 "Direction in space: ${describeDirection(p.dir3X, p.dir3Y, p.dir3Z)}. Swipe on the 3D view for any other.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else if (kind.usesDirection) {
+        } else if (kind.usesDirection && !(kind == EffectKind.SPECTRUM && p.alongStrip)) {
             LabeledSlider("Direction", p.angle, { a -> onParams { it.copy(angle = a, inSpace = false) } }, 0f..360f, "${p.angle.roundToInt()}°")
             if (has3D) {
                 Text(
@@ -329,6 +350,14 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
                 val col = ledColor(p.palette.sample(0.15f + 0.1f * i))
                 val y = size.height * ys[i]
                 drawLine(Brush.verticalGradient(listOf(Color.Transparent, col), startY = y - 9.dp.toPx(), endY = y), Offset(size.width * x, y - 9.dp.toPx()), Offset(size.width * x, y), 2.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        EffectKind.SPECTRUM -> {
+            // bars from bass to highs
+            val h = listOf(0.9f, 0.75f, 0.85f, 0.55f, 0.6f, 0.4f, 0.45f, 0.3f, 0.35f, 0.2f)
+            val w = size.width / h.size
+            h.forEachIndexed { i, v ->
+                drawRect(ledColor(p.palette.sample(i / h.size.toFloat() * 0.8f)), topLeft = Offset(i * w + 1.dp.toPx(), size.height * (1f - v)), size = androidx.compose.ui.geometry.Size(w - 2.dp.toPx(), size.height * v))
             }
         }
         EffectKind.FIRE -> {

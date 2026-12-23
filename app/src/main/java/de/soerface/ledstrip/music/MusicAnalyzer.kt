@@ -243,13 +243,18 @@ class MusicAnalyzer(
         highRef = if (highF > highRef) highF else (highRef * exp(-dt / 4f)).coerceAtLeast(1e-3f)
         val h = (highF / highRef).coerceIn(0f, 1f).let { it * it }
         highsOut = if (h > highsOut) h else highsOut * exp(-dt / HIGHS_RELEASE)
+        // each band against its own reference, but not more than BAND_SPREAD_DB below the loudest
+        // band's (a quiet pad does not light up as much as the kick)
+        var loudest = REF_FLOOR_DB
+        for (band in 0 until BANDS) loudest = maxOf(loudest, bandRef[band])
         for (band in 0 until BANDS) {
             var p = 0f
             for (k in bandLo[band] until bandHi[band]) p += power[k]
             val db = 10f * log10(p + 1e-12f)
             bandDb[band] = db
             bandRef[band] = follow(bandRef[band], db, dt)
-            val target = ((db - bandRef[band] + BAND_RANGE_DB) / BAND_RANGE_DB).coerceIn(0f, 1f)
+            val ref = maxOf(bandRef[band], loudest - BAND_SPREAD_DB)
+            val target = ((db - ref + BAND_RANGE_DB) / BAND_RANGE_DB).coerceIn(0f, 1f)
             bandsOut[band] = if (target > bandsOut[band]) target else bandsOut[band] + (target - bandsOut[band]) * (dt / 0.08f).coerceAtMost(1f)
         }
 
@@ -541,7 +546,8 @@ class MusicAnalyzer(
         const val REF_RELEASE_DB = 2f
         const val LEVEL_RANGE_DB = 20f
         const val BASS_RANGE_DB = 18f
-        const val BAND_RANGE_DB = 24f
+        const val BAND_RANGE_DB = 15f
+        const val BAND_SPREAD_DB = 18f
         const val BASS_RELEASE = 0.18f
         const val HIGHS_RELEASE = 0.08f
     }

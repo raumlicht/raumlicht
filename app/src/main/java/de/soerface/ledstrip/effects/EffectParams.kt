@@ -52,10 +52,16 @@ data class EffectParams(
     /** Sweep with a single band: the glow it leaves behind, 0 (none) .. 1 (four band widths long). */
     val trail: Float = 0f,
     /**
-     * Live modulations (for a later "react to music"): each scales one parameter per frame from a
-     * live input (see [Modulation]). Empty: the parameters are used as they are.
+     * Reactions to the music (see [Modulation]): each moves one thing per frame from a live input.
+     * Used only once [reactionsSet]; before, the kind's defaults ([EffectKind.musicDefaults]).
      */
     val modulations: List<Modulation> = emptyList(),
+    /** The user picked the reactions ([modulations], maybe none); false: the kind's defaults. */
+    val reactionsSet: Boolean = false,
+    /** Spectrum: bands along the wiring order instead of a direction. */
+    val alongStrip: Boolean = false,
+    /** Spectrum: bars (each band's level is a height, measured up) instead of brightness. */
+    val bars: Boolean = false,
 ) {
     /** Effect time runs this much faster than real time: 0.25x .. 4x, 1x in the middle. */
     val speedFactor: Double get() = 4.0.pow(2.0 * speed.coerceIn(0f, 1f) - 1.0)
@@ -92,44 +98,60 @@ enum class EffectKind(
     val usesOrigin3D: Boolean = false,
     /** Offers both: one colour or a palette ([EffectParams.solid]). */
     val colorOrPalette: Boolean = false,
+    /** How it follows beats (the "Beat" reaction is offered unless [BeatMode.NONE]). */
+    val beatMode: BeatMode = BeatMode.NONE,
+    /** Its reactions to the music until the user picks others. */
+    val musicDefaults: List<Modulation> = emptyList(),
 ) {
     SWEEP(
         "Sweep", "Bands of light move across the shape: one at a time or a whole train of waves. Drag on the map to set the direction, or swipe on the 3D view (or pick Up, Down …): then planes sweep through the room.",
         usesDirection = true, usesOrigin = false, usesColor = true, sizeLabel = "Width",
         defaults = EffectParams(angle = 0f, size = 0.4f, color = 0xFFB547, palette = EffectPalette.OCEAN),
         colorOrPalette = true,
+        beatMode = BeatMode.TRIGGER,
+        musicDefaults = listOf(MusicReaction.BEAT.of(0.5f), MusicReaction.BASS_BRIGHTNESS.of(0.4f)),
     ),
     RIPPLE(
         "Ripple", "Rings spread from a point, spherical shells through the room with a 3D map. Tap to move the centre and fire one there.",
         usesDirection = false, usesOrigin = true, usesColor = false, sizeLabel = "Ring width",
         defaults = EffectParams(size = 0.35f, palette = EffectPalette.OCEAN),
         usesOrigin3D = true,
+        beatMode = BeatMode.TRIGGER,
+        musicDefaults = listOf(MusicReaction.BEAT.of(1f), MusicReaction.BASS_SIZE.of(0.3f)),
     ),
     RAINBOW(
         "Rainbow", "Colours flow across the shape along a direction. Drag on the map to turn it, or swipe on the 3D view for a direction in space.",
         usesDirection = true, usesOrigin = false, usesColor = false, sizeLabel = "Scale",
         defaults = EffectParams(angle = 0f, size = 0.3f, palette = EffectPalette.RAINBOW),
+        beatMode = BeatMode.STEP,
+        musicDefaults = listOf(MusicReaction.TEMPO.of(0.4f), MusicReaction.BASS_BRIGHTNESS.of(0.5f)),
     ),
     PULSE(
         "Breathe", "Light breathes out from a centre and back (a ball in the room with a 3D map). Tap to move the centre.",
         usesDirection = false, usesOrigin = true, usesColor = false, sizeLabel = "Softness",
         defaults = EffectParams(size = 0.5f, palette = EffectPalette.WARM),
         usesOrigin3D = true,
+        musicDefaults = listOf(MusicReaction.TEMPO.of(0.6f), MusicReaction.BASS_BRIGHTNESS.of(0.6f)),
     ),
     PLASMA(
         "Plasma", "Smooth noise flowing over the shape, through the room with a 3D map.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Blob size",
         defaults = EffectParams(size = 0.5f, speed = 0.4f, palette = EffectPalette.OCEAN),
+        musicDefaults = listOf(MusicReaction.TEMPO.of(0.1f), MusicReaction.LEVEL_BRIGHTNESS.of(0.5f), MusicReaction.SPARKLE.of(0.4f)),
     ),
     CHASE(
         "Chase", "Classic: a light runs along the wiring order, ignoring the shape (for comparison).",
         usesDirection = false, usesOrigin = false, usesColor = true, sizeLabel = "Tail",
         defaults = EffectParams(size = 0.3f, color = 0xFFB547),
+        beatMode = BeatMode.STEP,
+        musicDefaults = listOf(MusicReaction.BEAT.of(1f), MusicReaction.BASS_BRIGHTNESS.of(0.4f)),
     ),
     PATH(
         "Path", "A light travels along a path you draw on the map, with a colour and a speed at each of its points.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Head",
         defaults = EffectParams(size = 0.25f, speed = 0.5f, tail = 0.4f, width = 0.5f),
+        beatMode = BeatMode.TRIGGER,
+        musicDefaults = listOf(MusicReaction.BEAT.of(0f), MusicReaction.LEVEL_BRIGHTNESS.of(0.3f)),
     ),
     SPIN(
         "Spin", "A lighthouse beam turns around a vertical axis. Tap an LED in the 3D view to move the axis.",
@@ -137,18 +159,27 @@ enum class EffectKind(
         defaults = EffectParams(size = 0.3f, palette = EffectPalette.RAINBOW, direction3D = Direction3D.DOWN),
         needs3D = true, usesOrigin3D = true,
         directions3D = listOf(Direction3D.DOWN to "Clockwise", Direction3D.UP to "Counter-clockwise"),
+        beatMode = BeatMode.STEP,
+        musicDefaults = listOf(MusicReaction.BEAT.of(1f), MusicReaction.TEMPO.of(0.4f)),
     ),
     RAIN(
         "Rain", "Drops fall down through the room at their real height.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Drop spread",
         defaults = EffectParams(size = 0.4f, palette = EffectPalette.OCEAN),
         needs3D = true,
+        musicDefaults = listOf(MusicReaction.TEMPO.of(0.4f), MusicReaction.BASS_BRIGHTNESS.of(0.4f), MusicReaction.SPARKLE.of(0.3f)),
     ),
     FIRE(
         "Fire", "Flames rise from the lowest LEDs; size sets how high they reach.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Flame height",
         defaults = EffectParams(size = 0.55f, palette = EffectPalette.FIRE, speed = 0.55f),
         needs3D = true,
+        musicDefaults = listOf(MusicReaction.LEVEL_SIZE.of(0.6f), MusicReaction.BASS_BRIGHTNESS.of(0.4f)),
+    ),
+    SPECTRUM(
+        "Spectrum", "The music's frequencies along a direction: bass at one end, highs at the other, each as bright as it is loud (needs \"React to music\"). With a 3D map: bass at the bottom by default.",
+        usesDirection = true, usesOrigin = false, usesColor = false, sizeLabel = "Smoothing",
+        defaults = EffectParams(angle = 90f, size = 0.3f, palette = EffectPalette.RAINBOW, inSpace = true, dir3X = 0f, dir3Y = 1f, dir3Z = 0f),
     ),
     ;
 
@@ -163,9 +194,26 @@ enum class EffectKind(
         SPIN -> SpinEffect()
         RAIN -> RainEffect()
         FIRE -> FireEffect()
+        SPECTRUM -> SpectrumEffect()
     }
 
     companion object {
+        /** The kind of [effect] (null for effects made elsewhere, e.g. in tests). */
+        fun of(effect: Effect): EffectKind? = when (effect) {
+            is SweepEffect -> SWEEP
+            is RippleEffect -> RIPPLE
+            is RainbowEffect -> RAINBOW
+            is PulseEffect -> PULSE
+            is PlasmaEffect -> PLASMA
+            is ChaseEffect -> CHASE
+            is PathEffect -> PATH
+            is SpinEffect -> SPIN
+            is RainEffect -> RAIN
+            is FireEffect -> FIRE
+            is SpectrumEffect -> SPECTRUM
+            else -> null
+        }
+
         /** The kind saved as [name] (also the old, merged ones: see [EffectMigration]), or null. */
         fun fromSaved(name: String?): EffectKind? =
             entries.firstOrNull { it.name == name } ?: EffectMigration.MERGED[name]

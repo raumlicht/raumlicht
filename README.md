@@ -433,20 +433,76 @@ point (keyframes), in 2D and in 3D, across all strips of the room.
   deleted since.
 - **Playlist** (Edit… › Playlist): presets in order (▲ ▼ to move, ✕ to remove), each for its time
   (10 s to 30 min, default 1 min), optionally **shuffled** (every preset once per round, no repeat
-  across rounds), with a **crossfade** (default 1.5 s, up to 10 s; both effects keep running
-  while their colours blend) or a **hard cut**. "▶ Playlist" starts it; the panel shows what
-  plays and when the next starts, with **Next** and **Stop**.
-- The playlist **keeps playing with the screen off**: a foreground service (type mediaPlayback)
-  shows the notification "LED Strip: playing <preset>" with Next and Stop and holds a partial
+  across rounds), with a **transition** of 1, 3 (default) or 5 s crossfade (both effects keep
+  running while their colours blend) or a **hard cut**; a playlist stored with the old default
+  (1.5 s) gets the new one, a value the user chose stays. With music on it can switch **every 4,
+  8, 16 or 32 bars** (on the bar) instead of by time (falls back to the durations while no beat
+  is found). "▶ Playlist" starts it; the panel shows what plays and when the next starts, with
+  **Hold** (stay on this preset: its time stands still; tap again or Next to go on), **Next**
+  and **Stop**.
+- The playlist **keeps playing with the screen off**: a foreground service (type mediaPlayback,
+  plus microphone while the music reaction listens) shows the notification "LED Strip: playing
+  <preset>" with Hold/Resume, Next and Stop and holds a partial
   wake lock; the output keeps its Wi-Fi lock and DDP keep-alive. On Android 13+ the app asks for
   the notification permission when the playlist starts (it plays without it too). One thing at a
   time drives the LEDs: painting, a test pattern, choosing an effect or a preset by hand,
   calibration and leaving the room stop the playlist.
 - Stored in `presets/<room key>.json` (`data/PresetRepository`); the logic is plain Kotlin and
   tested: `rooms/Presets` (capture, resolve), `rooms/Anchors`, `playlist/PlaylistRunner` (order,
-  shuffle, timing), the crossfade in `EffectPlayer`. `EffectParams.modulations` and
-  `Effect.trigger` are the hook for a later "react to music" (a live level or beat scaling size,
-  speed or brightness, or firing a ripple), stored with presets.
+  shuffle, timing, hold), the crossfade in `EffectPlayer`. A preset keeps the effect's music
+  reactions too (`EffectParams.modulations`).
+
+### Music ("React to music")
+
+The switch in the effects panel lets the effects follow the music, heard through the phone's
+microphone. The app asks for the microphone permission when it is first turned on (and says why:
+nothing is recorded, stored or sent). The mic is on only while an effect plays with the switch on
+(a red dot and "Mic · 124 BPM" show it); it stops when the switch is off, the effect stops or
+painting starts. With a playlist playing it keeps listening with the screen off (the service
+also declares the microphone type, which Android 14 allows when started from the app); without
+a playlist Android gives a backgrounded app silence, and the effects play as set.
+
+- **What it hears** (`music/MusicAnalyzer`, plain Kotlin): 1024-point FFT every 256 samples
+  (5.3 ms at 48 kHz); level, bass (40-150 Hz), highs and 16 spectrum bands, each with an
+  auto-gain (a reference that jumps to peaks and sinks 2 dB/s), so a quiet room and a party both
+  use the full range; spectral-flux onsets with an adaptive threshold; the tempo (70-180 BPM)
+  from the autocorrelation of the onset strength with a log-Gaussian preference around 120 BPM
+  against octave errors, refined to a tenth of a frame with a comb; and a **beat clock** locked to
+  the onsets (a comb over the last eight beats finds the phase, a phase-locked loop follows it),
+  which predicts the next beats. It locks after about 3 s of music, runs on through breakdowns,
+  and unlocks after 1-2 s of silence (below -56 dBFS): then the effects play as set again.
+- **On the beat, not after it** (`music/MusicReactor`): a beat fires when the clock says it is
+  the **latency offset** away (default 60 ms: DDP, WLED and the strip), so the light comes on the
+  beat. The mic's capture time comes from `AudioRecord.getTimestamp`. "Adjust" under the switch
+  sets the offset (0-300 ms) with a **sync test**: the LEDs flash white on every beat; move the
+  slider until the flashes land on the kick.
+- **Reactions per effect**, several at once, each with its intensity (or rate), stored in the
+  effect's settings and its presets (until changed, each effect has sensible defaults):
+  - **Beat**: Ripple fires a shell from its centre (and drops its timed ones), Sweep a band, Path
+    starts its light; Chase, Spin, Rainbow and Sweep's wave train move in steps on the beat. Every
+    beat, every 2 beats or once per bar.
+  - **Tempo**: the effect's round (a Spin turn, a Breathe, a Sweep pass, a ring, a Rainbow
+    cycle, the path) takes 1, 2, 4 or 8 beats and starts on the bar; effects without a round run
+    at BPM/120 times their speed.
+  - **Bass → light / size** (fast attack, ~0.2 s decay), **Volume → light / size**.
+  - **Highs → sparkle**: single LEDs flash white with the hi-hats.
+  - **Palette per bar**: the next palette every 1, 2 or 4 bars.
+- **Spectrum** (new effect): the 16 bands from bass to highs along a direction (3D: up, bass at the
+  bottom; 2D: the angle, or along the strip), each as bright as it is loud with its held peak
+  glowing; or **bars**: each band's level is a height (lay the bands out sideways for a classic
+  analyser). Without music a slow idle wave.
+- **Demo**: the demo rooms offer a **demo beat** (synthetic, 124 BPM: kick, snare, swung-free
+  hi-hats, off-beat bass and a pad; generated, not a recording, and not audible) instead of the
+  microphone, so all of this can be tried without a party; real rooms use the microphone.
+- Tests (`music/`): beat tracking on synthetic beats at 90, 124 and 150 BPM, with noise (also as
+  loud as the beat), swing, a quiet room, a tempo change (120 → 132), a 4-bar breakdown and
+  silence; after lock-in the predicted beats are within 0.1-1.5 ms on average and at most 3.5 ms
+  of the true ones (limit ±25 ms); onsets within 15 ms; band energies; auto-gain; through the whole
+  chain at 50 fps the light lands within ±21 ms of the beat (frame rounding included). The
+  analysis takes ~1 % of real time on a desktop JVM and allocates nothing per block; the frame's
+  music path allocates only the modulated parameters' copy (~100 bytes). `MusicImagesTest` draws
+  `app/build/effects3d/music-reaction.png`: Ripple and Spectrum over 2 bars of the demo beat with
+  the waveform, the true beats and when each beat's light shows.
 
 Palettes: rainbow, warm, ocean, fire, neon. Dragging on the map sets the direction (an arrow
 shows it) or moves the origin; sliders do the same. Brightness is shared with painting. Switching
@@ -474,8 +530,8 @@ without a strip; "3D map › Add views" walks it with the virtual camera as usua
 comes with an example path for the Path effect ("Up the tree": a spiral up the tree, slowing down
 at the top, then fast out to a free point behind the room and back to the shelf, four colours; the
 2D demos: along the strips with a fast detour beside them), with example presets (3D room:
-Sunrise, Ocean waves, Shells from the tree top, Nebula, Campfire, Lighthouse and the path; 2D
-demos: Amber sweep, Ocean waves, Ripples, Plasma and the path) and a playlist of five of them,
+Sunrise, Ocean waves, Shells from the tree top, Nebula, Campfire, Lighthouse, Spectrum and the
+path; 2D demos: Amber sweep, Ocean waves, Ripples, Plasma, Spectrum and the path) and a playlist of five of them,
 20 s each, to try presets and the playlist without a strip.
 
 ## Troubleshooting

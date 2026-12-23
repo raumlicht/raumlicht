@@ -57,6 +57,11 @@ data class Playlist(
     val crossfade: Float = DEFAULT_CROSSFADE,
     /** Switch without a crossfade. */
     val hardCut: Boolean = false,
+    /**
+     * With music on (and a beat found): switch every this many bars, on the bar, instead of
+     * after the entries' durations (0 = off). Without a beat the durations count.
+     */
+    val bars: Int = 0,
 ) {
     /** Seconds of the transition actually used. */
     val fadeSeconds: Double get() = if (hardCut) 0.0 else crossfade.coerceIn(0f, MAX_CROSSFADE).toDouble()
@@ -68,6 +73,9 @@ data class Playlist(
          */
         const val DEFAULT_CROSSFADE = 3f
         const val MAX_CROSSFADE = 10f
+
+        /** Bars per preset offered with music (0 = by time). */
+        val BAR_OPTIONS = listOf(0, 4, 8, 16, 32)
 
         /** The transitions offered: 0 = hard cut. */
         val CROSSFADE_OPTIONS = listOf(0f, 1f, 3f, 5f)

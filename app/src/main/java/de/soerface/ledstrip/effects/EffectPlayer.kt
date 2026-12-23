@@ -20,7 +20,8 @@ import kotlinx.coroutines.yield
  * Effect time advances with real time times the speed ([EffectParams.speedFactor]), so changing
  * the speed does not make the effect jump. [crossfadeTo] blends from the current effect to
  * another over a few seconds (both keep running meanwhile, each with its own time and speed).
- * Live [inputs] modulate the parameters per frame (see [Modulation]). Not thread safe: use from the [scope]'s (single)
+ * Live [inputs] (the music) modulate the parameters per frame and fire or step the effects on
+ * the beat (see [Modulation], [MusicLayer]). Not thread safe: use from the [scope]'s (single)
  * thread, in the app the main thread.
  */
 class EffectPlayer(
@@ -37,6 +38,7 @@ class EffectPlayer(
     var effect: Effect = SweepEffect()
         set(value) {
             field = value
+            layer.reset(value)
             if (!playing) renderPreview()
         }
 
@@ -46,8 +48,21 @@ class EffectPlayer(
             if (!playing) renderPreview()
         }
 
-    /** Live inputs for the parameters' [EffectParams.modulations] (none yet: music comes later). */
+    /** Live inputs for the reactions to the music (see [Modulation]); [ModInputs.NONE] without music. */
     var inputs: ModInputs = ModInputs.NONE
+
+    /** Called once per frame with the clock (ms) for the live inputs (the music); null: [inputs] stays as set. */
+    var live: ((Long) -> ModInputs)? = null
+
+    /** Sync test: instead of the effect, a white flash on every beat (to set the latency by eye). */
+    var flashTest: Boolean = false
+
+    /** The music's effect on the current effect, and on the one fading out. */
+    private var layer = MusicLayer(space.size)
+    private var fromLayer = MusicLayer(space.size)
+    /** The parameters of this frame (modulated), set by [advance]. */
+    private var liveParams: EffectParams = params
+    private var fromLiveParams: EffectParams = params
 
     /** The effect faded out by [crossfadeTo], with its parameters and time; null when no fade runs. */
     private var fromEffect: Effect? = null
@@ -72,6 +87,9 @@ class EffectPlayer(
             fromTime = time
             fadeAt = 0.0
             fadeLength = seconds
+            val m = fromLayer
+            fromLayer = layer
+            layer = m
         } else {
             fromEffect = null
         }
@@ -117,7 +135,7 @@ class EffectPlayer(
         if (!playing) renderPreview()
     }
 
-    /** A live trigger (a beat, later): see [Effect.trigger]. */
+    /** A live trigger: see [Effect.trigger]. */
     fun trigger() {
         effect.trigger(time)
     }
@@ -135,6 +153,7 @@ class EffectPlayer(
         var next = last
         while (true) {
             val now = clock()
+            live?.let { inputs = it(now) }
             advance((now - last) / 1000.0)
             last = now
             showFrame()
@@ -150,11 +169,14 @@ class EffectPlayer(
         }
     }
 
-    /** Moves the effect time(s) on by [seconds] of real time. */
+    /** Moves the effect time(s) on by [seconds] of real time (and lets the music fire and step them). */
     internal fun advance(seconds: Double) {
-        time += seconds * Modulations.apply(params, inputs).speedFactor
-        if (fromEffect != null) {
-            fromTime += seconds * Modulations.apply(fromParams, inputs).speedFactor
+        liveParams = layer.params(params, effect, inputs)
+        time = layer.advance(seconds, time, effect, space, liveParams, inputs)
+        val from = fromEffect
+        if (from != null) {
+            fromLiveParams = fromLayer.params(fromParams, from, inputs)
+            fromTime = fromLayer.advance(seconds, fromTime, from, space, fromLiveParams, inputs)
             fadeAt += seconds
             if (fadeAt >= fadeLength) fromEffect = null
         }
@@ -162,7 +184,7 @@ class EffectPlayer(
 
     private suspend fun showFrame() {
         val shown = render()
-        val f = (brightness.coerceIn(0f, 1f) * Modulations.brightness(params, inputs)).let { it * it }
+        val f = (brightness.coerceIn(0f, 1f) * if (flashTest) 1f else layer.brightness(params, inputs)).let { it * it }
         val sent = if (f >= 1f) shown else IntArray(shown.size) { MapPainter.blend(0, shown[it], f) }
         output.show(LedFrame.fromColors(sent))
         framesShown++
@@ -170,18 +192,34 @@ class EffectPlayer(
 
     /** Renders the current time into a new display array (the only per-frame allocation besides the sent frame). */
     internal fun render(): IntArray {
-        effect.render(time, space, Modulations.apply(params, inputs), buffer)
-        val from = fromEffect
-        if (from != null) {
-            from.render(fromTime, space, Modulations.apply(fromParams, inputs), fromBuffer)
-            blend(fromBuffer, buffer, fadeLevel(fadeAt / fadeLength), buffer)
-        }
+        renderInto(buffer)
         val shown = buffer.copyOf()
         _display.value = shown
         return shown
     }
 
+    /** Renders the current time into [out] (no allocation; for benchmarks and the images). */
+    internal fun renderInto(out: IntArray) {
+        if (flashTest) {
+            val v = if (inputs.locked && inputs.live > 0f) inputs.beat else 0f
+            out.fill(scaleColor(0xFFFFFF, v * v))
+            return
+        }
+        effect.listen(inputs)
+        effect.render(time, space, liveParams, out)
+        layer.sparkle(out, inputs)
+        val from = fromEffect
+        if (from != null) {
+            from.listen(inputs)
+            from.render(fromTime, space, fromLiveParams, fromBuffer)
+            fromLayer.sparkle(fromBuffer, inputs)
+            blend(fromBuffer, out, fadeLevel(fadeAt / fadeLength), out)
+        }
+    }
+
     private fun renderPreview() {
+        liveParams = layer.params(params, effect, inputs)
+        if (fromEffect != null) fromLiveParams = fromLayer.params(fromParams, fromEffect!!, inputs)
         render()
     }
 

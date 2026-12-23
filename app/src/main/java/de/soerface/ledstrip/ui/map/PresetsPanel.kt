@@ -67,6 +67,8 @@ interface PresetActions {
     fun crossfade(seconds: Float)
     /** Toggles "Hold" (stay on the preset playing). */
     fun hold()
+    /** With music: switch every this many bars (0: by the durations). */
+    fun bars(bars: Int)
     fun play(from: Int)
     fun next()
     fun stop()
@@ -151,7 +153,9 @@ private fun PlayingRow(state: PresetsUiState, actions: PresetActions) {
             Column(Modifier.weight(1f)) {
                 Text("Playlist: $name", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    (if (state.held) "holding · ${formatSeconds(left.toFloat())} left" else "next in ${formatSeconds(left.toFloat())}") +
+                    (if (state.held) "holding" + if (state.barsLeft < 0) " · ${formatSeconds(left.toFloat())} left" else ""
+                    else if (state.barsLeft >= 0) "next in ${state.barsLeft} bar${if (state.barsLeft == 1) "" else "s"}"
+                    else "next in ${formatSeconds(left.toFloat())}") +
                         if (state.saved.playlist.shuffle) " · shuffle" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.held) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -224,6 +228,19 @@ private fun PresetsDialog(state: PresetsUiState, actions: PresetActions, play: (
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Shuffle", modifier = Modifier.weight(1f))
                     Switch(checked = saved.playlist.shuffle, onCheckedChange = actions::shuffle)
+                }
+                Text("With music (\"React to music\" on and a beat found)", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    Playlist.BAR_OPTIONS.forEach { b ->
+                        FilterChip(
+                            selected = saved.playlist.bars == b,
+                            onClick = { actions.bars(b) },
+                            label = { Text(if (b == 0) "By time" else "Every $b bars") },
+                        )
+                    }
                 }
                 Text("Transition", style = MaterialTheme.typography.bodyMedium)
                 Row(

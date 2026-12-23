@@ -25,8 +25,23 @@ interface Effect {
     /** The user tapped an LED at (x, y, z) in 3D effect space at effect time [t]. */
     fun tap3(x: Float, y: Float, z: Float, t: Double) {}
 
-    /** A live trigger at effect time [t] (planned: a beat of the music, see [Modulation]): Ripple fires a ring from its origin. */
+    /** A live trigger at effect time [t] (a beat of the music, see [MusicReaction.BEAT]): Ripple fires a ring from its origin, Sweep a band, Path its light. */
     fun trigger(t: Double) {}
+
+    /** How it follows beats with these [params] (see [BeatMode]). */
+    fun beatMode(params: EffectParams): BeatMode = BeatMode.NONE
+
+    /**
+     * True while beats drive it ([BeatMode.TRIGGER] with the music locked): then it leaves out
+     * what it does on its own timer (Ripple's rings every 2.2 s, Sweep's bands one after the other).
+     */
+    fun setBeatDriven(on: Boolean) {}
+
+    /** Effect-time seconds of one round (a ring, a pass, a turn), for locking it to the tempo; NaN if it has none. */
+    fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = Double.NaN
+
+    /** The live inputs of the frame about to be rendered (Spectrum reads its bands). */
+    fun listen(inputs: ModInputs) {}
 }
 
 /** Unit vector of [angleDeg] in effect space (y down, so 90° points up). */
@@ -64,10 +79,64 @@ internal fun EffectSpace.along(i: Int, params: EffectParams, dx: Float, dy: Floa
  * Colours: one ([EffectParams.solid]) or the palette, per band (single) or along the train.
  */
 class SweepEffect : Effect {
+    /** Bands fired by beats (effect time of each), when beat-driven. */
+    private val fired = DoubleArray(MAX_FIRED) { Double.NaN }
+    private var nextFired = 0
+    private var firedCount = 0L
+    private var beatDriven = false
+
+    override fun beatMode(params: EffectParams) = if (params.waves > 1f + 1e-4f) BeatMode.STEP else BeatMode.TRIGGER
+
+    override fun setBeatDriven(on: Boolean) {
+        beatDriven = on
+    }
+
+    override fun trigger(t: Double) {
+        fired[nextFired] = t
+        nextFired = (nextFired + 1) % MAX_FIRED
+        firedCount++
+    }
+
+    override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double =
+        if (params.waves > 1f + 1e-4f) wavelength(params.waves) / TRAIN_SPEED else PERIOD
+
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val dx = dirX(params.angle)
         val dy = dirY(params.angle)
-        if (params.waves > 1f + 1e-4f) train(t, space, params, dx, dy, out) else single(t, space, params, dx, dy, out)
+        when {
+            params.waves > 1f + 1e-4f -> train(t, space, params, dx, dy, out)
+            beatDriven -> beats(t, space, params, dx, dy, out)
+            else -> single(t, space, params, dx, dy, out)
+        }
+    }
+
+    /** Single bands fired by beats: each crosses like the timed one (in [PERIOD]), several may be on their way. */
+    private fun beats(t: Double, space: EffectSpace, params: EffectParams, dx: Float, dy: Float, out: IntArray) {
+        var lo = Float.MAX_VALUE
+        var hi = -Float.MAX_VALUE
+        for (i in 0 until space.size) {
+            val p = space.along(i, params, dx, dy)
+            if (p < lo) lo = p
+            if (p > hi) hi = p
+        }
+        val w = bandWidth(params.size)
+        val trailLen = TRAIL_WIDTHS * w * params.trail.coerceIn(0f, 1f)
+        out.fill(0)
+        for (s in 0 until MAX_FIRED) {
+            val t0 = fired[s]
+            if (t0.isNaN() || t < t0) continue
+            val age = (t - t0) / PERIOD
+            val pos = lo - w + age.toFloat() * (hi - lo + 2f * w)
+            if (pos - trailLen - w > hi) { fired[s] = Double.NaN; continue }
+            // the band's number (oldest first) picks its colour
+            val k = firedCount - Math.floorMod(nextFired - s, MAX_FIRED)
+            val color = if (params.solid) params.color else params.palette.sample((k * BAND_HUE_STEP).toFloat())
+            for (i in 0 until space.size) {
+                val p = space.along(i, params, dx, dy)
+                val lv = maxOf(bump((p - pos) / w), trail(p, pos, trailLen))
+                if (lv > 0f) out[i] = maxColor(out[i], scaleColor(color, lv))
+            }
+        }
     }
 
     private fun single(t: Double, space: EffectSpace, params: EffectParams, dx: Float, dy: Float, out: IntArray) {
@@ -126,6 +195,9 @@ class SweepEffect : Effect {
         const val PREV_TRAIL = 0.6f
 
         const val MAX_WAVES = 10f
+
+        /** Beat-fired bands on their way at most. */
+        const val MAX_FIRED = 8
 
         /** Half width of the band in effect units. */
         fun bandWidth(size: Float): Float = 0.04f + 0.36f * size.coerceIn(0f, 1f)
@@ -187,6 +259,16 @@ class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
         nextTrig = (nextTrig + 1) % MAX_TAPS
     }
 
+    private var beatDriven = false
+
+    override fun beatMode(params: EffectParams) = BeatMode.TRIGGER
+
+    override fun setBeatDriven(on: Boolean) {
+        beatDriven = on
+    }
+
+    override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = autoPeriod
+
     private fun add(x: Float, y: Float, z: Float, t: Double, in3D: Boolean) {
         tapX[nextTap] = x
         tapY[nextTap] = y
@@ -210,7 +292,7 @@ class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
         val w = ringWidth(params.size)
         val reach = reach(space, is3D, ox, oy, oz) + w
         val life = reach / RING_SPEED.toDouble()
-        if (autoPeriod > 0 && autoPeriod.isFinite()) {
+        if (autoPeriod > 0 && autoPeriod.isFinite() && !beatDriven) {
             val first = floor((t - life) / autoPeriod).toLong().coerceAtLeast(0)
             val last = floor(t / autoPeriod).toLong()
             for (k in first..last) {
@@ -282,6 +364,10 @@ class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
 
 /** Hue (or palette position) follows the projection onto the direction axis (2D or 3D, like Sweep) and scrolls over time. */
 class RainbowEffect : Effect {
+    override fun beatMode(params: EffectParams) = BeatMode.STEP
+
+    override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = 1.0 / SCROLL
+
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val dx = dirX(params.angle)
         val dy = dirY(params.angle)
@@ -313,6 +399,8 @@ class RainbowEffect : Effect {
 
 /** A disc of light (a ball with a 3D map) that breathes out from the origin and back, coloured by distance. */
 class PulseEffect : Effect {
+    override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = PERIOD
+
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val is3D = space.is3D
         val ox = if (is3D) params.origin3X else params.originX
@@ -409,6 +497,10 @@ class PlasmaEffect : Effect {
 
 /** Classic chase along the wiring order: a head with a fading tail, ignoring positions. */
 class ChaseEffect : Effect {
+    override fun beatMode(params: EffectParams) = BeatMode.STEP
+
+    override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = space.size / LEDS_PER_SECOND
+
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val n = space.size
         if (n == 0) return
@@ -426,6 +518,10 @@ class ChaseEffect : Effect {
         const val LEDS_PER_SECOND = 30.0
     }
 }
+
+/** The brighter of two colours per channel. */
+internal fun maxColor(a: Int, b: Int): Int =
+    maxOf(a and 0xFF0000, b and 0xFF0000) or maxOf(a and 0xFF00, b and 0xFF00) or maxOf(a and 0xFF, b and 0xFF)
 
 internal fun smoothstep(e0: Float, e1: Float, x: Float): Float {
     if (e1 <= e0) return if (x < e0) 0f else 1f

@@ -768,10 +768,21 @@ which owns the output (`PlaybackBridge` connects them). So the playlist survives
 off and the app going to the background, but not the activity being finished (back out of the
 app): then the room is closed and the playlist stops with it.
 
-**Music later**: `EffectParams.modulations` (source LEVEL / BASS / BEAT → target SIZE / SPEED /
-BRIGHTNESS, amount) are applied by the player per frame from `EffectPlayer.inputs`
-(`Modulations.apply`), and `Effect.trigger` lets a beat fire something (Ripple: a ring from its
-origin). Nothing feeds them yet; presets already store them.
+**Music** (issue #5, part 3): `music/MusicAnalyzer` (FFT 1024 / hop 256, bands with auto-gain,
+spectral-flux onsets, tempo by autocorrelation with a 120 BPM log-Gaussian prior plus half the
+correlation at twice the lag, comb-refined period, comb phase over 8 beats with the newest tooth
+at half weight, PLL with outlier rejection: off-clock phase measurements are not followed unless
+they persist 4 s, the period follows the estimate only while the onsets are periodic, a tempo
+change re-anchors after 0.75 s) runs on its own thread (`MusicEngine`, input `MicAudioInput` or
+`DemoAudioInput`); `MusicReactor` maps its beat clock to the monotonic clock and fires a beat when
+it is the latency offset (+ half a frame) away, so the light lands on the beat; `MusicLayer` in
+the player applies `EffectParams.modulations` (or `EffectKind.musicDefaults` until
+`reactionsSet`): triggers (`Effect.trigger`, `setBeatDriven`), steps (effect time eased in over
+45 ms per beat), tempo lock (`Effect.cycleSeconds` per 1/2/4/8 beats, phase pulled to the beat
+count), size/brightness, sparkles, palette steps. All of it fades with `ModInputs.live` (0 when
+off or silent). The playlist can switch every N bars (`Playlist.bars`, via `MusicReactor.onBar`;
+the runner's time is paused meanwhile) and has Hold (`PlaylistRunner.pause/resume`). Crossfade
+default 3 s.
 
 ### Demo
 
@@ -804,8 +815,16 @@ Kotlin 2.5 / compileSdk 37 is not a quick fit):
   (circles) vs with the 3D map (shells), 4 frames each.
 - `app/build/effects3d/crossfade.png`: the crossfade from "Ocean waves" to "Shells from the tree
   top" (1.5 s), every 0.25 s.
+- `app/build/effects3d/music-reaction.png` (`music/MusicImagesTest`): Ripple and Spectrum reacting
+  to the synthetic 124 BPM beat over 2 bars (frames 40 ms after each eighth), with the waveform,
+  the true beats and when the light of each fired beat shows.
 
 ### Not built / open
+
+- Music: only tested on synthetic beats (and not on a phone): real mixes, a phone mic at party
+  volume (clipping, the room's echo) and the default latency offset need a real try. Bars start
+  where bass minus mids is strongest (a kick without a snare), which may pick beat 3; the
+  playlist's "every N bars" counts from there.
 
 - No hardware test yet. On a real strip check: the front default (is the first view really
   "the front"?), whether 10 cm is a good default brush, the rain speed and fire height in a real
