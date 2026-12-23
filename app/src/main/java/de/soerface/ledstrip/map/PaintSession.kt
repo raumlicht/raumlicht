@@ -76,6 +76,13 @@ class PaintSession(
         start()
     }
 
+    /** Light tool in 3D: LEDs [indices] under the finger glow with [intensities] (and keep glowing while it rests, until [lightEnd]). */
+    fun lightLeds(indices: IntArray, intensities: FloatArray, color: Int) {
+        painter.lightLeds(indices, intensities, color, clock())
+        held = { now -> painter.lightLeds(indices, intensities, color, now) }
+        start()
+    }
+
     fun lightEnd() {
         held = null
     }

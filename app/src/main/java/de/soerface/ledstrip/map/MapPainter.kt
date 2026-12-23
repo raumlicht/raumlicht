@@ -80,6 +80,14 @@ class MapPainter(val geometry: MapGeometry, initial: IntArray? = null, fadeMilli
         }
     }
 
+    /** 3D light ("visible" reach): LEDs [indices] glow in [color] with [intensities] (0..1, same order). */
+    fun lightLeds(indices: IntArray, intensities: FloatArray, color: Int, now: Long) {
+        for (k in indices.indices) {
+            val i = indices[k]
+            if (i in 0 until size) trail.touch(i, intensities[k], color, now)
+        }
+    }
+
     fun fill(range: IntRange, color: Int) {
         for (i in range) if (i in 0 until size) set(i, color)
     }

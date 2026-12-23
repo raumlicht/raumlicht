@@ -73,6 +73,24 @@ data class OrbitCamera(
 
     fun withView(width: Float, height: Float): OrbitCamera = copy(viewWidth = width, viewHeight = height)
 
+    /**
+     * A finger swipe of ([dx], [dy]) screen pixels (y down) as a world direction: the screen's
+     * right and up axes in world coordinates, mixed by the swipe and normalized, into [out]
+     * (x, y, z). Zero if the swipe has no length.
+     */
+    fun screenToWorldDir(dx: Float, dy: Float, out: FloatArray) {
+        // screen right = (cos yaw, 0, -sin yaw); screen up = (-sin pitch sin yaw, cos pitch, -sin pitch cos yaw)
+        val wx = dx * cy - dy * (-sp * sy)
+        val wy = -dy * cp
+        val wz = dx * (-sy) - dy * (-sp * cy)
+        val len = kotlin.math.sqrt(wx * wx + wy * wy + wz * wz)
+        if (len < 1e-9f) {
+            out[0] = 0f; out[1] = 0f; out[2] = 0f
+        } else {
+            out[0] = wx / len; out[1] = wy / len; out[2] = wz / len
+        }
+    }
+
     companion object {
         const val DISTANCE = 3.5f
         /** The scene radius fills this fraction of the smaller view side at zoom 1. */
@@ -181,6 +199,62 @@ class Projection3D(size: Int) {
         }
         return out.toIntArray()
     }
+
+    /**
+     * The "visible" brush at ([x], [y]): of the LEDs within [radiusPx] on screen, those at the
+     * front of what is under the finger. The nearest of them to the camera sets the depth d0;
+     * LEDs deeper than d0 - [depthTolM] (metres) are hidden behind it and left out. So a strip
+     * right behind the front one is not reached, while one that curves away at the front (its
+     * depth changes slowly across the disc) is. In index order.
+     */
+    fun visibleWithin(x: Float, y: Float, radiusPx: Float, depthTolM: Float): IntArray {
+        val r2 = radiusPx * radiusPx
+        var front = -Float.MAX_VALUE
+        var n = 0
+        for (i in sx.indices) {
+            if (!visible[i]) continue
+            val dx = sx[i] - x
+            val dy = sy[i] - y
+            if (dx * dx + dy * dy <= r2) {
+                n++
+                if (depth[i] > front) front = depth[i]
+            }
+        }
+        if (n == 0) return IntArray(0)
+        val minDepth = front - depthTolM
+        var k = 0
+        for (i in sx.indices) if (inDisc(i, x, y, r2) && depth[i] >= minDepth) k++
+        val out = IntArray(k)
+        k = 0
+        for (i in sx.indices) if (inDisc(i, x, y, r2) && depth[i] >= minDepth) out[k++] = i
+        return out
+    }
+
+    private fun inDisc(i: Int, x: Float, y: Float, r2: Float): Boolean {
+        if (!visible[i]) return false
+        val dx = sx[i] - x
+        val dy = sy[i] - y
+        return dx * dx + dy * dy <= r2
+    }
+
+    /**
+     * [visibleWithin] along a finger's move from ([x0], [y0]) to ([x1], [y1]), sampled every
+     * [stepPx] (each sample has its own front depth), distinct, in the order they were reached.
+     */
+    fun visibleAlong(x0: Float, y0: Float, x1: Float, y1: Float, radiusPx: Float, depthTolM: Float, stepPx: Float): IntArray {
+        val len = kotlin.math.hypot(x1 - x0, y1 - y0)
+        val steps = (len / stepPx.coerceAtLeast(1f)).toInt().coerceIn(0, 200)
+        val out = LinkedHashSet<Int>()
+        for (k in 0..steps) {
+            val f = if (steps == 0) 1f else k.toFloat() / steps
+            visibleWithin(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, radiusPx, depthTolM).forEach { out += it }
+        }
+        return out.toIntArray()
+    }
+
+    /** Screen distance (px) of LED [i] from the segment ([x0], [y0])-([x1], [y1]). */
+    fun screenDistance(i: Int, x0: Float, y0: Float, x1: Float, y1: Float): Float =
+        MapGeometry.distanceToSegment(sx[i], sy[i], x0, y0, x1, y1)
 
     /**
      * Depth cue of an LED for drawing: 0 at the far side of the scene, 1 at the near side

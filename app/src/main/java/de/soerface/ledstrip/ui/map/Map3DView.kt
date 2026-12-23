@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import de.soerface.ledstrip.effects.Direction3D
 import de.soerface.ledstrip.effects.EffectSpace
 import de.soerface.ledstrip.map.MapGeometry3D
+import de.soerface.ledstrip.map.LightTrail
 import de.soerface.ledstrip.map.MapPainter
 import de.soerface.ledstrip.map.OrbitCamera
 import de.soerface.ledstrip.map.PaintTool
@@ -55,12 +56,13 @@ import kotlin.math.sin
 
 /** Touch input of the 3D view, as LED indices (picked under the finger). */
 interface Map3DInput {
-    /** Sphere brush around each of [centers]. */
+    /** "Through" brush: a sphere around each of [centers]. */
     fun brush(centers: IntArray)
-    /** Paint exactly [indices] (the "under finger" brush). */
+    /** Paint exactly [indices] (the "visible" brush). */
     fun paintLeds(indices: IntArray)
     fun tapLed(i: Int)
-    fun light(center: Int)
+    /** Light: LEDs [indices] glow with [intensities]. */
+    fun light(indices: IntArray, intensities: FloatArray)
     fun lightEnd()
     /** Effects mode: an LED was tapped. */
     fun effectTapLed(i: Int)
@@ -84,7 +86,7 @@ fun InteractiveMap3D(
     brushMode: BrushMode3D,
     /** Brush / Light radius, metres. */
     radiusM: Float,
-    /** Stroke size (for the "under finger" brush, in LED spacings like the 2D map). */
+    /** Stroke size of the tool, in LED spacings (for the fingertip minimum of the brush disc). */
     strokeSize: Float,
     /** Show the brush sphere in the middle (while its size is adjusted). */
     sizePreview: Boolean,
@@ -105,7 +107,7 @@ fun InteractiveMap3D(
             ?: OrbitCamera.front(geometry, w, h)
     }
     val projection = remember(geometry.size) { Projection3D(geometry.size) }
-    /** The LED the brush or light is on, for the sphere preview. */
+    /** The LED the "through" brush is on, for the sphere preview. */
     var touchedLed by remember { mutableStateOf<Int?>(null) }
     var finger by remember { mutableStateOf<Offset?>(null) }
     val currentTool by rememberUpdatedState(tool)
@@ -115,6 +117,7 @@ fun InteractiveMap3D(
     val currentEffects by rememberUpdatedState(effects)
     val currentGeometry by rememberUpdatedState(geometry)
     val currentSize by rememberUpdatedState(strokeSize)
+    val currentRadius by rememberUpdatedState(radiusM)
     var lastTap by remember { mutableStateOf(0L to Offset.Zero) }
 
     Box(
@@ -137,26 +140,24 @@ fun InteractiveMap3D(
                     fun stroke(a: Offset, b: Offset) {
                         if (turnOnly) return
                         val cam = projection.camera ?: return
+                        val g = currentGeometry
+                        val r = discRadiusPx(t, currentRadius, currentSize, cam, density)
+                        val tol = StrokeSize.depthTolM(currentRadius, g.spacingM)
                         when (t) {
-                            PaintTool.BRUSH -> if (currentMode == BrushMode3D.SPHERE) {
+                            PaintTool.BRUSH -> if (currentMode == BrushMode3D.THROUGH) {
                                 val picks = projection.pickAlong(a.x, a.y, b.x, b.y, hitPx, tiePx, stepPx)
                                 if (picks.isNotEmpty()) {
                                     currentInput.brush(picks)
                                     touchedLed = picks.last()
                                 }
                             } else {
-                                val r = strokeRadiusPx3D(currentSize, currentGeometry.spacingM * cam.scaleAt(0f), density)
-                                val n = (kotlin.math.hypot(b.x - a.x, b.y - a.y) / stepPx).toInt().coerceIn(0, 200)
-                                val hit = LinkedHashSet<Int>()
-                                for (k in 0..n) {
-                                    val f = if (n == 0) 1f else k.toFloat() / n
-                                    projection.withinScreen(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, r).forEach { hit += it }
-                                }
-                                if (hit.isNotEmpty()) currentInput.paintLeds(hit.toIntArray())
+                                val hit = projection.visibleAlong(a.x, a.y, b.x, b.y, r, tol, stepPx)
+                                if (hit.isNotEmpty()) currentInput.paintLeds(hit)
                             }
-                            PaintTool.LIGHT -> projection.pick(b.x, b.y, hitPx, tiePx)?.let {
-                                currentInput.light(it)
-                                touchedLed = it
+                            PaintTool.LIGHT -> {
+                                val hit = projection.visibleAlong(a.x, a.y, b.x, b.y, r, tol, stepPx)
+                                val k = FloatArray(hit.size) { LightTrail.falloff(projection.screenDistance(hit[it], a.x, a.y, b.x, b.y), r) }
+                                currentInput.light(hit, k)
                             }
                             PaintTool.TAP -> {}
                         }
@@ -222,22 +223,17 @@ fun InteractiveMap3D(
             drawLeds3D(geometry, projection, colors, brightness)
             if (effects != null && space != null) drawEffectOverlay3D(effects, space, geometry, projection, cam)
             if (effects == null && (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT) && !orbit) {
-                val sphere = tool == PaintTool.LIGHT || brushMode == BrushMode3D.SPHERE
+                val sphere = tool == PaintTool.BRUSH && brushMode == BrushMode3D.THROUGH
+                val r = discRadiusPx(tool, radiusM, strokeSize, cam, density)
                 val led = touchedLed
                 if (sphere && led != null && projection.visible[led]) {
                     drawSphere(Offset(projection.sx[led], projection.sy[led]), radiusM * cam.scaleAt(projection.depth[led]))
                 } else if (!sphere) {
-                    val r = strokeRadiusPx3D(strokeSize, geometry.spacingM * cam.scaleAt(0f), density)
-                    finger?.let { drawCircle(Color.White.copy(alpha = 0.25f), radius = r, center = it, style = Stroke(1.dp.toPx())) }
+                    finger?.let { drawDisc(it, r, strong = false) }
                 }
                 if (sizePreview && finger == null) {
                     val c = Offset(size.width / 2f, size.height / 2f)
-                    if (sphere) drawSphere(c, radiusM * cam.scaleAt(0f))
-                    else {
-                        val r = strokeRadiusPx3D(strokeSize, geometry.spacingM * cam.scaleAt(0f), density)
-                        drawCircle(Amber.copy(alpha = 0.12f), radius = r, center = c)
-                        drawCircle(Amber.copy(alpha = 0.8f), radius = r, center = c, style = Stroke(1.5.dp.toPx()))
-                    }
+                    if (sphere) drawSphere(c, radiusM * cam.scaleAt(0f)) else drawDisc(c, r, strong = true)
                 }
             }
         }
@@ -263,9 +259,23 @@ fun InteractiveMap3D(
     }
 }
 
-/** "Under finger" brush radius on screen: like the 2D map's (size × LED spacing, at least a fingertip). */
-private fun strokeRadiusPx3D(size: Float, spacingPx: Float, density: Float): Float =
-    StrokeSize.radiusPx(size, spacingPx, StrokeSize.DEFAULT_BRUSH, StrokeSize.MIN_BRUSH_DP * density)
+/** Radius on screen of the 3D brush / light disc of [tool]: its world radius at the scene centre, at least a fingertip. */
+private fun discRadiusPx(tool: PaintTool, radiusM: Float, size: Float, cam: OrbitCamera, density: Float): Float {
+    val minDp = if (tool == PaintTool.LIGHT) StrokeSize.MIN_LIGHT_DP else StrokeSize.MIN_BRUSH_DP
+    return StrokeSize.discPx(radiusM, cam.scaleAt(0f), size, StrokeSize.default(tool), minDp * density)
+}
+
+/** The brush disc on screen: a ring (while painting) or a filled amber disc (while the size changes). */
+private fun DrawScope.drawDisc(c: Offset, r: Float, strong: Boolean) {
+    if (r <= 0f || r.isNaN()) return
+    if (strong) {
+        drawCircle(Amber.copy(alpha = 0.12f), radius = r, center = c)
+        drawCircle(Amber.copy(alpha = 0.8f), radius = r, center = c, style = Stroke(1.5.dp.toPx()))
+    } else {
+        drawCircle(Color.White.copy(alpha = 0.07f), radius = r, center = c)
+        drawCircle(Color.White.copy(alpha = 0.35f), radius = r, center = c, style = Stroke(1.dp.toPx()))
+    }
+}
 
 /** The brush sphere: a translucent ball with a rim. */
 private fun DrawScope.drawSphere(c: Offset, r: Float) {

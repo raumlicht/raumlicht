@@ -133,7 +133,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
             override fun brush(centers: IntArray) = viewModel.brush3D(centers)
             override fun paintLeds(indices: IntArray) = viewModel.paintLeds(indices)
             override fun tapLed(i: Int) = viewModel.tapLed(i)
-            override fun light(center: Int) = viewModel.light3D(center)
+            override fun light(indices: IntArray, intensities: FloatArray) = viewModel.light3D(indices, intensities)
             override fun lightEnd() = viewModel.lightEnd()
             override fun effectTapLed(i: Int) = viewModel.effectTapLed(i)
         }
@@ -436,7 +436,7 @@ fun MapScreen(
             val sizeTool = (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT) && !(show3D && paint.orbit3D)
             if (sizeTool) {
                 val size = paint.sizeOf(paint.tool)
-                val sphere = show3D && (paint.tool == PaintTool.LIGHT || paint.brushMode3D == BrushMode3D.SPHERE)
+                val metric = show3D
                 LabeledSlider(
                     "Size",
                     StrokeSize.toSlider(size),
@@ -445,7 +445,7 @@ fun MapScreen(
                         sizeChanges++
                     },
                     0f..1f,
-                    if (sphere) "%.0f cm".format(radius3D * 100) else "%.1f×".format(size),
+                    if (metric) "%.0f cm".format(radius3D * 100) else "%.1f×".format(size),
                 )
             }
             if (show3D && paint.tool == PaintTool.BRUSH && !paint.orbit3D) {
@@ -476,11 +476,11 @@ fun MapScreen(
 
 private fun hint3D(paint: PaintUiState): String = when {
     paint.orbit3D -> "Drag to turn the model, pinch to zoom. \"Set as front\" makes the current side the room's front."
-    paint.tool == PaintTool.BRUSH && paint.brushMode3D == BrushMode3D.SPHERE ->
+    paint.tool == PaintTool.BRUSH && paint.brushMode3D == BrushMode3D.THROUGH ->
         "Drag over the LEDs: the one under your finger and all within the sphere around it are painted, also strips behind. Two fingers turn."
-    paint.tool == PaintTool.BRUSH -> "Drag over the LEDs: everything under your finger is painted, front and back. Two fingers turn."
+    paint.tool == PaintTool.BRUSH -> "Drag over the LEDs: what you see under the disc is painted, not the strips hidden behind it. Two fingers turn."
     paint.tool == PaintTool.TAP -> "Tap an LED to switch it on or off. Two fingers turn."
-    else -> "Swipe over the strip: the LEDs around your finger light up in space and fade out behind it."
+    else -> "Swipe over the strip: the LEDs you see under your finger light up and fade out behind it. Two fingers turn."
 }
 
 private fun hint(paint: PaintUiState): String = when (paint.tool) {

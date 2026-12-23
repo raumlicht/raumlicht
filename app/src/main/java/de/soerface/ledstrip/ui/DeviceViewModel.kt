@@ -156,7 +156,7 @@ data class PaintUiState(
     /** 3D view: one finger turns the view instead of painting ("View" tool). */
     val orbit3D: Boolean = false,
     /** What the 3D brush reaches. */
-    val brushMode3D: BrushMode3D = BrushMode3D.SPHERE,
+    val brushMode3D: BrushMode3D = BrushMode3D.VISIBLE,
 ) {
     /** Stroke size of [tool] (Brush or Light). */
     fun sizeOf(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) lightSize else brushSize
@@ -164,10 +164,18 @@ data class PaintUiState(
 
 /** What the brush reaches in the 3D view. */
 enum class BrushMode3D(val label: String) {
+    /**
+     * The LEDs under the finger (a disc on screen of the brush's size) that are at the front, as
+     * seen from the current angle: strips behind them are not painted (see [de.soerface.ledstrip.map.Projection3D.visibleWithin]).
+     */
+    VISIBLE("Visible"),
     /** The LED under the finger and every LED within the brush radius around it in space (also strips behind). */
-    SPHERE("Sphere"),
-    /** Every LED under the finger on screen, front and back (like the 2D brush). */
-    SCREEN("Under finger"),
+    THROUGH("Through");
+
+    companion object {
+        /** The saved mode; anything else (also the old "SPHERE" / "SCREEN", saved as defaults) is [VISIBLE]. */
+        fun fromSaved(name: String?): BrushMode3D = if (name == THROUGH.name) THROUGH else VISIBLE
+    }
 }
 
 /** What the map screen does: paint by touch, or play an effect in space. */
@@ -721,7 +729,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 brightness = saved.brightness,
                 showPhoto = saved.showPhoto,
                 view3D = saved.view3D,
-                brushMode3D = BrushMode3D.entries.firstOrNull { m -> m.name == saved.brushMode3D } ?: BrushMode3D.SPHERE,
+                brushMode3D = BrushMode3D.fromSaved(saved.brushMode3D),
             )
         }
     }
@@ -797,25 +805,24 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun radius3D(tool: PaintTool = _paint.value.tool): Float =
         StrokeSize.radiusM(_paint.value.sizeOf(tool), _geometry3D.value?.spacingM ?: EffectSpace.DEFAULT_SPACING_M)
 
-    /** 3D brush: paints the spheres around the LEDs [centers] (picked under the finger). */
+    /** 3D brush, "Through": paints the spheres around the LEDs [centers] (picked under the finger). */
     fun brush3D(centers: IntArray) {
         val g = _geometry3D.value ?: return
         val r = radius3D(PaintTool.BRUSH)
         painting { p -> for (c in centers) p.brushSphere(g, c, r, _paint.value.color) }
     }
 
-    /** Paints exactly the LEDs [indices] (the "under finger" 3D brush). */
+    /** Paints exactly the LEDs [indices] (the "visible" 3D brush: picked by the view). */
     fun paintLeds(indices: IntArray) = painting { it.paint(indices, _paint.value.color) }
 
     /** Tap tool on the 3D view: toggles LED [i]. */
     fun tapLed(i: Int) = painting { it.toggleLed(i, _paint.value.color) }
 
-    /** Light tool on the 3D view: the finger is on LED [center]. */
-    fun light3D(center: Int) {
+    /** Light tool on the 3D view: LEDs [indices] (visible under the finger) glow with [intensities]. */
+    fun light3D(indices: IntArray, intensities: FloatArray) {
         val session = paintSession ?: return
-        val g = _geometry3D.value ?: return
         stopPattern()
-        session.lightSphere(g, center, radius3D(PaintTool.LIGHT), _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
+        session.lightLeds(indices, intensities, _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
     }
 
     fun setView3D(on: Boolean) {

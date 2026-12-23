@@ -30,6 +30,17 @@ object StrokeSize {
     /** Radius in metres of the 3D brush / light for [size]: twice the LED spacing per size step (default brush 10 cm at 30 LEDs/m). */
     fun radiusM(size: Float, spacingM: Float): Float = clamp(size) * spacingM * 2f
 
+    /**
+     * Screen radius (px) of the 3D brush / light disc: the world radius [radiusM] at the scene
+     * centre's scale ([pxPerMetre]), at least a fingertip ([minDefaultPx] at the default size,
+     * scaled with the size like [radiusPx]).
+     */
+    fun discPx(radiusM: Float, pxPerMetre: Float, size: Float, defaultSize: Float, minDefaultPx: Float): Float =
+        max(radiusM * pxPerMetre, minDefaultPx * clamp(size) / defaultSize)
+
+    /** Depth tolerance (metres) of the "visible" 3D brush: about its radius, at least two LED spacings. */
+    fun depthTolM(radiusM: Float, spacingM: Float): Float = max(radiusM, 2f * spacingM)
+
     fun default(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) DEFAULT_LIGHT else DEFAULT_BRUSH
 
     /**

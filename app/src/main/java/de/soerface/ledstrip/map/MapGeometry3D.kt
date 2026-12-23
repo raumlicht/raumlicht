@@ -121,6 +121,22 @@ class MapGeometry3D(
         return MapGeometry(px, py, w, h, estimated.copyOf())
     }
 
+    /** A world direction ([v] = x, y, z) in the room frame (right, up, front), in place. */
+    fun toRoomDir(v: FloatArray) {
+        val x = v[0]
+        val z = v[2]
+        v[0] = x * rightX + z * rightZ
+        v[2] = x * frontX + z * frontZ
+    }
+
+    /** A room-frame direction ([v] = right, up, front) in world coordinates, in place. */
+    fun toWorldDir(v: FloatArray) {
+        val rx = v[0]
+        val rz = v[2]
+        v[0] = rx * rightX + rz * frontX
+        v[2] = rx * rightZ + rz * frontZ
+    }
+
     /** The same LEDs with another front. */
     fun withFront(yaw: Double): MapGeometry3D = MapGeometry3D(xs, ys, zs, estimated, spacingM, yaw)
 
