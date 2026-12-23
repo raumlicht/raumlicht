@@ -17,6 +17,7 @@ import de.soerface.ledstrip.map.MapGeometry
 import de.soerface.ledstrip.map.MapPainter
 import de.soerface.ledstrip.map.PaintSession
 import de.soerface.ledstrip.map.PaintTool
+import de.soerface.ledstrip.map.StrokeSize
 import de.soerface.ledstrip.data.SettingsRepository
 import de.soerface.ledstrip.ui.test.TestPattern
 import de.soerface.ledstrip.ui.test.TestPatterns
@@ -82,9 +83,13 @@ data class PaintUiState(
     /** Global brightness 0..1, applied when sending. */
     val brightness: Float = 0.7f,
     val showPhoto: Boolean = true,
-    /** Range tool: first LED selected, waiting for the second tap. */
-    val rangeStart: Int? = null,
-)
+    /** Stroke width of Brush and Light, in LED spacings (see [StrokeSize]). */
+    val brushSize: Float = StrokeSize.DEFAULT_BRUSH,
+    val lightSize: Float = StrokeSize.DEFAULT_LIGHT,
+) {
+    /** Stroke size of [tool] (Brush or Light). */
+    fun sizeOf(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) lightSize else brushSize
+}
 
 /** What the map screen does: paint by touch, or play an effect in space. */
 enum class MapMode { PAINT, EFFECTS }
@@ -295,7 +300,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         paintSession?.stop()
         val wasPlaying = effectPlayer?.playing == true
         effectPlayer?.stop()
-        _paint.update { it.copy(rangeStart = null) }
         val out = output
         if (map == null || out == null || map.ledCount != out.ledCount) {
             paintSession = null
@@ -343,7 +347,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
         _paint.update {
             it.copy(
-                tool = saved.tool?.let { t -> PaintTool.entries.firstOrNull { e -> e.name == t } } ?: it.tool,
+                tool = PaintTool.fromSaved(saved.tool),
+                brushSize = saved.brushSize?.let(StrokeSize::clamp) ?: StrokeSize.DEFAULT_BRUSH,
+                lightSize = saved.lightSize?.let(StrokeSize::clamp) ?: StrokeSize.DEFAULT_LIGHT,
                 color = saved.color ?: it.color,
                 hue = saved.hue ?: it.hue,
                 customSelected = saved.customSelected,
@@ -368,8 +374,14 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setTool(tool: PaintTool) {
-        paintSession?.painter?.cancelRange()
-        _paint.update { it.copy(tool = tool, rangeStart = null) }
+        _paint.update { it.copy(tool = tool) }
+        scheduleSave()
+    }
+
+    /** Stroke width of the selected tool (Brush or Light), in LED spacings. */
+    fun setStrokeSize(size: Float) {
+        val s = StrokeSize.clamp(size)
+        _paint.update { if (it.tool == PaintTool.LIGHT) it.copy(lightSize = s) else it.copy(brushSize = s) }
         scheduleSave()
     }
 
@@ -400,11 +412,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         painting { it.brush(x0, y0, x1, y1, radius, _paint.value.color) }
 
     fun tap(x: Float, y: Float, hitRadius: Float) = painting { it.toggle(x, y, hitRadius, _paint.value.color) }
-
-    fun rangeTap(x: Float, y: Float, hitRadius: Float) {
-        painting { it.rangeTap(x, y, hitRadius, _paint.value.color) }
-        _paint.update { it.copy(rangeStart = paintSession?.painter?.rangeStart) }
-    }
 
     /** Light: the finger moved (or rests, if equal) from (x0, y0) to (x1, y1). Nothing is saved. */
     fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) {
@@ -523,6 +530,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             hue = p.hue,
             customSelected = p.customSelected,
             showPhoto = p.showPhoto,
+            brushSize = p.brushSize,
+            lightSize = p.lightSize,
             mode = e.mode.name,
             effect = e.kind.name,
             effectParams = e.params.mapKeys { it.key.name },

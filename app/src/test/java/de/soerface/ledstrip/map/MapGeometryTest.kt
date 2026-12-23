@@ -48,13 +48,6 @@ class MapGeometryTest {
     }
 
     @Test
-    fun rangeInStripOrder() {
-        assertEquals(3..7, MapGeometry.range(3, 7))
-        assertEquals(3..7, MapGeometry.range(7, 3))
-        assertEquals(5..5, MapGeometry.range(5, 5))
-    }
-
-    @Test
     fun fromLedMapUsesImagePixels() {
         val map = LedMap(
             ledCount = 3, imageWidth = 400, imageHeight = 200,

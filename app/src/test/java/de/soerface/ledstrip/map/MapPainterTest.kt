@@ -43,20 +43,11 @@ class MapPainterTest {
     }
 
     @Test
-    fun rangeFillsBetweenTwoTapsInStripOrder() {
-        val p = painter()
-        assertNull(p.rangeTap(71f, 0f, 6f, red))
-        assertEquals(7, p.rangeStart)
-        assertEquals(2..7, p.rangeTap(19f, 1f, 6f, red))
-        assertNull(p.rangeStart)
-        assertArrayEquals(intArrayOf(0, 0, red, red, red, red, red, red, 0, 0), p.painted())
-        // a miss is ignored, tapping the start again cancels
-        p.rangeTap(0f, 0f, 6f, blue)
-        assertNull(p.rangeTap(0f, 50f, 6f, blue))
-        assertEquals(0, p.rangeStart)
-        assertNull(p.rangeTap(1f, 0f, 6f, blue))
-        assertNull(p.rangeStart)
-        assertEquals(0, p[0])
+    fun removedRangeToolFallsBackToBrush() {
+        assertEquals(PaintTool.BRUSH, PaintTool.fromSaved("RANGE"))
+        assertEquals(PaintTool.BRUSH, PaintTool.fromSaved(null))
+        assertEquals(PaintTool.LIGHT, PaintTool.fromSaved("LIGHT"))
+        assertEquals(listOf(PaintTool.BRUSH, PaintTool.TAP, PaintTool.LIGHT), PaintTool.entries)
     }
 
     @Test

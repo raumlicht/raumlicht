@@ -86,9 +86,6 @@ class MapGeometry(
             BooleanArray(map.ledCount) { map.leds[it].estimated },
         )
 
-        /** Indices from [a] to [b] inclusive in strip order, whichever comes first. */
-        fun range(a: Int, b: Int): IntRange = min(a, b)..max(a, b)
-
         fun distanceToSegment(px: Float, py: Float, x0: Float, y0: Float, x1: Float, y1: Float): Float {
             val dx = x1 - x0
             val dy = y1 - y0

@@ -19,6 +19,9 @@ data class SavedPaint(
     val hue: Float? = null,
     val customSelected: Boolean = false,
     val showPhoto: Boolean = true,
+    /** Stroke width of Brush and Light, in LED spacings; null = default. */
+    val brushSize: Float? = null,
+    val lightSize: Float? = null,
     /** "PAINT" or "EFFECTS". */
     val mode: String? = null,
     /** Name of the selected effect kind. */

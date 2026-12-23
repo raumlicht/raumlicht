@@ -9,10 +9,13 @@ enum class PaintTool(val label: String) {
     BRUSH("Brush"),
     /** Tap to toggle the nearest LED. */
     TAP("Tap"),
-    /** Tap the first and the last LED to fill everything between them along the strip. */
-    RANGE("Range"),
     /** Live touch: LEDs near the finger glow and fade out; nothing is painted. */
-    LIGHT("Light"),
+    LIGHT("Light");
+
+    companion object {
+        /** The tool saved under [name]; unknown or removed tools (e.g. the old "RANGE") give [BRUSH]. */
+        fun fromSaved(name: String?): PaintTool = entries.firstOrNull { it.name == name } ?: BRUSH
+    }
 }
 
 /**
@@ -25,10 +28,6 @@ class MapPainter(val geometry: MapGeometry, initial: IntArray? = null, fadeMilli
 
     private val colors = IntArray(size) { i -> initial?.getOrNull(i)?.and(0xFFFFFF) ?: 0 }
     val trail = LightTrail(size, fadeMillis)
-
-    /** First LED of a range being selected with [PaintTool.RANGE], or null. */
-    var rangeStart: Int? = null
-        private set
 
     /** Painted colour of LED [i]. */
     operator fun get(i: Int): Int = colors[i]
@@ -50,29 +49,6 @@ class MapPainter(val geometry: MapGeometry, initial: IntArray? = null, fadeMilli
         val i = geometry.nearest(x, y, hitRadius) ?: return null
         set(i, if (colors[i] != 0) 0 else color)
         return i
-    }
-
-    /**
-     * Range tool: the first tap selects the LED nearest to (x, y), the second fills all LEDs
-     * from the first to this one (in strip order) with [color]. Tapping the same LED again
-     * cancels. A tap that hits no LED is ignored. Returns the range filled, if any.
-     */
-    fun rangeTap(x: Float, y: Float, hitRadius: Float, color: Int): IntRange? {
-        val i = geometry.nearest(x, y, hitRadius) ?: return null
-        val start = rangeStart
-        if (start == null) {
-            rangeStart = i
-            return null
-        }
-        rangeStart = null
-        if (start == i) return null
-        val r = MapGeometry.range(start, i)
-        fill(r, color)
-        return r
-    }
-
-    fun cancelRange() {
-        rangeStart = null
     }
 
     fun fill(range: IntRange, color: Int) {

@@ -43,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -74,6 +75,7 @@ import de.soerface.ledstrip.effects.EffectSpace
 import de.soerface.ledstrip.map.MapGeometry
 import de.soerface.ledstrip.map.MapPainter
 import de.soerface.ledstrip.map.PaintTool
+import de.soerface.ledstrip.map.StrokeSize
 import de.soerface.ledstrip.map.Viewport
 import de.soerface.ledstrip.ui.DeviceUiState
 import de.soerface.ledstrip.ui.DeviceViewModel
@@ -84,6 +86,7 @@ import de.soerface.ledstrip.ui.PaintUiState
 import de.soerface.ledstrip.ui.test.TestPattern
 import de.soerface.ledstrip.ui.test.TestPatterns
 import de.soerface.ledstrip.ui.theme.Amber
+import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -91,7 +94,6 @@ import kotlin.math.roundToInt
 interface MapInput {
     fun brush(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float)
     fun tap(x: Float, y: Float, hitRadius: Float)
-    fun rangeTap(x: Float, y: Float, hitRadius: Float)
     fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float)
     fun lightEnd()
     /** Effects mode: a tap at (x, y). */
@@ -113,7 +115,6 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         object : MapInput {
             override fun brush(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) = viewModel.brush(x0, y0, x1, y1, radius)
             override fun tap(x: Float, y: Float, hitRadius: Float) = viewModel.tap(x, y, hitRadius)
-            override fun rangeTap(x: Float, y: Float, hitRadius: Float) = viewModel.rangeTap(x, y, hitRadius)
             override fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) = viewModel.light(x0, y0, x1, y1, radius)
             override fun lightEnd() = viewModel.lightEnd()
             override fun effectTap(x: Float, y: Float) = viewModel.effectTap(x, y)
@@ -138,6 +139,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         onEffectParams = viewModel::updateEffect,
         onResetEffect = viewModel::resetEffect,
         onTool = viewModel::setTool,
+        onStrokeSize = viewModel::setStrokeSize,
         onColor = viewModel::setColor,
         onHue = viewModel::setHue,
         onBrightness = viewModel::setBrightness,
@@ -168,6 +170,7 @@ fun MapScreen(
     onEffectParams: ((EffectParams) -> EffectParams) -> Unit,
     onResetEffect: () -> Unit,
     onTool: (PaintTool) -> Unit,
+    onStrokeSize: (Float) -> Unit,
     onColor: (Int) -> Unit,
     onHue: (Float) -> Unit,
     onBrightness: (Float) -> Unit,
@@ -183,6 +186,15 @@ fun MapScreen(
 ) {
     val session = state.session
     var menu by remember { mutableStateOf(false) }
+    // the stroke size circle shows on the map for a moment after the slider moved
+    var sizeChanges by remember { mutableIntStateOf(0) }
+    var sizePreview by remember { mutableStateOf(false) }
+    LaunchedEffect(sizeChanges) {
+        if (sizeChanges == 0) return@LaunchedEffect
+        sizePreview = true
+        delay(1_200)
+        sizePreview = false
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -261,7 +273,8 @@ fun MapScreen(
                     photo = state.mapPhoto.takeIf { paint.showPhoto },
                     colors = colors,
                     tool = paint.tool,
-                    rangeStart = paint.rangeStart,
+                    strokeSize = paint.sizeOf(paint.tool),
+                    sizePreview = sizePreview && (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT),
                     brightness = paint.brightness,
                     input = input,
                     effects = effects.takeIf { effectsMode },
@@ -312,8 +325,21 @@ fun MapScreen(
                     )
                 }
             }
+            if (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT) {
+                val size = paint.sizeOf(paint.tool)
+                LabeledSlider(
+                    "Size",
+                    StrokeSize.toSlider(size),
+                    {
+                        onStrokeSize(StrokeSize.fromSlider(it))
+                        sizeChanges++
+                    },
+                    0f..1f,
+                    "%.1f×".format(size),
+                )
+            }
             Text(
-                hint(paint, map),
+                hint(paint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -330,11 +356,9 @@ fun MapScreen(
     }
 }
 
-private fun hint(paint: PaintUiState, map: LedMap): String = when (paint.tool) {
+private fun hint(paint: PaintUiState): String = when (paint.tool) {
     PaintTool.BRUSH -> "Drag over the LEDs to paint them. Two fingers zoom and move the map."
     PaintTool.TAP -> "Tap an LED to switch it on or off."
-    PaintTool.RANGE -> paint.rangeStart?.let { "LED ${it + 1} of ${map.ledCount} selected. Now tap the last LED of the range." }
-        ?: "Tap the first LED, then the last: everything between them along the strip is filled."
     PaintTool.LIGHT -> "Swipe over the strip: the LEDs under your finger light up and fade out behind it. Nothing is painted."
 }
 
@@ -433,7 +457,10 @@ fun InteractiveMap(
     photo: Bitmap?,
     colors: IntArray?,
     tool: PaintTool,
-    rangeStart: Int?,
+    /** Stroke width of Brush / Light in LED spacings. */
+    strokeSize: Float,
+    /** Show the stroke size as a circle in the middle of the map (while it is adjusted). */
+    sizePreview: Boolean,
     brightness: Float,
     input: MapInput,
     /** Non-null in effects mode: touches go to the effect, and its direction or origin is drawn. */
@@ -451,6 +478,7 @@ fun InteractiveMap(
     var finger by remember { mutableStateOf<Offset?>(null) }
     val image: ImageBitmap? = remember(photo) { photo?.asImageBitmap() }
     val currentTool by rememberUpdatedState(tool)
+    val currentSize by rememberUpdatedState(strokeSize)
     val currentInput by rememberUpdatedState(input)
     val currentGeometry by rememberUpdatedState(geometry)
 
@@ -461,13 +489,10 @@ fun InteractiveMap(
             .onSizeChanged { viewSize = it }
             .pointerInput(Unit) {
                 fun vp() = viewport
-                fun radii(v: Viewport): Triple<Float, Float, Float> {
-                    val spacingPx = currentGeometry.spacing * v.scale
-                    val brush = max(1.5f * spacingPx, 12.dp.toPx())
-                    val light = max(2.2f * spacingPx, 32.dp.toPx())
-                    val hit = max(1.0f * spacingPx, 22.dp.toPx())
-                    return Triple(v.toMapDistance(brush), v.toMapDistance(light), v.toMapDistance(hit))
-                }
+                fun strokeRadius(v: Viewport): Float =
+                    v.toMapDistance(strokeRadiusPx(currentTool, currentSize, currentGeometry.spacing * v.scale, density))
+                fun hitRadius(v: Viewport): Float =
+                    v.toMapDistance(max(1.0f * currentGeometry.spacing * v.scale, 22.dp.toPx()))
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val t = currentTool
@@ -486,14 +511,14 @@ fun InteractiveMap(
                             }
                             return
                         }
-                        val (brushR, lightR, _) = radii(v)
+                        val r = strokeRadius(v)
                         val x0 = v.toMapX(a.x)
                         val y0 = v.toMapY(a.y)
                         val x1 = v.toMapX(b.x)
                         val y1 = v.toMapY(b.y)
                         when (t) {
-                            PaintTool.BRUSH -> currentInput.brush(x0, y0, x1, y1, brushR)
-                            PaintTool.LIGHT -> currentInput.light(x0, y0, x1, y1, lightR)
+                            PaintTool.BRUSH -> currentInput.brush(x0, y0, x1, y1, r)
+                            PaintTool.LIGHT -> currentInput.light(x0, y0, x1, y1, r)
                             else -> {}
                         }
                     }
@@ -533,14 +558,7 @@ fun InteractiveMap(
                         if (v != null && fx != null) {
                             currentInput.effectTap(v.toMapX(down.position.x), v.toMapY(down.position.y))
                         } else if (v != null) {
-                            val hit = radii(v).third
-                            val x = v.toMapX(down.position.x)
-                            val y = v.toMapY(down.position.y)
-                            when (t) {
-                                PaintTool.TAP -> currentInput.tap(x, y, hit)
-                                PaintTool.RANGE -> currentInput.rangeTap(x, y, hit)
-                                else -> {}
-                            }
+                            if (t == PaintTool.TAP) currentInput.tap(v.toMapX(down.position.x), v.toMapY(down.position.y), hitRadius(v))
                         }
                     }
                 }
@@ -561,15 +579,13 @@ fun InteractiveMap(
             }
             drawLeds(geometry, v, colors, brightness)
             effects?.let { drawEffectOverlay(it, space, v) }
-            rangeStart?.takeIf { it < geometry.size }?.let { i ->
-                val r = ledRadius(geometry, v)
-                drawCircle(Amber, radius = r * 2f, center = Offset(v.toScreenX(geometry.xs[i]), v.toScreenY(geometry.ys[i])), style = Stroke(2.dp.toPx()))
-            }
-            finger?.let { f ->
-                if (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT) {
-                    val spacingPx = geometry.spacing * v.scale
-                    val r = if (tool == PaintTool.BRUSH) max(1.5f * spacingPx, 12.dp.toPx()) else max(2.2f * spacingPx, 32.dp.toPx())
-                    drawCircle(Color.White.copy(alpha = 0.25f), radius = r, center = f, style = Stroke(1.dp.toPx()))
+            if (effects == null && (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT)) {
+                val r = strokeRadiusPx(tool, strokeSize, geometry.spacing * v.scale, density)
+                finger?.let { f -> drawCircle(Color.White.copy(alpha = 0.25f), radius = r, center = f, style = Stroke(1.dp.toPx())) }
+                if (sizePreview && finger == null) {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(Amber.copy(alpha = 0.12f), radius = r, center = c)
+                    drawCircle(Amber.copy(alpha = 0.8f), radius = r, center = c, style = Stroke(1.5.dp.toPx()))
                 }
             }
         }
@@ -582,6 +598,12 @@ fun InteractiveMap(
             )
         }
     }
+}
+
+/** Brush / Light radius on screen in px for [size] LED spacings ([spacingPx] on screen). */
+private fun strokeRadiusPx(tool: PaintTool, size: Float, spacingPx: Float, density: Float): Float {
+    val minDp = if (tool == PaintTool.LIGHT) StrokeSize.MIN_LIGHT_DP else StrokeSize.MIN_BRUSH_DP
+    return StrokeSize.radiusPx(size, spacingPx, StrokeSize.default(tool), minDp * density)
 }
 
 private fun DrawScope.ledRadius(geometry: MapGeometry, v: Viewport): Float =
