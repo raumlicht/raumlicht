@@ -62,6 +62,27 @@ class CaptureTimings(
     /** Frames of the sequence used (it grows if the LEDs clip). */
     @Volatile var sequenceFrames = 0
 
+    /** Colour patterns: core pixels with an undecided channel, margins per channel; fallback taken. */
+    @Volatile var colorUndecided: Float? = null
+    @Volatile var colorMargins: FloatArray? = null
+    @Volatile var colorFallback = false
+
+    @Volatile private var colorDecoding: String? = null
+
+    /** Colour patterns, after decoding: how, from how many frames, the crosstalk matrix and the channel margins. */
+    fun noteColorDecoding(mode: String, frames: Int, matrix: List<Float>?, margins: List<Float>?) {
+        colorDecoding = buildString {
+            append("Colour decoding: $mode, $frames frames")
+            matrix?.let { m -> append(", crosstalk (rows camera R/G/B) " + Mat3f.format(m.toFloatArray())) }
+            margins?.let { ms -> append(", min channel margins R/G/B " + ms.joinToString("/") { "%.2f".format(it) }) }
+        }
+    }
+
+    fun noteColor(undecided: Float?, margins: FloatArray?) {
+        colorUndecided = undecided
+        colorMargins = margins
+    }
+
     /** All-on measured at LED [level]: [saturation] = fraction of clipped LED pixels. */
     @Synchronized
     fun noteBrightness(level: Int, saturation: Float) {
@@ -126,6 +147,12 @@ class CaptureTimings(
             appendLine(line("retake", retake))
             appendLine(line("process", process))
             if (sequenceFrames > 0) appendLine("Sequence: $sequenceFrames frames" + if (brightness.isEmpty()) "" else " (${brightness.joinToString(" -> ")})")
+            if (colorUndecided != null || colorFallback) {
+                val m = colorMargins?.let { ms -> " margins R/G/B " + ms.joinToString("/") { "%.2f".format(it) } } ?: ""
+                val u = colorUndecided?.let { "%.0f %% of LED pixels with an undecided channel".format(100 * it) } ?: "no colour frames"
+                appendLine("Colour patterns: $u$m" + if (colorFallback) " -> grayscale bit frames added" else "")
+            }
+            colorDecoding?.let { appendLine(it) }
             appendLine("Retakes $retakes (gyro $retakesByGyro, image $retakesByImage), stale timeouts $staleTimeouts, unchanged $unchangedFrames, partial frames $partialFrames")
             if (imageIgnored > 0) appendLine("Image motion not trusted $imageIgnored times (no texture or weak match, gyro decides)")
             gyroAtRest()?.let { appendLine("Gyro while steady: median %.0f px/s (retake above %.0f)".format(it, retakeSpeed)) }

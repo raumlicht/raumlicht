@@ -3,6 +3,7 @@ package de.soerface.ledstrip.calibration.sim
 import de.soerface.ledstrip.calibration.CameraFrame
 import de.soerface.ledstrip.calibration.FrameSource
 import de.soerface.ledstrip.wled.LedFrame
+import de.soerface.ledstrip.calibration.ColorImage
 import de.soerface.ledstrip.calibration.GrayImage
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -86,7 +87,7 @@ class VirtualFrameSource(
         val wait = slot - clock()
         if (wait > 0) delay((wait + 999_999) / 1_000_000)
         val started = System.nanoTime()
-        val image = render(slot)
+        val (image, color) = render(slot)
         val took = (System.nanoTime() - started) / 1e6
         synchronized(this) {
             renderCount++
@@ -94,7 +95,7 @@ class VirtualFrameSource(
             renderMaxMillis = maxOf(renderMaxMillis, took)
         }
         val exposureStart = slot - (latencyMillis + exposureMillis) * 1_000_000
-        return CameraFrame(image, slot, if (reportExposure) exposureStart else null).also { last = it }
+        return CameraFrame(image, slot, if (reportExposure) exposureStart else null, color).also { last = it }
     }
 
     fun resetStats() = synchronized(this) {
@@ -106,10 +107,34 @@ class VirtualFrameSource(
     /** A frame of what the camera sees right now (for a live preview). */
     fun current(): CameraFrame {
         val now = clock()
-        return CameraFrame(render(now), now)
+        val (image, color) = render(now)
+        return CameraFrame(image, now, color = color)
     }
 
-    private fun render(timeNanos: Long): GrayImage {
+    /** Luma, and the colour frame if the camera renders colour. */
+    private fun render(timeNanos: Long): Pair<GrayImage, ColorImage?> {
+        if (camera.config.color != null) {
+            val exposed = timeNanos - latencyMillis * 1_000_000
+            val start = exposed - exposureMillis * 1_000_000
+            val m = motion
+            var t = start
+            val parts = history.during(start, exposed).flatMap { (leds, w) ->
+                val from = t
+                t += (w * (exposed - start)).toLong()
+                // a few poses per state if the camera moves (motion blur)
+                val n = if (m == null) 1 else 3
+                (0 until n).map { j ->
+                    val at = from + ((j + 0.5) / n * (t - from)).toLong()
+                    Triple(leds, m?.pose(at) ?: CameraPose.ZERO, w / n)
+                }
+            }
+            val (luma, color) = camera.renderColorMix(parts)
+            return luma to color
+        }
+        return renderGray(timeNanos) to null
+    }
+
+    private fun renderGray(timeNanos: Long): GrayImage {
         val exposed = timeNanos - latencyMillis * 1_000_000
         val start = exposed - exposureMillis * 1_000_000
         val states = history.during(start, exposed)

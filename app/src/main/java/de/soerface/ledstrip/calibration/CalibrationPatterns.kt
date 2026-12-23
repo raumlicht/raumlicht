@@ -22,6 +22,19 @@ sealed interface PatternStep {
 
     /** All LEDs on again at the end, to detect if the camera moved during the capture. */
     data object AllOnAgain : PatternStep
+
+    /**
+     * Colour patterns (experimental): all LEDs in one primary colour (0 red, 1 green, 2 blue) at
+     * the LED level, to measure how the camera mixes the LED colours (the crosstalk matrix).
+     */
+    data class Primary(val channel: Int) : PatternStep
+
+    /**
+     * Colour patterns (experimental): three code bits in one frame, one per colour channel
+     * ([CalibrationPatterns.colorBit]): LED i is red if its first bit is set, green for the
+     * second, blue for the third, mixed for several.
+     */
+    data class ColorCode(val frame: Int) : PatternStep
 }
 
 /**
@@ -39,20 +52,59 @@ class CalibrationPatterns(
     val level: Int = DEFAULT_LEVEL,
     val refineEvery: Int = 0,
     val inverse: Boolean = false,
+    /**
+     * Experimental colour patterns: three bits per frame in the red, green and blue channels.
+     * Sequence: all on (white), all off, the three primaries (unless [primaries] is false: the
+     * crosstalk matrix is known), ceil(bits / 3) colour frames; no all-on again. 8 frames for
+     * 150 LEDs (5 without the primaries).
+     */
+    val color: Boolean = false,
+    val primaries: Boolean = true,
+    /** Colour patterns whose channels could not be told apart: the grayscale bit frames as well. */
+    val grayFallback: Boolean = false,
 ) {
-    constructor(ledCount: Int, config: CalibrationConfig) : this(ledCount, config.ledLevel, config.refineEvery, config.inverseFrames)
+    constructor(ledCount: Int, config: CalibrationConfig) : this(
+        ledCount, config.ledLevel, config.refineEvery, config.inverseFrames,
+        color = config.colorPatterns, primaries = config.colorMatrix == null,
+    )
 
     val bits: Int = bitsFor(ledCount)
+
+    /** Colour frames: three bits each. */
+    val colorFrames: Int = if (color) (bits + 2) / 3 else 0
+
+    private val order = bitOrder(bits)
+
+    /**
+     * The code bit that colour frame [frame] shows in [channel] (0 red, 1 green, 2 blue), or -1.
+     * In the alternating fine/coarse [bitOrder]: every colour frame has a fine bit, so its change
+     * shows wherever a few LEDs are in view.
+     */
+    fun colorBit(frame: Int, channel: Int): Int = order.getOrElse(3 * frame + channel) { -1 }
+
+    /** The same sequence with other parameters (the brightness adaptation). */
+    fun with(
+        level: Int = this.level,
+        refineEvery: Int = this.refineEvery,
+        inverse: Boolean = this.inverse,
+        grayFallback: Boolean = this.grayFallback,
+    ) = CalibrationPatterns(ledCount, level, refineEvery, inverse, color, primaries, grayFallback)
 
     val steps: List<PatternStep> = buildList {
         add(PatternStep.AllOn)
         add(PatternStep.AllOff)
-        for (b in bitOrder(bits)) {
-            add(PatternStep.Bit(b, inverse = false))
-            if (inverse) add(PatternStep.Bit(b, inverse = true))
+        if (color) {
+            if (primaries) for (c in 0 until 3) add(PatternStep.Primary(c))
+            for (f in 0 until colorFrames) add(PatternStep.ColorCode(f))
+        }
+        if (!color || grayFallback) {
+            for (b in order) {
+                add(PatternStep.Bit(b, inverse = false))
+                if (inverse) add(PatternStep.Bit(b, inverse = true))
+            }
         }
         if (refineEvery >= 2) for (p in 0 until refineEvery) add(PatternStep.Sparse(p, refineEvery))
-        add(PatternStep.AllOnAgain)
+        if (!color) add(PatternStep.AllOnAgain)
     }
 
     private val on = rgb(level, level, level)
@@ -65,6 +117,22 @@ class CalibrationPatterns(
             if (set != step.inverse) on else 0
         }
         is PatternStep.Sparse -> LedFrame(ledCount) { i -> if (i % step.every == step.phase) on else 0 }
+        is PatternStep.Primary -> LedFrame.solid(ledCount, channel(step.channel))
+        is PatternStep.ColorCode -> LedFrame(ledCount) { i ->
+            val code = gray(i)
+            var c = 0
+            for (ch in 0 until 3) {
+                val b = colorBit(step.frame, ch)
+                if (b >= 0 && (code shr b) and 1 == 1) c = c or channel(ch)
+            }
+            c
+        }
+    }
+
+    private fun channel(c: Int): Int = when (c) {
+        0 -> rgb(level, 0, 0)
+        1 -> rgb(0, level, 0)
+        else -> rgb(0, 0, level)
     }
 
     companion object {

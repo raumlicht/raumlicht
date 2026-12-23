@@ -69,6 +69,23 @@ data class CalibrationConfig(
     val stripRollbackMillis: Long = 4_500,
     /** Abort after this many drop-outs in one capture. */
     val maxStripRecoveries: Int = 4,
+    /**
+     * Experimental: colour patterns, three bits per frame in the LEDs' red, green and blue
+     * channels (see [CalibrationPatterns.color]); 8 frames instead of 11. If the camera cannot
+     * tell the channels apart well enough, the capture adds the grayscale bit frames.
+     */
+    val colorPatterns: Boolean = false,
+    /**
+     * Colour patterns: the camera's response (rows: camera R, G, B) to the LED channels (columns),
+     * row-major, if known from an earlier capture with the same camera settings; then the three
+     * primary frames are left out. Null: measured in every capture.
+     */
+    val colorMatrix: List<Float>? = null,
+    /**
+     * Colour patterns: if more than this fraction of the LED core pixels cannot decide a channel
+     * by [minMargin], the capture adds the grayscale bit frames (and decodes those).
+     */
+    val colorFallbackFraction: Float = 0.25f,
 ) {
     /** The same settings with the robust sequence: inverse frames and sparse refinement frames. */
     fun robust(): CalibrationConfig = copy(inverseFrames = true, refineEvery = CalibrationPatterns.DEFAULT_REFINE_EVERY)
@@ -93,6 +110,15 @@ data class CalibrationStats(
     val refined: Int = 0,
     /** Fraction of the LED pixels that are clipped (255) in the all-on frame: overexposure. */
     val saturation: Float = 0f,
+    /** Colour patterns: how they were decoded ("colour", "grayscale fallback"); null without. */
+    val colorMode: String? = null,
+    /** Colour patterns: the crosstalk matrix used (rows camera R, G, B; columns LED R, G, B). */
+    val colorMatrix: List<Float>? = null,
+    /**
+     * Colour patterns: per channel (R, G, B) the margin by which the LED core pixels decide it
+     * (10th percentile; 1 = clean, below [CalibrationConfig.minMargin] = undecided).
+     */
+    val colorMargins: List<Float>? = null,
 )
 
 /** Pixel position of one LED in the reference frame, before normalization. */
@@ -144,9 +170,20 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
      * [CaptureOutcome.Completed.shifts]); used where frames that are registered as a group
      * (a pattern and its inverse, the sparse frames) moved against each other.
      */
-    fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0, hints: Map<PatternStep, Shift>? = null): CalibrationResult {
+    fun decode(
+        captures: Map<PatternStep, GrayImage>,
+        createdAtMillis: Long = 0,
+        hints: Map<PatternStep, Shift>? = null,
+        /** Colour patterns: the RGB frames of the colour steps and of all-on / all-off. */
+        colors: Map<PatternStep, ColorImage>? = null,
+    ): CalibrationResult {
         val on = requireNotNull(captures[PatternStep.AllOn]) { "missing all-on frame" }
         for (step in patterns.steps) requireNotNull(captures[step]) { "missing frame $step" }
+        // colour patterns, unless the capture fell back to the grayscale bit frames
+        val grayBits = (0 until patterns.bits).all { PatternStep.Bit(it, false) in captures }
+        colorCapture = if (grayBits || colors == null) null else colors
+        colorFallback = grayBits && captures.keys.any { it is PatternStep.ColorCode }
+        colorInfo = null
         // the capture may have added inverse and sparse frames (bright LEDs, see CalibrationRunner)
         sparseSteps = captures.keys.filterIsInstance<PatternStep.Sparse>().sortedBy { it.phase }
             .takeIf { s -> s.size >= 2 && s.all { it.every == s.size } && s.indices.all { s[it].phase == it } } ?: emptyList()
@@ -158,7 +195,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         // Pass 1: coarse registration by content that should be identical, then locate.
         var shifts = coarseShifts(captures, maxShift, hints)
         motionFailure(shifts, limit)?.let { return failed(it, shifts, on, null) }
-        var located = locate(align(captures, shifts))
+        var located = locate(align(captures, shifts), shifts)
 
         // Pass 2 (hand shake): now that we know where every LED is, register each frame on its
         // own against a synthetic image of exactly the LEDs it lights, then locate again.
@@ -167,7 +204,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         if (config.tolerateShake && moved && located.failure == null) {
             shifts = fineShifts(captures, shifts, located, maxShift)
             motionFailure(shifts, limit)?.let { return failed(it, shifts, on, located) }
-            val second = locate(align(captures, shifts))
+            val second = locate(align(captures, shifts), shifts)
             if (second.failure == null) located = second
         }
         located.failure?.let { return failed(it, shifts, on, located) }
@@ -199,6 +236,13 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             medianSpacingPx = located?.spacing ?: 0f,
             refined = located?.refined ?: 0,
             saturation = located?.saturation ?: 0f,
+            colorMode = when {
+                colorCapture != null -> "colour"
+                colorFallback -> "grayscale fallback"
+                else -> null
+            },
+            colorMatrix = colorInfo?.matrix?.toList(),
+            colorMargins = colorInfo?.margins?.toList(),
         )
     }
 
@@ -207,8 +251,8 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
 
     private fun motionFailure(shifts: Map<PatternStep, Shift>, limit: Float): CalibrationFailure? {
         val reliable = shifts.values.filter { it.score >= config.minRegistrationScore }
-        val end = shifts.getValue(PatternStep.AllOnAgain)
-        val endShift = if (end.score >= config.minRegistrationScore) end.magnitude else Float.MAX_VALUE
+        val end = shifts[PatternStep.AllOnAgain]
+        val endShift = if (end == null) 0f else if (end.score >= config.minRegistrationScore) end.magnitude else Float.MAX_VALUE
         val maxSeen = reliable.maxOfOrNull { it.magnitude } ?: 0f
         if (maxSeen <= limit && endShift <= limit) return null
         return CalibrationFailure(
@@ -219,6 +263,13 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
 
     /** The sparse refinement frames of the capture being decoded (all phases of one k), else empty. */
     private var sparseSteps: List<PatternStep.Sparse> = emptyList()
+
+    /** The capture being decoded uses colour patterns: its RGB frames (unaligned); else null. */
+    private var colorCapture: Map<PatternStep, ColorImage>? = null
+    /** Colour patterns that fell back to the grayscale bit frames. */
+    private var colorFallback = false
+    /** Matrix and margins of the last colour decoding. */
+    private var colorInfo: ColorBits.Info? = null
 
     /**
      * Shifts from content that should be identical without motion: the repeated all-on frame
@@ -243,6 +294,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         for (b in 0 until patterns.bits) {
             val p = PatternStep.Bit(b, false)
             val n = PatternStep.Bit(b, true)
+            if (p !in captures) continue // colour patterns
             if (n !in captures) {
                 // No frame with the same content: the capture's shift if it measured one, else
                 // against all-on (by the background; in the dark by the LEDs, which a subset of
@@ -270,7 +322,11 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             val s = Registration.estimate(refSum, sum, maxShift, hint(sparseSteps[0]))
             for (st in sparseSteps) shifts[st] = s
         }
-        shifts[PatternStep.AllOnAgain] = Registration.estimate(on, captures.getValue(PatternStep.AllOnAgain), maxShift, hint(PatternStep.AllOnAgain))
+        captures[PatternStep.AllOnAgain]?.let { shifts[PatternStep.AllOnAgain] = Registration.estimate(on, it, maxShift, hint(PatternStep.AllOnAgain)) }
+        // colour frames: like a bit frame without inverse
+        for ((st, img) in captures) if (st is PatternStep.Primary || st is PatternStep.ColorCode) {
+            shifts[st] = hint(st) ?: Registration.estimate(on, img, maxShift, Shift.ZERO)
+        }
         return LinkedHashMap<PatternStep, Shift>().also { ordered -> for (st in captures.keys) ordered[st] = shifts.getValue(st) }
     }
 
@@ -349,14 +405,20 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         val decodedFound: BooleanArray = found,
     )
 
-    private fun locate(aligned: Map<PatternStep, GrayImage>): Located {
+    private fun locate(aligned: Map<PatternStep, GrayImage>, shifts: Map<PatternStep, Shift>): Located {
         val on = aligned.getValue(PatternStep.AllOn)
         val off = aligned.getValue(PatternStep.AllOff)
         val w = on.width
         val h = on.height
 
         // 2. differences
-        val bits = Bits(aligned)
+        val bits: BitDecider = colorCapture?.let { colors ->
+            val alignedColors = colors.mapValues { (step, img) ->
+                val s = shifts[step] ?: Shift.ZERO
+                if (s.score >= config.minRegistrationScore && s.magnitude > 0.05f) img.shifted(s.dx, s.dy) else img
+            }
+            ColorBits(patterns, config, aligned, alignedColors).also { colorInfo = it.info(config.minMargin) }
+        } ?: Bits(aligned)
         val d = bits.d
         val noise = bits.noise
         val threshold = bits.threshold
@@ -510,24 +572,22 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
      * a dimmer frame (a flickering LED) still falls on the right side of the gap, and where
      * all-on clips the gap adapts as far as the levels allow.
      */
-    private inner class Bits(aligned: Map<PatternStep, GrayImage>) {
+    private inner class Bits(aligned: Map<PatternStep, GrayImage>) : BitDecider {
         private val off = aligned.getValue(PatternStep.AllOff)
-        val d: GrayImage = (aligned.getValue(PatternStep.AllOn) - off).blurred(0.8f)
+        override val d: GrayImage = (aligned.getValue(PatternStep.AllOn) - off).blurred(0.8f)
         val hasInverse = BooleanArray(patterns.bits) { aligned.containsKey(PatternStep.Bit(it, true)) }
         private val e = Array(patterns.bits) { b ->
             val pattern = aligned.getValue(PatternStep.Bit(b, false))
             if (hasInverse[b]) (pattern - aligned.getValue(PatternStep.Bit(b, true))).blurred(0.8f) else (pattern - off).blurred(0.8f)
         }
-        val noise = robustSigma(d.data)
-        val threshold = max(6f * noise, 0.08f * percentile(d.data, 0.999f)).coerceAtLeast(2f)
+        override val noise = robustSigma(d.data)
+        override val threshold = ledThreshold(d, noise)
         private val split = hasInverse.count { !it }
         private val levels = FloatArray(split + 2)
 
-        /** Signed margin per bit of the last [decide]d pixel: > 0 set, < 0 clear. */
-        val r = FloatArray(patterns.bits)
+        override val r = FloatArray(patterns.bits)
 
-        /** Decides the bits of pixel [p] into [r]; false if no LED lights it. */
-        fun decide(p: Int): Boolean {
+        override fun decide(p: Int): Boolean {
             val dv = d.data[p]
             if (dv <= threshold) return false
             var mid = 0.5f * dv
@@ -802,6 +862,9 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
     }
 
     companion object {
+        /** Above this in all-on minus all-off a pixel is lit by an LED. */
+        fun ledThreshold(d: GrayImage, noise: Float): Float = max(6f * noise, 0.08f * percentile(d.data, 0.999f)).coerceAtLeast(2f)
+
         /** Index distance for the adjacency check. */
         private const val WINDOW = 3
 

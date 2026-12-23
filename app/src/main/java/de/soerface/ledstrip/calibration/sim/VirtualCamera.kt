@@ -1,5 +1,6 @@
 package de.soerface.ledstrip.calibration.sim
 
+import de.soerface.ledstrip.calibration.ColorImage
 import de.soerface.ledstrip.calibration.GrayImage
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.sim.VirtualLayout
@@ -47,7 +48,40 @@ data class VirtualCameraConfig(
     val seed: Long = 1,
     /** Cheaper sensor noise (table lookup) for the demo mode; the tests keep the exact random sequence. */
     val fastNoise: Boolean = false,
+    /** Render in colour (for the colour patterns); null = luma only. */
+    val color: ColorCameraConfig? = null,
 )
+
+/**
+ * How the virtual camera sees colour. [response]: the camera's R, G, B (rows) for the LED's red,
+ * green and blue (columns), row-major: the filters overlap and green is the most sensitive.
+ * The LED response is scaled so that white keeps the luma of [VirtualCameraConfig.ledBrightness].
+ */
+data class ColorCameraConfig(
+    val response: List<Float> = listOf(
+        0.90f, 0.20f, 0.04f,
+        0.15f, 1.30f, 0.25f,
+        0.03f, 0.22f, 0.85f,
+    ),
+    /** White balance (per camera channel gain), e.g. locked at a wrong tint. */
+    val whiteBalance: List<Float> = listOf(1f, 1f, 1f),
+    /** Std deviation of each LED's per-channel brightness (LEDs differ in colour). */
+    val ledVariation: Float = 0.08f,
+    /** Halo size per camera channel (chromatic bloom: red and blue spread more than green). */
+    val haloScale: List<Float> = listOf(1.3f, 1f, 1.2f),
+    /** Colour of the room light per channel (warm light: more red, less blue). */
+    val ambientTint: List<Float> = listOf(1f, 1f, 1f),
+    /** Coloured background: amplitude of the per-channel variation (0 = gray walls). */
+    val backgroundHue: Float = 0f,
+    val seed: Long = 7,
+) {
+    companion object {
+        /** Warm room light (incandescent): red up, blue down, white balance locked for daylight. */
+        val WARM = ColorCameraConfig(ambientTint = listOf(1.35f, 1f, 0.55f))
+        /** Strongly coloured surroundings. */
+        val COLOURED = ColorCameraConfig(backgroundHue = 0.6f)
+    }
+}
 
 /**
  * Renders what a camera pointed at the simulated strip would see: the [layout] projected into the
@@ -80,7 +114,7 @@ class VirtualCamera(
         FloatArray(NOISE_TABLE) { r.nextGaussian().toFloat() }
     }
 
-    class Rendered(val image: GrayImage, val dx: Float, val dy: Float)
+    class Rendered(val image: GrayImage, val dx: Float, val dy: Float, val color: ColorImage? = null)
 
     /**
      * Renders [leds]. The camera is shifted by ([dx], [dy]) pixels, i.e. the scene appears moved
@@ -91,10 +125,32 @@ class VirtualCamera(
         val c = config
         val jx = dx ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
         val jy = dy ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
+        if (c.color != null) {
+            val (luma, color) = renderColorMix(listOf(Triple(leds, CameraPose(jx, jy, roll), 1f)))
+            return Rendered(luma, jx, jy, color)
+        }
         val img = GrayImage(c.width, c.height)
         draw(leds, CameraPose(jx, jy, roll), img.data, 1f, flickerGains())
         finish(img.data)
         return Rendered(img, jx, jy)
+    }
+
+    /**
+     * [renderMix] in colour ([VirtualCameraConfig.color] must be set): the three channels, each
+     * with its own noise and clipping, and their luma (what the camera's Y plane shows).
+     */
+    fun renderColorMix(parts: List<Triple<LedFrame, CameraPose, Float>>): Pair<GrayImage, ColorImage> {
+        val cc = requireNotNull(config.color)
+        val planes = Array(3) { GrayImage(config.width, config.height) }
+        val gains = flickerGains()
+        for (ch in 0 until 3) {
+            for ((leds, pose, weight) in parts) draw(leds, pose, planes[ch].data, weight, gains, ch, cc)
+            finish(planes[ch].data)
+        }
+        val color = ColorImage(planes[0], planes[1], planes[2])
+        val luma = color.luma()
+        for (k in luma.data.indices) luma.data[k] = luma.data[k].roundToInt().toFloat()
+        return luma to color
     }
 
     /**
@@ -113,6 +169,7 @@ class VirtualCamera(
      */
     fun renderMix(parts: List<Triple<LedFrame, CameraPose, Float>>): GrayImage {
         require(parts.isNotEmpty())
+        if (config.color != null) return renderColorMix(parts).first
         val img = GrayImage(config.width, config.height)
         val gains = flickerGains()
         for ((leds, pose, weight) in parts) draw(leds, pose, img.data, weight, gains)
@@ -124,7 +181,43 @@ class VirtualCamera(
     private fun flickerGains(): Map<Int, Float>? =
         if (config.flicker.isEmpty()) null else config.flicker.associateWith { 0.25f + 0.75f * random.nextFloat() }
 
-    private fun draw(leds: LedFrame, pose: CameraPose, d: FloatArray, weight: Float, flicker: Map<Int, Float>? = null) {
+    /** Per channel: the background (room light tint, coloured surfaces), rendered once. */
+    private val colorBackgrounds: Array<FloatArray> by lazy {
+        val cc = requireNotNull(config.color)
+        val bg = backgroundImage
+        Array(3) { ch ->
+            val tint = cc.ambientTint[ch] * cc.whiteBalance[ch]
+            FloatArray(bg.size) { k ->
+                val x = (k % config.width).toFloat()
+                val y = (k / config.width).toFloat()
+                val hue = if (cc.backgroundHue > 0f) 1f + cc.backgroundHue * (2f * valueNoise(x / 61f + 13f * ch, y / 61f - 7f * ch) - 1f) else 1f
+                bg[k] * tint * hue
+            }
+        }
+    }
+
+    /** The camera's response per channel (row) to the LED channels, scaled so that white keeps its luma. */
+    private val colorResponse: FloatArray by lazy {
+        val cc = requireNotNull(config.color)
+        val m = FloatArray(9) { cc.response[it] * cc.whiteBalance[it / 3] }
+        val white = FloatArray(3) { m[3 * it] + m[3 * it + 1] + m[3 * it + 2] }
+        val luma = 0.299f * white[0] + 0.587f * white[1] + 0.114f * white[2]
+        FloatArray(9) { m[it] / luma }
+    }
+
+    /** Each LED's brightness per channel (LEDs are not all the same colour). */
+    private val ledColorGains: Array<FloatArray> by lazy {
+        val cc = requireNotNull(config.color)
+        val r = Random(cc.seed)
+        Array(positions.size) { FloatArray(3) { (1f + cc.ledVariation * r.nextGaussian().toFloat()).coerceAtLeast(0.3f) } }
+    }
+
+    private fun draw(
+        leds: LedFrame, pose: CameraPose, d: FloatArray, weight: Float, flicker: Map<Int, Float>? = null,
+        /** Colour channel to render (0 red, 1 green, 2 blue), -1 = luma. */
+        channel: Int = -1,
+        cc: ColorCameraConfig? = null,
+    ) {
         val c = config
         val w = c.width
         val h = c.height
@@ -132,7 +225,7 @@ class VirtualCamera(
         val cy0 = h / 2f
         val cr = cos(pose.roll)
         val sr = sin(pose.roll)
-        val bg = backgroundImage
+        val bg = if (channel >= 0) colorBackgrounds[channel] else backgroundImage
         for (y in 0 until h) for (x in 0 until w) {
             // image (x, y) back to scene coordinates: undo the shift, then the roll
             val ux = x - pose.dx - cx0
@@ -140,13 +233,21 @@ class VirtualCamera(
             d[y * w + x] += weight * sample(bg, cr * ux + sr * uy + cx0, -sr * ux + cr * uy + cy0)
         }
 
+        val haloSigma = if (channel >= 0 && cc != null) c.haloSigma * cc.haloScale[channel] else c.haloSigma
         val core2 = 2f * c.ledSigma * c.ledSigma
-        val halo2 = 2f * c.haloSigma * c.haloSigma
-        val r = ceil(3f * max(c.haloSigma, c.ledSigma)).toInt()
+        val halo2 = 2f * haloSigma * haloSigma
+        val r = ceil(3f * max(haloSigma, c.ledSigma)).toInt()
+        val resp = if (channel >= 0) colorResponse else null
         for (i in 0 until min(leds.size, positions.size)) {
             if (i in c.occluded) continue
             val rgb = leds[i]
-            val luma = (0.299f * (rgb shr 16 and 0xFF) + 0.587f * (rgb shr 8 and 0xFF) + 0.114f * (rgb and 0xFF)) / 255f
+            val luma = if (resp != null) {
+                val g = ledColorGains[i]
+                val o = 3 * channel
+                (resp[o] * g[0] * (rgb shr 16 and 0xFF) + resp[o + 1] * g[1] * (rgb shr 8 and 0xFF) + resp[o + 2] * g[2] * (rgb and 0xFF)) / 255f
+            } else {
+                (0.299f * (rgb shr 16 and 0xFF) + 0.587f * (rgb shr 8 and 0xFF) + 0.114f * (rgb and 0xFF)) / 255f
+            }
             if (luma <= 0f) continue
             val peak = weight * luma * c.ledBrightness * (ledGains?.getOrNull(i) ?: 1f) * (flicker?.get(i) ?: 1f)
             val (px0, py0) = positions[i]
