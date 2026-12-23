@@ -29,7 +29,7 @@ class Effects3DImagesTest {
             val gr = img.createGraphics()
             gr.color = Color(0x16, 0x16, 0x1A)
             gr.fillRect(0, 0, img.width, img.height)
-            Render3D.label(gr, "${kind.label}${if (kind.needs3D) " (3D)" else " (2D effect on the front view)"} – effect time ${times.joinToString(" / ") { "%.1f s".format(it) }}", 8, 19, Color(0xFF, 0xB5, 0x47))
+            Render3D.label(gr, "${kind.label}${if (kind.needs3D) " (needs a 3D map)" else " (with the 3D map)"} – effect time ${times.joinToString(" / ") { "%.1f s".format(it) }}", 8, 19, Color(0xFF, 0xB5, 0x47))
             for ((row, scene) in scenes.withIndex()) {
                 val (name, g) = scene
                 val s = Scenes3D.space(g)
