@@ -66,6 +66,8 @@ interface Map3DInput {
     fun lightEnd()
     /** Effects mode: an LED was tapped. */
     fun effectTapLed(i: Int)
+    /** Effects mode: a swipe set a direction in space ([x], [y], [z]: unit vector, room frame). */
+    fun effectDirection(x: Float, y: Float, z: Float)
 }
 
 /**
@@ -133,6 +135,8 @@ fun InteractiveMap3D(
                     val down = awaitFirstDown()
                     val fx = currentEffects
                     val t = currentTool
+                    // Sweep / Rainbow: one finger sets the direction in space, two turn
+                    val swipeDirection = fx != null && fx.kind.usesDirection
                     val turnOnly = currentOrbit || fx != null
                     var transform = false
                     var moved = false
@@ -185,7 +189,15 @@ fun InteractiveMap3D(
                         val change = event.changes.first { it.pressed }
                         val pos = change.position
                         if ((pos - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                        if (turnOnly) {
+                        if (swipeDirection) {
+                            val d = pos - down.position
+                            if (moved && d.getDistance() > 16.dp.toPx()) projection.camera?.let { cam ->
+                                val v = FloatArray(3)
+                                cam.screenToWorldDir(d.x, d.y, v)
+                                currentGeometry.toRoomDir(v)
+                                currentInput.effectDirection(v[0], v[1], v[2])
+                            }
+                        } else if (turnOnly) {
                             if (moved) camera = camera?.orbitedBy(pos.x - last.x, pos.y - last.y)
                         } else if (pos != last) {
                             stroke(last, pos)
@@ -251,7 +263,11 @@ fun InteractiveMap3D(
             }
         }
         Text(
-            if (orbit || effects != null) "Drag to turn · pinch to zoom · double tap: front" else "Two fingers turn and zoom · double tap: front",
+            when {
+                effects != null && effects.kind.usesDirection -> "Swipe: direction in space · two fingers turn · double tap: front"
+                orbit || effects != null -> "Drag to turn · pinch to zoom · double tap: front"
+                else -> "Two fingers turn and zoom · double tap: front"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = Color.White.copy(alpha = 0.45f),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 84.dp, end = 8.dp),
@@ -427,6 +443,20 @@ private fun DrawScope.drawEffectOverlay3D(effects: EffectsUiState, space: Effect
             }
         }
         kind.usesOrigin3D -> screen(params.origin3X, params.origin3Y, params.origin3Z)?.let(::marker)
+        kind.usesDirection -> {
+            // in space: along the 3D direction; else the 2D angle on the front (x right, y up)
+            val l = 0.32f
+            var dx = params.dir3X
+            var dy = params.dir3Y
+            var dz = params.dir3Z
+            if (!params.inSpace) {
+                val a = Math.toRadians(params.angle.toDouble())
+                dx = cos(a).toFloat(); dy = sin(a).toFloat(); dz = 0f
+            }
+            val a = screen(0.5f - dx * l, 0.5f - dy * l, 0.5f - dz * l)
+            val b = screen(0.5f + dx * l, 0.5f + dy * l, 0.5f + dz * l)
+            if (a != null && b != null) arrow(a, b)
+        }
         kind.directions3D.isNotEmpty() -> {
             val d: Direction3D = params.direction3D
             val l = 0.32f

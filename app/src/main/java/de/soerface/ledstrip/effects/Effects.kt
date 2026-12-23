@@ -38,7 +38,16 @@ internal fun bump(d: Float): Float {
 
 internal fun frac(x: Double): Double = x - floor(x)
 
-/** A soft band of light moving across space along the direction. */
+/**
+ * Position of LED [i] along the effect's direction: on the 2D map along [EffectParams.angle], or,
+ * if the direction was set in space and there is a 3D map, along the 3D direction (so the plane
+ * perpendicular to it sweeps through the room).
+ */
+internal fun EffectSpace.along(i: Int, params: EffectParams, dx: Float, dy: Float): Float =
+    if (is3D && params.inSpace) x[i] * params.dir3X + y[i] * params.dir3Y + z[i] * params.dir3Z
+    else u[i] * dx + v[i] * dy
+
+/** A soft band of light moving across space along the direction (on the map, or through the room with a 3D direction). */
 class SweepEffect : Effect {
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val dx = dirX(params.angle)
@@ -46,14 +55,14 @@ class SweepEffect : Effect {
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE
         for (i in 0 until space.size) {
-            val p = space.u[i] * dx + space.v[i] * dy
+            val p = space.along(i, params, dx, dy)
             if (p < lo) lo = p
             if (p > hi) hi = p
         }
         val w = bandWidth(params.size)
         val pos = bandCenter(t, lo, hi, w)
         for (i in 0 until space.size) {
-            val p = space.u[i] * dx + space.v[i] * dy
+            val p = space.along(i, params, dx, dy)
             out[i] = scaleColor(params.color, bump((p - pos) / w))
         }
     }
@@ -156,7 +165,7 @@ class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
     }
 }
 
-/** Hue (or palette position) follows the projection onto the direction axis and scrolls over time. */
+/** Hue (or palette position) follows the projection onto the direction axis (2D or 3D, like Sweep) and scrolls over time. */
 class RainbowEffect : Effect {
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val dx = dirX(params.angle)
@@ -164,7 +173,7 @@ class RainbowEffect : Effect {
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE
         for (i in 0 until space.size) {
-            val p = space.u[i] * dx + space.v[i] * dy
+            val p = space.along(i, params, dx, dy)
             if (p < lo) lo = p
             if (p > hi) hi = p
         }
@@ -172,7 +181,7 @@ class RainbowEffect : Effect {
         val repeats = repeats(params.size)
         val shift = frac(-t * SCROLL).toFloat()
         for (i in 0 until space.size) {
-            val p = space.u[i] * dx + space.v[i] * dy
+            val p = space.along(i, params, dx, dy)
             val pn = if (range > 1e-6f) (p - lo) / range else 0f
             out[i] = params.palette.sample(pn * repeats + shift)
         }

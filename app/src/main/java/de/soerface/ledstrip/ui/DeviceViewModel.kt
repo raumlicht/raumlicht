@@ -905,6 +905,16 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         player.tapLed(i)
     }
 
+    /**
+     * A swipe on the 3D view in effects mode set the direction ([x], [y], [z]: a unit vector in
+     * the room frame) of Sweep / Rainbow: from now on they run through the room along it.
+     */
+    fun effectDirection3D(x: Float, y: Float, z: Float) {
+        if (!_effects.value.kind.usesDirection) return
+        updateEffect { it.copy(inSpace = true, dir3X = x, dir3Y = y, dir3Z = z) }
+        if (effectPlayer?.playing != true) startEffects()
+    }
+
     /** The 3D origin back to the room's centre. */
     fun centreOrigin3D() = updateEffect { it.copy(origin3X = 0.5f, origin3Y = 0.5f, origin3Z = 0.5f) }
 
@@ -938,7 +948,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             val dy = y1 - y0
             if (dx * dx + dy * dy < minLength * minLength) return
             val deg = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
-            updateEffect { it.copy(angle = (deg + 360f) % 360f) }
+            updateEffect { it.copy(angle = (deg + 360f) % 360f, inSpace = false) }
         } else if (kind.usesOrigin) {
             updateEffect { it.copy(originX = player.space.toEffectX(x1), originY = player.space.toEffectY(y1)) }
         }

@@ -136,6 +136,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
             override fun light(indices: IntArray, intensities: FloatArray) = viewModel.light3D(indices, intensities)
             override fun lightEnd() = viewModel.lightEnd()
             override fun effectTapLed(i: Int) = viewModel.effectTapLed(i)
+            override fun effectDirection(x: Float, y: Float, z: Float) = viewModel.effectDirection3D(x, y, z)
         }
     }
     val map = state.ledMap
@@ -365,6 +366,7 @@ fun MapScreen(
                         brightness = paint.brightness,
                         input = input,
                         effects = effects.takeIf { effectsMode },
+                        has3D = geometry3D != null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -592,6 +594,8 @@ fun InteractiveMap(
     input: MapInput,
     /** Non-null in effects mode: touches go to the effect, and its direction or origin is drawn. */
     effects: EffectsUiState? = null,
+    /** The room has a 3D map (a direction set in space is drawn as seen from the front). */
+    has3D: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val space = remember(geometry) { EffectSpace.of(geometry) }
@@ -705,7 +709,7 @@ fun InteractiveMap(
                 )
             }
             drawLeds(geometry, v, colors, brightness)
-            effects?.let { drawEffectOverlay(it, space, v) }
+            effects?.let { drawEffectOverlay(it, space, v, has3D) }
             if (effects == null && (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT)) {
                 val r = strokeRadiusPx(tool, strokeSize, geometry.spacing * v.scale, density)
                 finger?.let { f -> drawCircle(Color.White.copy(alpha = 0.25f), radius = r, center = f, style = Stroke(1.dp.toPx())) }

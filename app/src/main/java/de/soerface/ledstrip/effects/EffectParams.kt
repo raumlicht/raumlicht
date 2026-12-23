@@ -27,6 +27,15 @@ data class EffectParams(
     val origin3X: Float = 0.5f,
     val origin3Y: Float = 0.5f,
     val origin3Z: Float = 0.5f,
+    /**
+     * Sweep / Rainbow: true if the direction was set in space (a swipe on the 3D view): then
+     * [dir3X], [dir3Y], [dir3Z] (a unit vector in the room frame: right, up, front) is used
+     * instead of [angle], if the room has a 3D map.
+     */
+    val inSpace: Boolean = false,
+    val dir3X: Float = 1f,
+    val dir3Y: Float = 0f,
+    val dir3Z: Float = 0f,
 ) {
     /** Effect time runs this much faster than real time: 0.25x .. 4x, 1x in the middle. */
     val speedFactor: Double get() = 4.0.pow(2.0 * speed.coerceIn(0f, 1f) - 1.0)
@@ -62,7 +71,7 @@ enum class EffectKind(
     val usesOrigin3D: Boolean = false,
 ) {
     SWEEP(
-        "Sweep", "A soft band of light moves across the strip's shape. Drag on the map to set the direction.",
+        "Sweep", "A soft band of light moves across the strip's shape. Drag on the map to set the direction, or swipe on the 3D view: then a plane sweeps through the room.",
         usesDirection = true, usesOrigin = false, usesColor = true, sizeLabel = "Width",
         defaults = EffectParams(angle = 0f, size = 0.4f, color = 0xFFB547),
     ),
@@ -72,7 +81,7 @@ enum class EffectKind(
         defaults = EffectParams(size = 0.35f, palette = EffectPalette.OCEAN),
     ),
     RAINBOW(
-        "Rainbow", "Colours flow across the shape along a direction. Drag on the map to turn it.",
+        "Rainbow", "Colours flow across the shape along a direction. Drag on the map to turn it, or swipe on the 3D view for a direction in space.",
         usesDirection = true, usesOrigin = false, usesColor = false, sizeLabel = "Scale",
         defaults = EffectParams(angle = 0f, size = 0.3f, palette = EffectPalette.RAINBOW),
     ),

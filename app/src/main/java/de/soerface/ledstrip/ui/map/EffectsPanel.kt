@@ -98,8 +98,25 @@ fun EffectsPanel(
             )
             TextButton(onClick = onReset) { Text("Reset") }
         }
-        if (kind.usesDirection) {
-            LabeledSlider("Direction", p.angle, { a -> onParams { it.copy(angle = a) } }, 0f..360f, "${p.angle.roundToInt()}°")
+        if (kind.usesDirection && has3D && p.inSpace) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Direction in space: ${describeDirection(p.dir3X, p.dir3Y, p.dir3Z)}. Swipe on the 3D view to change it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onParams { it.copy(inSpace = false) } }) { Text("Flat") }
+            }
+        } else if (kind.usesDirection) {
+            LabeledSlider("Direction", p.angle, { a -> onParams { it.copy(angle = a, inSpace = false) } }, 0f..360f, "${p.angle.roundToInt()}°")
+            if (has3D) {
+                Text(
+                    "Swipe on the 3D view for a direction in space.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         if (kind.directions3D.isNotEmpty()) {
             Row(
@@ -142,6 +159,18 @@ fun EffectsPanel(
         }
         BrightnessRow(brightness, onBrightness)
     }
+}
+
+/** A room-frame direction in words: its largest components ("right, a bit up"). */
+internal fun describeDirection(x: Float, y: Float, z: Float): String {
+    val parts = listOf(
+        kotlin.math.abs(x) to if (x >= 0) "right" else "left",
+        kotlin.math.abs(y) to if (y >= 0) "up" else "down",
+        kotlin.math.abs(z) to if (z >= 0) "to the front" else "to the back",
+    ).sortedByDescending { it.first }
+    val main = parts[0].second
+    val second = parts[1].takeIf { it.first > 0.3f }?.let { (if (it.first > 0.6f) ", " else ", a bit ") + it.second } ?: ""
+    return main + second
 }
 
 private fun paletteBrush(palette: EffectPalette, cycles: Float = 1f): Brush =
@@ -283,16 +312,23 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
 }
 
 /** Effects mode overlay: the direction arrow and/or the origin of the selected effect. */
-internal fun DrawScope.drawEffectOverlay(effects: EffectsUiState, space: EffectSpace, v: Viewport) {
+internal fun DrawScope.drawEffectOverlay(effects: EffectsUiState, space: EffectSpace, v: Viewport, has3D: Boolean = false) {
     val p = effects.current
     val kind = effects.kind
     if (kind.usesDirection) {
         val cx = v.toScreenX(space.centerX)
         val cy = v.toScreenY(space.centerY)
-        val len = min(size.width, size.height) * 0.22f
         val a = Math.toRadians(p.angle.toDouble())
-        val dx = cos(a).toFloat()
-        val dy = -sin(a).toFloat()
+        var dx = cos(a).toFloat()
+        var dy = -sin(a).toFloat()
+        // a direction in space: as seen from the front (shorter when it points to or from the viewer)
+        var f = 1f
+        if (has3D && p.inSpace) {
+            f = kotlin.math.hypot(p.dir3X, p.dir3Y).coerceIn(0.15f, 1f)
+            val l = kotlin.math.hypot(p.dir3X, p.dir3Y)
+            if (l > 1e-3f) { dx = p.dir3X / l; dy = -p.dir3Y / l }
+        }
+        val len = min(size.width, size.height) * 0.22f * f
         val start = Offset(cx - dx * len, cy - dy * len)
         val end = Offset(cx + dx * len, cy + dy * len)
         val head = 14.dp.toPx()
