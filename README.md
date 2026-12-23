@@ -133,6 +133,20 @@ per device, and an effect that was running is resumed on the next connect.
 keep-alive do the rest). Effect time runs at 0.25x to 4x real time, so changing the speed does not
 make the effect jump.
 
+## Troubleshooting
+
+- **Calibration very slow** (seconds per picture, "the phone moved too much"): check the first
+  lines of the calibration **Details**. "debuggable" or a CPU benchmark of hundreds of ms means
+  the app runs interpreted. GrapheneOS, for one, does not JIT-compile and debuggable apps are not
+  AOT-compiled there, so only the (non-debuggable) release build from the `latest` release is
+  fast on it.
+- **No motion sensor data**: GrapheneOS has a per-app **Sensors** permission (App info >
+  Permissions > Sensors). If it is denied, the gyroscope sends nothing; the framing step then says
+  "The motion sensor sends no data" and the app judges motion by the camera image alone (works,
+  but reacts later). The **Details** "Motion:" line shows how many motion events arrived. A sensor
+  that stops sending (no event for 0.5 s) or sends only zeros is not used, so missing data never
+  counts as "steady".
+
 ## Download
 
 The latest build of `main` is published as the rolling pre-release
