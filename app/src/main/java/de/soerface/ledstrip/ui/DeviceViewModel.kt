@@ -487,6 +487,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         return output
     }
 
+    /** Another screen streams to the devices for a moment (camera identify): this room stops sending. */
+    fun pauseStreaming() {
+        beginCalibration()
+        output?.release()
+    }
+
     /** Shows the painted state again if anything is painted, else stops streaming (WLED resumes its own effect). */
     fun endCalibration() {
         if (_effects.value.mode == MapMode.EFFECTS && effectPlayer != null) {

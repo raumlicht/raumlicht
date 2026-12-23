@@ -18,6 +18,7 @@ import de.soerface.ledstrip.ui.calibration3d.Calibration3DRoute
 import de.soerface.ledstrip.ui.calibration3d.Map3DRoute
 import de.soerface.ledstrip.ui.map.MapRoute
 import de.soerface.ledstrip.ui.rooms.FinderRoute
+import de.soerface.ledstrip.ui.rooms.IdentifyDestination
 import de.soerface.ledstrip.ui.rooms.RoomRoute
 import de.soerface.ledstrip.ui.rooms.RoomsRoute
 import de.soerface.ledstrip.ui.rooms.RoomsViewModel
@@ -30,6 +31,8 @@ object Routes {
     const val ROOM = "room/{roomId}"
     /** The WLED finder, adding to a room (`finder?room={id}`, without: a new room). */
     const val FINDER = "finder?room={roomId}"
+    /** Camera identify: the room's devices, or (`finder=true`) the finder's, adding to the room. */
+    const val IDENTIFY = "identify?room={roomId}&finder={finder}"
     /** The open room's main screen: the map if there is one, else the test screen. */
     const val DEVICE = "device"
     /** Device info and test patterns, opened from the map screen. */
@@ -42,10 +45,11 @@ object Routes {
 
     fun room(id: String) = "room/$id"
     fun finder(roomId: String?) = if (roomId == null) "finder" else "finder?room=$roomId"
+    fun identify(roomId: String?, finder: Boolean) = "identify?finder=$finder" + (roomId?.let { "&room=$it" } ?: "")
 }
 
 /** Screens before a room is open: opening one goes to its map. */
-private val PRE_ROOM = setOf(Routes.ROOMS, Routes.ROOM, Routes.FINDER)
+private val PRE_ROOM = setOf(Routes.ROOMS, Routes.ROOM, Routes.FINDER, Routes.IDENTIFY)
 
 @Composable
 fun LedStripNavHost() {
@@ -91,7 +95,23 @@ fun LedStripNavHost() {
                 deviceViewModel = deviceViewModel,
                 onBack = { navController.popBackStack() },
                 onFinder = { navController.navigate(Routes.finder(it)) },
+                onIdentify = { navController.navigate(Routes.identify(it, finder = false)) },
                 openAlready = openAlready,
+            )
+        }
+        composable(
+            Routes.IDENTIFY,
+            arguments = listOf(
+                navArgument("roomId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("finder") { type = NavType.BoolType; defaultValue = false },
+            ),
+        ) { entry ->
+            IdentifyDestination(
+                roomId = entry.arguments?.getString("roomId"),
+                fromFinder = entry.arguments?.getBoolean("finder") ?: false,
+                roomsViewModel = roomsViewModel,
+                deviceViewModel = deviceViewModel,
+                onBack = { navController.popBackStack() },
             )
         }
         composable(
@@ -110,6 +130,7 @@ fun LedStripNavHost() {
                     else navController.popBackStack()
                 },
                 onRoomCreated = { created = it },
+                onIdentify = { target -> navController.navigate(Routes.identify(target, finder = true)) },
             )
         }
         composable(Routes.DEVICE) {

@@ -1,0 +1,147 @@
+package de.soerface.ledstrip.ui.rooms
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import de.soerface.ledstrip.calibration.CaptureProgress
+import de.soerface.ledstrip.calibration.DeviceIdentifier
+import de.soerface.ledstrip.calibration.FrameSource
+import de.soerface.ledstrip.calibration.IdentifyResult
+import de.soerface.ledstrip.calibration.PatternStep
+import de.soerface.ledstrip.calibration.sim.DemoCamera
+import de.soerface.ledstrip.calibration.sim.VirtualCameraConfig
+import de.soerface.ledstrip.ui.DeviceViewModel
+import de.soerface.ledstrip.wled.DdpOutput
+import de.soerface.ledstrip.wled.LedOutput
+import de.soerface.ledstrip.wled.WledInfo
+import de.soerface.ledstrip.wled.sim.SimulatedRoomScene
+import de.soerface.ledstrip.wled.sim.SimulatedWledDevice
+import de.soerface.ledstrip.wled.sim.VirtualLayout
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** A device to look for: from a room (saved) or from the finder. */
+data class IdentifyCandidate(
+    /** Device id in the room, or the finder's key (MAC). */
+    val key: String,
+    val label: String,
+    val host: String,
+    val ledCount: Int,
+    val rgbw: Boolean,
+    val simulated: Boolean = false,
+    /** The finder's info (for adding it to a room). */
+    val info: WledInfo? = null,
+)
+
+enum class IdentifyPhase { FRAMING, CAPTURING, RESULT }
+
+data class IdentifyUiState(
+    val phase: IdentifyPhase = IdentifyPhase.FRAMING,
+    val progress: CaptureProgress? = null,
+    val totalFrames: Int = 0,
+    val result: IdentifyResult? = null,
+    val error: String? = null,
+)
+
+/**
+ * Camera identify ([DeviceIdentifier]): while framing, every candidate is lit; then they all
+ * blink their codes at once and the result says which are in the picture and where.
+ */
+class IdentifyViewModel : ViewModel() {
+    private val _state = MutableStateFlow(IdentifyUiState())
+    val state: StateFlow<IdentifyUiState> = _state.asStateFlow()
+
+    var candidates: List<IdentifyCandidate> = emptyList()
+        private set
+    private var outputs: List<LedOutput> = emptyList()
+    private var sims: List<SimulatedWledDevice> = emptyList()
+    private var scene: SimulatedRoomScene? = null
+    /** Demo: the virtual camera looking at the simulated devices. */
+    var demoCamera: DemoCamera? = null
+        private set
+    private var identifier: DeviceIdentifier? = null
+    private var job: Job? = null
+
+    val demo: Boolean get() = candidates.isNotEmpty() && candidates.all { it.simulated }
+
+    /** Sets the candidates (once; the screen calls it on every composition). */
+    fun setup(list: List<IdentifyCandidate>) {
+        if (candidates.isNotEmpty() || list.isEmpty()) return
+        candidates = list.filter { it.ledCount > 0 }
+        if (candidates.isEmpty()) {
+            _state.update { it.copy(error = "None of these devices reported its LED count.") }
+            return
+        }
+        if (demo) {
+            sims = candidates.mapIndexed { i, c ->
+                SimulatedWledDevice(
+                    VirtualLayout.create(DeviceViewModel.DEMO_SHAPES[i % DeviceViewModel.DEMO_SHAPES.size], c.ledCount),
+                    viewModelScope, SimulatedWledDevice.Transport.DIRECT, name = c.label,
+                )
+            }
+            val s = SimulatedRoomScene(sims, viewModelScope)
+            scene = s
+            demoCamera = DemoCamera(s, viewModelScope, VirtualCameraConfig(jitterPx = 0.3f, noise = 3f, fastNoise = true))
+            outputs = sims.mapIndexed { i, d -> d.openOutput(candidates[i].ledCount) }
+        } else {
+            outputs = candidates.map { DdpOutput.udp(it.host, it.ledCount, rgbw = it.rgbw) }
+        }
+        showAll()
+    }
+
+    /** Lights every candidate (dim white) so they can be framed. */
+    private fun showAll() {
+        val id = DeviceIdentifier(outputs, NoFrames)
+        viewModelScope.launch { id.output.show(id.patterns.frame(PatternStep.AllOn)) }
+    }
+
+    fun start(source: FrameSource, prepare: suspend () -> Unit = {}, finish: () -> Unit = {}) {
+        if (job?.isActive == true || outputs.isEmpty()) return
+        val id = DeviceIdentifier(outputs, source)
+        identifier = id
+        _state.update { IdentifyUiState(IdentifyPhase.CAPTURING, totalFrames = id.totalFrames) }
+        job = viewModelScope.launch {
+            try {
+                prepare()
+                val r = id.identify { p -> _state.update { it.copy(progress = p, totalFrames = id.totalFrames) } }
+                _state.update { it.copy(phase = IdentifyPhase.RESULT, result = r, error = r.failure) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(phase = IdentifyPhase.RESULT, error = e.message ?: e.toString()) }
+            } finally {
+                finish()
+                // the visible ones stay lit a moment longer: easier to match with the picture
+                id.output.show(id.patterns.frame(PatternStep.AllOn))
+            }
+        }
+    }
+
+    fun retry() {
+        job?.cancel()
+        _state.value = IdentifyUiState()
+        showAll()
+    }
+
+    /** Stops streaming: the devices go back to their own effects. */
+    fun release() {
+        job?.cancel()
+        for (o in outputs) o.release()
+    }
+
+    override fun onCleared() {
+        job?.cancel()
+        for (o in outputs) o.close()
+        demoCamera?.close()
+        scene?.close()
+        for (s in sims) s.close()
+    }
+
+    private object NoFrames : FrameSource {
+        override suspend fun frameAfter(timeNanos: Long) = throw IllegalStateException("not capturing")
+    }
+}

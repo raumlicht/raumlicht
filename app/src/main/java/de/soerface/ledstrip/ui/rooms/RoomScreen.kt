@@ -57,6 +57,8 @@ fun RoomRoute(
     deviceViewModel: DeviceViewModel,
     onBack: () -> Unit,
     onFinder: (String) -> Unit,
+    /** Camera identify over the room's devices. */
+    onIdentify: (String) -> Unit,
     /** The room is open already (came from its map): back goes there. */
     openAlready: Boolean,
 ) {
@@ -161,6 +163,13 @@ fun RoomRoute(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            if (room.devices.any { it.ledCount > 0 }) {
+                OutlinedButton(
+                    onClick = { if (room.demo) onIdentify(room.id) else gate { onIdentify(room.id) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Which strip is where? (camera)") }
             }
 
             if (orderChanged) {

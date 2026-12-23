@@ -19,6 +19,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -55,6 +56,8 @@ fun FinderRoute(
     onBack: () -> Unit,
     /** A device was added to a room that did not exist before. */
     onRoomCreated: (String) -> Unit,
+    /** Camera identify over the found devices, adding to room (the argument, null: a new one). */
+    onIdentify: (String?) -> Unit,
 ) {
     val finder by roomsViewModel.finderState.collectAsStateWithLifecycle()
     val data by roomsViewModel.rooms.collectAsStateWithLifecycle()
@@ -167,10 +170,15 @@ fun FinderRoute(
                     }
                 }
                 Text(
-                    "Not sure which is which? Tap Blink and watch the strips.",
+                    "Not sure which is which? Tap Blink and watch the strips, or let the camera tell them apart.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                OutlinedButton(
+                    onClick = { roomsViewModel.stopScan(); onIdentify(target) },
+                    enabled = finder.found.any { it.info.leds.count > 0 },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Which is where? (camera)") }
             }
 
             Text("Or enter an address", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
