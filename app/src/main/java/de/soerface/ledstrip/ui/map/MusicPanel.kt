@@ -85,11 +85,17 @@ fun MusicSection(
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         denied = !granted
-        if (granted) actions.setOn(true)
+        if (granted) {
+            actions.demoBeat(false)
+            actions.setOn(true)
+        }
     }
+    fun micGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     fun turnOn() {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (music.demoBeat || granted) actions.setOn(true) else explain = true
+        if (music.demoBeat || micGranted()) actions.setOn(true) else explain = true
+    }
+    fun useMic() {
+        if (!music.on || micGranted()) actions.demoBeat(false) else explain = true
     }
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -112,7 +118,7 @@ fun MusicSection(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Listen to", style = MaterialTheme.typography.bodySmall)
                     FilterChip(selected = music.demoBeat, onClick = { actions.demoBeat(true) }, label = { Text("Demo beat 124 BPM") })
-                    FilterChip(selected = !music.demoBeat, onClick = { actions.demoBeat(false) }, label = { Text("Microphone") })
+                    FilterChip(selected = !music.demoBeat, onClick = { useMic() }, label = { Text("Microphone") })
                 }
             }
             if (!music.on) return@Column

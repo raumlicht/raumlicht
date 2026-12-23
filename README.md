@@ -496,9 +496,10 @@ a playlist Android gives a backgrounded app silence, and the effects play as set
   microphone, so all of this can be tried without a party; real rooms use the microphone.
 - Tests (`music/`): beat tracking on synthetic beats at 90, 124 and 150 BPM, with noise (also as
   loud as the beat), swing, a quiet room, a tempo change (120 → 132), a 4-bar breakdown and
-  silence; after lock-in the predicted beats are within 0.1-1.5 ms on average and at most 3.5 ms
-  of the true ones (limit ±25 ms); onsets within 15 ms; band energies; auto-gain; through the whole
-  chain at 50 fps the light lands within ±21 ms of the beat (frame rounding included). The
+  silence; after lock-in (about 3 s; 7 s with loud noise) the beats predicted 150 ms ahead are
+  0.1-1.6 ms off on average and at most 3.5 ms (limit ±25 ms); onsets within 15 ms; band
+  energies; auto-gain; white noise never locks. Through the whole chain at 50 fps the light of
+  each beat shows within ±12 ms of it (frames are 20 ms apart). The
   analysis takes ~1 % of real time on a desktop JVM and allocates nothing per block; the frame's
   music path allocates only the modulated parameters' copy (~100 bytes). `MusicImagesTest` draws
   `app/build/effects3d/music-reaction.png`: Ripple and Spectrum over 2 bars of the demo beat with
