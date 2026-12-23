@@ -9,6 +9,16 @@ import de.soerface.ledstrip.calibration.LedMap
 import de.soerface.ledstrip.data.LedMapRepository
 import de.soerface.ledstrip.data.PaintRepository
 import de.soerface.ledstrip.data.PathRepository
+import de.soerface.ledstrip.data.PresetRepository
+import de.soerface.ledstrip.playlist.PlaybackBridge
+import de.soerface.ledstrip.playlist.PlaylistRunner
+import de.soerface.ledstrip.playlist.PlaybackService
+import de.soerface.ledstrip.rooms.DemoPresets
+import de.soerface.ledstrip.rooms.PlaylistEntry
+import de.soerface.ledstrip.rooms.Preset
+import de.soerface.ledstrip.rooms.Presets
+import de.soerface.ledstrip.rooms.SavedPresets
+import android.os.SystemClock
 import de.soerface.ledstrip.effects.PathEffect
 import de.soerface.ledstrip.rooms.DemoPaths
 import de.soerface.ledstrip.rooms.LightPath
@@ -211,6 +221,19 @@ data class PathUiState(
     val current: LightPath? get() = saved.current
 }
 
+/** The open room's presets and playlist. */
+data class PresetsUiState(
+    val saved: SavedPresets = SavedPresets(),
+    /** Index (in the playlist's entries) of the entry playing, -1 while the playlist is stopped. */
+    val playingEntry: Int = -1,
+    /** When the entry playing ends ([SystemClock.elapsedRealtime] millis). */
+    val entryEndsAt: Long = 0,
+    /** The preset applied last (shown as selected until the effect is changed by hand). */
+    val activePreset: String? = null,
+) {
+    val playing: Boolean get() = playingEntry >= 0
+}
+
 /** The colour row of the map screen. */
 object Palette {
     const val WARM_WHITE = 0xFFB060
@@ -233,6 +256,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private val maps = LedMapRepository(application)
     private val paints = PaintRepository(application)
     private val pathRepo = PathRepository(application)
+    private val presetRepo = PresetRepository(application)
     /** For writes that must finish even when the ViewModel is cleared. */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(DeviceUiState())
@@ -272,6 +296,23 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var pathSaveJob: Job? = null
     /** Storage key of the room the paths belong to. */
     private var pathKey: String? = null
+
+    private val _presets = MutableStateFlow(PresetsUiState())
+    /** The room's presets and playlist. */
+    val presets: StateFlow<PresetsUiState> = _presets.asStateFlow()
+    /** Storage key of the room the presets belong to. */
+    private var presetKey: String? = null
+    private var playlistJob: Job? = null
+    private var runner: PlaylistRunner? = null
+    /** The playlist entries the [runner] plays (a snapshot, rebuilt when the playlist changes). */
+    private var playing: List<PlaylistEntry> = emptyList()
+
+    init {
+        PlaybackBridge.controls = object : PlaybackBridge.Controls {
+            override fun next() = nextInPlaylist()
+            override fun stop() = stopPlaylist()
+        }
+    }
 
     /** The geometry of the current map (for hit-testing in the UI); null without a map. */
     val geometry: StateFlow<MapGeometry?> get() = _geometry
@@ -421,6 +462,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val leftovers = saved?.let { restoreSettings(it, heightRange) }.orEmpty()
                 val colors = saved?.let { RoomMaps.adaptColors(it.colors, it.segments, addressing) }
                 setupPainting(maps2D.first, maps2D.third, colors)
+                loadPresets(fresh, storageKey, soloDeviceId == null, leftovers)
                 // show the painted state or the effect again, so the strip looks as it was left
                 if (_effects.value.mode == MapMode.EFFECTS) startEffects()
                 else if (colors != null && colors.any { it != 0 }) paintSession?.start()
@@ -488,6 +530,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun disconnect() {
+        stopPlaylist()
         openJob?.cancel()
         openJob = null
         pollJob?.cancel()
@@ -511,6 +554,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         flushPathSave()
         pathKey = null
         _paths.value = PathUiState()
+        presetKey = null
+        _presets.value = PresetsUiState()
     }
 
     /**
@@ -562,6 +607,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
      * frames and calls [endCalibration] when done.
      */
     fun beginCalibration(): LedOutput? {
+        stopPlaylist()
         paintSession?.stop()
         effectPlayer?.stop()
         patternJob?.cancel()
@@ -701,6 +747,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val wasStreaming = paintSession?.streaming == true
         paintSession?.stop()
         val wasPlaying = effectPlayer?.playing == true
+        val oldSpace = effectPlayer?.space
         effectPlayer?.stop()
         val out = output
         val g3 = map3D?.takeIf { out != null && it.ledCount == out.ledCount }?.let(MapGeometry3D::of)
@@ -717,8 +764,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val session = PaintSession(MapPainter(geometry, colors), out, viewModelScope)
         session.brightness = _paint.value.brightness
         paintSession = session
-        val e = _effects.value
         val space = EffectSpace.of(geometry, g3)
+        // a new map (recalibration, new front): origins and free path points stay with their LEDs
+        val addressing = _state.value.session?.addressing
+        if (oldSpace != null && addressing != null && oldSpace.size == space.size && addressing.total == space.size) {
+            relocate(oldSpace, space, addressing)
+        }
+        val e = _effects.value
         // a 3D effect without a 3D map (it was deleted): back to the first effect
         if (e.kind.needs3D && g3 == null) _effects.update { it.copy(kind = EffectKind.SWEEP) }
         effectPlayer = EffectPlayer(space, out, viewModelScope).apply {
@@ -733,6 +785,23 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         updateDisplaySource()
         if (wasPlaying) effectPlayer?.start()
         else if (wasStreaming) session.start()
+    }
+
+    /** The effects' origins and the paths' free points moved from [old] to the new map [new] of the same LEDs. */
+    private fun relocate(old: EffectSpace, new: EffectSpace, addressing: RoomAddressing) {
+        _effects.update { st -> st.copy(params = st.params.mapValues { (k, p) -> Presets.relocate(k, p, old, new, addressing) }) }
+        val paths = _paths.value.saved
+        val moved = paths.copy(paths = paths.paths.map { path ->
+            path.copy(points = path.points.map { p ->
+                if (p.snapped) p else LightPaths.relocated(if (p.anchor == null) LightPaths.anchored(p, old, addressing) else p, new, addressing)
+            })
+        })
+        if (moved != paths) {
+            _paths.update { it.copy(saved = moved) }
+            pathSaveJob?.cancel()
+            pathSaveJob = viewModelScope.launch { delay(500); flushPathSave() }
+        }
+        scheduleSave()
     }
 
     private fun updateDisplaySource() {
@@ -782,6 +851,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private inline fun painting(action: (MapPainter) -> Unit) {
         val session = paintSession ?: return
         stopPattern()
+        stopPlaylist()
         if (_effects.value.mode != MapMode.PAINT) {
             effectPlayer?.stop()
             _effects.update { it.copy(mode = MapMode.PAINT) }
@@ -836,6 +906,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) {
         val session = paintSession ?: return
         stopPattern()
+        stopPlaylist()
         session.lightMove(x0, y0, x1, y1, radius, _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
     }
 
@@ -866,6 +937,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun light3D(indices: IntArray, intensities: FloatArray) {
         val session = paintSession ?: return
         stopPattern()
+        stopPlaylist()
         session.lightLeds(indices, intensities, _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
     }
 
@@ -902,6 +974,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (mode == MapMode.EFFECTS) {
             startEffects()
         } else {
+            stopPlaylist()
             effectPlayer?.stop()
             stopPattern()
             updateDisplaySource()
@@ -921,6 +994,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setEffect(kind: EffectKind) {
         if (kind.needs3D && _geometry3D.value == null) return
+        stopPlaylist()
+        _presets.update { it.copy(activePreset = null) }
         _effects.update { it.copy(kind = kind) }
         effectPlayer?.let {
             it.effect = kind.create()
@@ -1011,7 +1086,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val player = effectPlayer ?: return
         val effect = player.effect as? PathEffect ?: return
         val addressing = _state.value.session?.addressing ?: return
-        effect.spec = _paths.value.current?.let { LightPaths.resolve(it, addressing).spec }
+        effect.spec = _paths.value.current?.let { LightPaths.resolve(it, addressing, player.space).spec }
         if (!player.playing) player.effect = effect
     }
 
@@ -1022,7 +1097,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             val cur = saved.current ?: LightPath(id = newPathId(), name = LightPaths.newName(saved.paths)).also {
                 saved = saved.copy(paths = saved.paths + it, selected = it.id)
             }
-            val changed = change(cur)
+            val changed = change(cur).let { c ->
+                // free points placed or moved now: anchored to the LEDs near them
+                val space = effectPlayer?.space
+                val addressing = _state.value.session?.addressing
+                if (space == null || addressing == null) c
+                else c.copy(points = c.points.map { p -> if (!p.snapped && p.anchor == null) LightPaths.anchored(p, space, addressing) else p })
+            }
             saved = saved.copy(paths = saved.paths.map { if (it.id == cur.id) changed else it }, selected = cur.id)
             val sel = (select ?: st.selectedPoint).takeIf { it in changed.points.indices } ?: -1
             st.copy(saved = saved, selectedPoint = sel)
@@ -1208,6 +1289,255 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         pathsChanged()
     }
 
+    // ---- presets and playlist ----
+
+    /** Loads the room's presets (a demo room starts with examples) and keeps [leftovers] of the effect merge as presets. */
+    private suspend fun loadPresets(r: Room, key: String, wholeRoom: Boolean, leftovers: List<Triple<String, EffectKind, EffectParams>>) {
+        presetKey = key
+        val space = effectPlayer?.space
+        val addressing = _state.value.session?.addressing
+        var saved = presetRepo.load(key)
+        if (saved == null && wholeRoom && space != null && addressing != null) {
+            saved = DemoPresets.forRoom(r, space, addressing, _paths.value.saved)?.also { presetRepo.save(key, it) }
+        }
+        var s = saved ?: SavedPresets()
+        if (leftovers.isNotEmpty() && space != null && addressing != null) {
+            for ((label, kind, params) in leftovers) {
+                val name = Presets.newName("$label (before the merge)", s.presets)
+                s = s.copy(presets = s.presets + Presets.capture(newPathId(), name, kind, params, space, addressing))
+            }
+            presetRepo.save(key, s)
+            // the converted settings are saved too, so this happens once
+            scheduleSave()
+        }
+        _presets.value = PresetsUiState(s)
+    }
+
+    private fun changePresets(change: (SavedPresets) -> SavedPresets) {
+        val before = _presets.value.saved
+        _presets.update { it.copy(saved = change(it.saved)) }
+        val after = _presets.value.saved
+        if (after == before) return
+        val key = presetKey ?: return
+        ioScope.launch {
+            try {
+                presetRepo.save(key, after)
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Could not save the presets: ${e.message}") }
+            }
+        }
+        if (after.playlist != before.playlist && _presets.value.playing) playlistChanged()
+    }
+
+    /** Saves the current effect with all its settings as a preset named [name] (a default name if blank). */
+    fun savePreset(name: String?) {
+        val player = effectPlayer ?: return
+        val addressing = _state.value.session?.addressing ?: return
+        val e = _effects.value
+        val n = name?.trim()?.take(40)?.ifEmpty { null } ?: Presets.newName(e.kind.label, _presets.value.saved.presets)
+        val path = if (e.kind == EffectKind.PATH) _paths.value.current else null
+        val preset = Presets.capture(newPathId(), n, e.kind, e.current, player.space, addressing, path)
+        changePresets { it.copy(presets = it.presets + preset) }
+        _presets.update { it.copy(activePreset = preset.id) }
+    }
+
+    fun renamePreset(id: String, name: String) {
+        val n = name.trim().take(40)
+        if (n.isEmpty()) return
+        changePresets { s -> s.copy(presets = s.presets.map { if (it.id == id) it.copy(name = n) else it }) }
+    }
+
+    /** Overwrites preset [id] with the current effect and its settings (keeping its name). */
+    fun updatePreset(id: String) {
+        val player = effectPlayer ?: return
+        val addressing = _state.value.session?.addressing ?: return
+        val old = _presets.value.saved.preset(id) ?: return
+        val e = _effects.value
+        val path = if (e.kind == EffectKind.PATH) _paths.value.current else null
+        val p = Presets.capture(id, old.name, e.kind, e.current, player.space, addressing, path)
+        changePresets { s -> s.copy(presets = s.presets.map { if (it.id == id) p else it }) }
+    }
+
+    /** Deletes preset [id] and its playlist entries. */
+    fun deletePreset(id: String) {
+        changePresets { s ->
+            s.copy(presets = s.presets.filter { it.id != id }, playlist = s.playlist.copy(entries = s.playlist.entries.filter { it.presetId != id }))
+        }
+        if (_presets.value.activePreset == id) _presets.update { it.copy(activePreset = null) }
+    }
+
+    /** Plays preset [id] (stops the playlist). */
+    fun applyPreset(id: String) {
+        stopPlaylist()
+        if (!showPreset(id, 0.0)) {
+            _state.update { it.copy(error = "This preset needs a 3D map") }
+        }
+    }
+
+    /**
+     * Shows preset [id]: its effect and settings (positions resolved for the current maps), as the
+     * selected effect; crossfades over [fade] seconds if an effect is playing. False if it cannot
+     * play here (gone, or a 3D-only effect without a 3D map).
+     */
+    private fun showPreset(id: String, fade: Double): Boolean {
+        val player = effectPlayer ?: return false
+        val addressing = _state.value.session?.addressing ?: return false
+        val preset = _presets.value.saved.preset(id) ?: return false
+        val kind = preset.effectKind ?: return false
+        if (kind.needs3D && !player.space.is3D) return false
+        val params = Presets.resolve(preset, player.space, addressing)
+        val effect = kind.create()
+        if (kind == EffectKind.PATH) {
+            presetPath(preset)
+            if (effect is PathEffect) effect.spec = _paths.value.current?.let { LightPaths.resolve(it, addressing, player.space).spec }
+        }
+        _effects.update { it.copy(mode = MapMode.EFFECTS, kind = kind, params = it.params + (kind to params)) }
+        _paths.update { it.copy(editing = false) }
+        _presets.update { it.copy(activePreset = id) }
+        stopPattern()
+        paintSession?.stop()
+        if (player.playing) player.crossfadeTo(effect, params, fade) else {
+            player.crossfadeTo(effect, params, 0.0)
+        }
+        updateDisplaySource()
+        player.start()
+        scheduleSave()
+        return true
+    }
+
+    /** Selects the path of [preset]: the referenced one if it still exists, else its embedded copy (added back). */
+    private fun presetPath(preset: Preset) {
+        val saved = _paths.value.saved
+        val existing = saved.paths.firstOrNull { it.id == preset.pathId }
+        val path = when {
+            existing != null -> existing
+            preset.path != null -> {
+                val p = preset.path.let { if (saved.paths.any { o -> o.id == it.id }) it.copy(id = newPathId()) else it }
+                _paths.update { it.copy(saved = it.saved.copy(paths = it.saved.paths + p)) }
+                p
+            }
+            else -> return
+        }
+        _paths.update { it.copy(saved = it.saved.copy(selected = path.id), selectedPoint = -1) }
+        pathSaveJob?.cancel()
+        pathSaveJob = viewModelScope.launch { delay(500); flushPathSave() }
+    }
+
+    fun addToPlaylist(presetId: String) =
+        changePresets { it.copy(playlist = it.playlist.copy(entries = it.playlist.entries + PlaylistEntry(presetId))) }
+
+    fun removeFromPlaylist(index: Int) =
+        changePresets { s -> s.copy(playlist = s.playlist.copy(entries = s.playlist.entries.filterIndexed { k, _ -> k != index })) }
+
+    /** Moves playlist entry [index] by [delta] places. */
+    fun moveInPlaylist(index: Int, delta: Int) = changePresets { s ->
+        val list = s.playlist.entries.toMutableList()
+        val to = index + delta
+        if (index !in list.indices || to !in list.indices) return@changePresets s
+        list.add(to, list.removeAt(index))
+        s.copy(playlist = s.playlist.copy(entries = list))
+    }
+
+    fun setEntrySeconds(index: Int, seconds: Float) = changePresets { s ->
+        val v = seconds.coerceIn(PlaylistEntry.MIN_SECONDS, PlaylistEntry.MAX_SECONDS)
+        s.copy(playlist = s.playlist.copy(entries = s.playlist.entries.mapIndexed { k, e -> if (k == index) e.copy(seconds = v) else e }))
+    }
+
+    fun setShuffle(on: Boolean) = changePresets { it.copy(playlist = it.playlist.copy(shuffle = on)) }
+
+    fun setCrossfade(seconds: Float) = changePresets { it.copy(playlist = it.playlist.copy(crossfade = seconds.coerceIn(0.2f, de.soerface.ledstrip.rooms.Playlist.MAX_CROSSFADE), hardCut = false)) }
+
+    fun setHardCut(on: Boolean) = changePresets { it.copy(playlist = it.playlist.copy(hardCut = on)) }
+
+    private fun nowSeconds(): Double = SystemClock.elapsedRealtime() / 1000.0
+
+    /** Plays the playlist (from entry [from], or the first); it keeps playing with the screen off (foreground service). */
+    fun playPlaylist(from: Int = 0) {
+        val entries = _presets.value.saved.playable
+        if (entries.isEmpty() || effectPlayer == null) return
+        stopPlaylist()
+        val list = _presets.value.saved.playlist
+        // the entry asked for, as an index into the playable entries
+        val wanted = list.entries.getOrNull(from)?.let { e -> entries.indexOf(e) }?.takeIf { it >= 0 } ?: 0
+        val r = PlaylistRunner(entries.map { it.seconds.toDouble() }, list.shuffle)
+        runner = r
+        playing = entries
+        val first = r.start(nowSeconds(), wanted.takeIf { from > 0 || !list.shuffle })
+        if (!playEntry(first, list.fadeSeconds)) return
+        playlistJob = viewModelScope.launch {
+            while (isActive) {
+                delay(250)
+                val i = r.update(nowSeconds())
+                if (i >= 0) playEntry(i, _presets.value.saved.playlist.fadeSeconds)
+            }
+        }
+        PlaybackService.start(getApplication())
+    }
+
+    /** Shows entry [i] of [playing]; entries that cannot play here are skipped. False if none can (the playlist stops). */
+    private fun playEntry(i: Int, fade: Double): Boolean {
+        val r = runner ?: return false
+        var k = i
+        repeat(playing.size) {
+            if (showPreset(playing[k].presetId, fade)) {
+                val e = playing[k]
+                val index = _presets.value.saved.playlist.entries.indexOf(e)
+                val ends = SystemClock.elapsedRealtime() + (r.remaining(nowSeconds()) * 1000).toLong()
+                _presets.update { it.copy(playingEntry = index.coerceAtLeast(0), entryEndsAt = ends) }
+                publishPlayback()
+                return true
+            }
+            k = r.next(nowSeconds())
+        }
+        stopPlaylist()
+        _state.update { it.copy(error = "None of the playlist's presets can play here") }
+        return false
+    }
+
+    /** Skips to the next playlist entry. */
+    fun nextInPlaylist() {
+        val r = runner ?: return
+        playEntry(r.next(nowSeconds()), _presets.value.saved.playlist.fadeSeconds)
+    }
+
+    fun stopPlaylist() {
+        playlistJob?.cancel()
+        playlistJob = null
+        runner = null
+        playing = emptyList()
+        if (_presets.value.playing) _presets.update { it.copy(playingEntry = -1, entryEndsAt = 0) }
+        PlaybackBridge.status.value = null
+    }
+
+    /** The playlist was edited while playing: go on with the new one from the entry playing. */
+    private fun playlistChanged() {
+        val entries = _presets.value.saved.playable
+        if (entries.isEmpty()) return stopPlaylist()
+        val cur = playing.getOrNull(runner?.current ?: -1)
+        val r = PlaylistRunner(entries.map { it.seconds.toDouble() }, _presets.value.saved.playlist.shuffle)
+        val at = entries.indexOf(cur).takeIf { it >= 0 }
+        r.start(nowSeconds(), at ?: 0)
+        runner = r
+        playing = entries
+        if (at == null) playEntry(r.current, _presets.value.saved.playlist.fadeSeconds) else {
+            val index = _presets.value.saved.playlist.entries.indexOf(entries[at])
+            _presets.update { it.copy(playingEntry = index, entryEndsAt = SystemClock.elapsedRealtime() + (r.remaining(nowSeconds()) * 1000).toLong()) }
+            publishPlayback()
+        }
+    }
+
+    /** What the notification shows. */
+    private fun publishPlayback() {
+        val st = _presets.value
+        val entry = st.saved.playlist.entries.getOrNull(st.playingEntry) ?: return
+        val name = st.saved.preset(entry.presetId)?.name ?: return
+        PlaybackBridge.status.value = PlaybackBridge.Status(
+            room = _state.value.session?.label ?: "",
+            preset = name,
+            endsAt = st.entryEndsAt,
+        )
+    }
+
     private fun scheduleSave() {
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
@@ -1268,6 +1598,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** Streams [pattern] to the strip; null stops streaming so WLED resumes its own effect. */
     fun setPattern(pattern: TestPattern?) {
         val out = output ?: return
+        stopPlaylist()
         paintSession?.stop()
         effectPlayer?.stop()
         patternJob?.cancel()

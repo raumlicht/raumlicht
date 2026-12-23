@@ -42,9 +42,9 @@ data class PathOverlay(
     val editing: Boolean,
 ) {
     companion object {
-        fun of(path: LightPath?, addressing: RoomAddressing, selected: Int, editing: Boolean): PathOverlay {
+        fun of(path: LightPath?, addressing: RoomAddressing, selected: Int, editing: Boolean, space: de.soerface.ledstrip.effects.EffectSpace? = null): PathOverlay {
             if (path == null) return PathOverlay(emptyList(), false, -1, editing)
-            val r = LightPaths.resolve(path, addressing)
+            val r = LightPaths.resolve(path, addressing, space)
             val pts = r.stored.indices.map { k ->
                 OverlayPoint(r.stored[k], r.spec.leds[k], r.spec.us[k], r.spec.vs[k], r.spec.colors[k], r.spec.xs[k], r.spec.ys[k], r.spec.zs[k])
             }

@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Wi-Fi lock while streaming DDP (no power-save gaps) -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- the playlist keeps playing with the screen off: a foreground service with a notification -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -30,6 +34,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".playlist.PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>

@@ -124,6 +124,26 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
     val geometry3D by viewModel.geometry3D.collectAsStateWithLifecycle()
     val space by viewModel.effectSpace.collectAsStateWithLifecycle()
     val paths by viewModel.paths.collectAsStateWithLifecycle()
+    val presets by viewModel.presets.collectAsStateWithLifecycle()
+    val presetActions = remember(viewModel) {
+        object : PresetActions {
+            override fun save(name: String?) = viewModel.savePreset(name)
+            override fun apply(id: String) = viewModel.applyPreset(id)
+            override fun update(id: String) = viewModel.updatePreset(id)
+            override fun rename(id: String, name: String) = viewModel.renamePreset(id, name)
+            override fun delete(id: String) = viewModel.deletePreset(id)
+            override fun addToPlaylist(id: String) = viewModel.addToPlaylist(id)
+            override fun removeFromPlaylist(index: Int) = viewModel.removeFromPlaylist(index)
+            override fun move(index: Int, delta: Int) = viewModel.moveInPlaylist(index, delta)
+            override fun seconds(index: Int, seconds: Float) = viewModel.setEntrySeconds(index, seconds)
+            override fun shuffle(on: Boolean) = viewModel.setShuffle(on)
+            override fun crossfade(seconds: Float) = viewModel.setCrossfade(seconds)
+            override fun hardCut(on: Boolean) = viewModel.setHardCut(on)
+            override fun play(from: Int) = viewModel.playPlaylist(from)
+            override fun next() = viewModel.nextInPlaylist()
+            override fun stop() = viewModel.stopPlaylist()
+        }
+    }
     BackHandler(onBack = onDisconnect)
     val pathActions = remember(viewModel) {
         object : PathActions {
@@ -219,6 +239,8 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         onCentre3D = viewModel::centreOrigin3D,
         paths = paths,
         pathActions = pathActions,
+        presets = presets,
+        presetActions = presetActions,
     )
 }
 
@@ -268,6 +290,8 @@ fun MapScreen(
     onCentre3D: () -> Unit = {},
     paths: PathUiState? = null,
     pathActions: PathActions? = null,
+    presets: de.soerface.ledstrip.ui.PresetsUiState? = null,
+    presetActions: PresetActions? = null,
 ) {
     val show3D = geometry3D != null && input3D != null && (paint.view3D ?: true)
     val session = state.session
@@ -378,7 +402,7 @@ fun MapScreen(
             val effectsMode = effects.mode == MapMode.EFFECTS
             val addressing = session?.addressing
             val pathOverlay = if (effectsMode && effects.kind == EffectKind.PATH && paths != null && addressing != null) {
-                remember(paths, addressing) { PathOverlay.of(paths.current, addressing, paths.selectedPoint, paths.editing) }
+                remember(paths, addressing, space) { PathOverlay.of(paths.current, addressing, paths.selectedPoint, paths.editing, space) }
             } else null
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (show3D) {
@@ -456,6 +480,8 @@ fun MapScreen(
                     onCentre = onCentre3D,
                     paths = paths,
                     pathActions = pathActions,
+                    presets = presets,
+                    presetActions = presetActions,
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 return@Column

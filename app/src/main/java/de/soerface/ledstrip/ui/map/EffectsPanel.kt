@@ -66,6 +66,8 @@ fun EffectsPanel(
     /** The room's light paths, for the Path effect. */
     paths: de.soerface.ledstrip.ui.PathUiState? = null,
     pathActions: PathActions? = null,
+    presets: de.soerface.ledstrip.ui.PresetsUiState? = null,
+    presetActions: PresetActions? = null,
 ) {
     val kind = effects.kind
     val p = effects.current
@@ -77,6 +79,7 @@ fun EffectsPanel(
             .verticalScroll(rememberScrollState())
             .padding(bottom = 8.dp),
     ) {
+        if (presets != null && presetActions != null) PresetBar(presets, presetActions, kind.label)
         val kinds = EffectKind.entries.filter { has3D || !it.needs3D }
         kinds.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

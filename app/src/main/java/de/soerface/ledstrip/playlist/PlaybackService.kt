@@ -1,0 +1,138 @@
+package de.soerface.ledstrip.playlist
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import de.soerface.ledstrip.MainActivity
+import de.soerface.ledstrip.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Keeps the playlist running with the screen off: a foreground service (type mediaPlayback) with
+ * the notification "LED Strip: playing <preset>" (Next, Stop) and a partial wake lock, so the
+ * CPU keeps computing frames. The frames themselves come from the ViewModel (see
+ * [PlaybackBridge]); its output keeps the Wi-Fi lock and the DDP keep-alive. The service stops
+ * when the playlist stops.
+ */
+class PlaybackService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Playlist", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Shown while a playlist plays on the LEDs"
+                    setShowBadge(false)
+                },
+            )
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_NEXT -> PlaybackBridge.controls?.next()
+            ACTION_STOP -> PlaybackBridge.controls?.stop()
+        }
+        val status = PlaybackBridge.status.value
+        // in the foreground first in any case (startForegroundService requires it), then maybe stop
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, notification(status),
+            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
+        )
+        if (status == null) {
+            stop()
+            return START_NOT_STICKY
+        }
+        if (wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ledstrip:playlist").apply {
+                setReferenceCounted(false)
+                acquire(MAX_WAKE_MILLIS)
+            }
+            scope.launch {
+                PlaybackBridge.status.collect { s ->
+                    if (s == null) stop() else getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(s))
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun stop() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        super.onDestroy()
+    }
+
+    /** The app's task (or a new one) when the notification is tapped. */
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+        this, 0,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun action(action: String, code: Int): PendingIntent = PendingIntent.getService(
+        this, code, Intent(this, PlaybackService::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun notification(s: PlaybackBridge.Status?): Notification =
+        NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_playlist)
+            .setContentTitle(if (s != null) "LED Strip: playing ${s.preset}" else "LED Strip")
+            .setContentText(s?.room?.takeIf { it.isNotBlank() }?.let { "Playlist in $it" } ?: "Playlist")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openApp())
+            .addAction(0, "Next", action(ACTION_NEXT, 1))
+            .addAction(0, "Stop", action(ACTION_STOP, 2))
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+
+    companion object {
+        private const val CHANNEL = "playlist"
+        private const val NOTIFICATION_ID = 17
+        private const val ACTION_NEXT = "de.soerface.ledstrip.playlist.NEXT"
+        private const val ACTION_STOP = "de.soerface.ledstrip.playlist.STOP"
+
+        /** The wake lock's safety timeout: a long evening of playlist. */
+        private const val MAX_WAKE_MILLIS = 12L * 60 * 60 * 1000
+
+        /** Starts the service (the playlist was started from the app, in the foreground). */
+        fun start(context: Context) {
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
+            } catch (e: Exception) {
+                // not allowed right now (app in the background): the playlist plays while the app is visible
+            }
+        }
+    }
+}

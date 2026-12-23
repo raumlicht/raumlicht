@@ -599,13 +599,13 @@ also the 2D view).
 
 | effect | what | parameters | test |
 |---|---|---|---|
-| Rise | a horizontal band moves from below the lowest to above the highest LED in 3 s, leaving a glow below it; one palette colour per band | band width (5-35 % of the height), Up / Down | LEDs peak in height order, at the expected times; Down reverses |
-| Sphere | shells expand from the 3D origin every 2 s at 0.35 units/s, fading with the radius; taps on LEDs fire extra shells (8 at most) | shell width, origin (tap an LED) | each LED peaks at distance / speed (±0.02 s), taps start at the LED |
 | Spin | a vertical half-plane turns around the vertical axis through the origin in 3 s, with an afterglow of 2.2 rad behind it; LEDs on the axis stay dim | beam width (9-72°), clockwise / counter-clockwise (seen from above), axis (tap an LED) | the brightest LED is at the beam angle, the afterglow is behind, nothing ahead |
 | Rain | vertical columns (5-25 cm, by size) with 3 drops each, random periods; a drop falls at 1.6 m/s with an 18 cm tail | column width, palette | a drop takes 0.31 s for 50 cm |
 | Fire | two octaves of 3D noise moving up at 0.7 m/s; heat falls with the height above the lowest LED | flame height 0.25-2 m | the lowest LEDs are far brighter than the highest |
-| Nebula | two octaves of 3D value noise drifting in three directions | blob size, palette | renders, noise is smooth and in 0..1 |
-| Wave | cos² crests along one of six directions, 0.3 units/s | wavelength, direction | the crest moves at the speed in the chosen direction |
+| Sweep (merged: Sweep, Wave, Rise) | Waves <= 1: one band from below the lowest to above the highest LED along the direction in 2.5 s, colour per band, optional trail (4 band widths, 35 %, the previous band's at 60 %); Waves > 1: crests every 1/waves units moving at 0.3 units/s, each a band of the width (at most half the wavelength: then cos², the old Wave) squared | waves, width, trail, colour or palette, direction (2D angle, presets Up/Down/… or a swipe) | old Wave settings give the same frames (±1/255), old Rise within 2/255 (`EffectMigrationTest`); LEDs peak in height order for Up; crests move at the speed |
+| Ripple (merged: Ripple, Sphere) | rings (2D) or shells (3D map) from the origin every 2.2 s at 0.4 units/s; taps fire extra ones from the tapped point (2D taps drawn in 2D, LED taps in 3D); a trigger (later: a beat) fires one from the origin | ring width, origin | each LED peaks at distance / speed; taps start at the LED; old Sphere shells at the same radius over real time |
+| Plasma (merged: Plasma, Nebula) | 2D value noise, or with a 3D map the former Nebula's 3D noise | blob size, palette | old Nebula frames identical |
+| Breathe | disc (2D) or ball (3D map) around the origin | softness, origin | renders |
 | Sweep / Rainbow in space | the 2D effects with a 3D direction: position = x·d (room frame), a plane perpendicular to d sweeps through the room | direction: a swipe on the 3D view | LEDs peak in height order for d = up; flat (2D) output unchanged; swipe conversion (below) |
 | Path | a light along a user-drawn curve with keyframes (below) | head, tail, width, mode, speed; the path | arc length, timing, colours, projection, persistence |
 
@@ -671,7 +671,8 @@ screen.
 All effects allocate nothing per frame (checked with the thread allocation counter in
 `Effects3DBenchmarkTest`; `EffectPalette.hsv` used to allocate a `Triple` per LED, now fixed).
 Benchmark, 2000 LEDs (tree 600 + helix 400 + shelf corner 500 + free-form 500), desktop JVM,
-1000 frames after warm-up:
+1000 frames after warm-up (measured before the merge of issue #5: Rise, Sphere, Nebula and Wave
+are now Sweep, Ripple and Plasma, which cost the same in 3D):
 
 | effect | ms/frame | effect | ms/frame |
 |---|---|---|---|
@@ -728,6 +729,50 @@ copies the frame once for the screen and builds the `LedFrame` (as before).
 - The painted state is the one `MapPainter` of the room (indices are room-global), so 2D and 3D
   views show and change the same colours; painting stops an effect as before.
 
+### Merged effects and presets (issue #5)
+
+Effects overlapped in 3D (Sweep and Wave, Ripple and Sphere, Plasma and Nebula), so they were
+merged, and every effect uses 3D when the room has a 3D map (`EffectSpace.is3D`); only Spin, Rain
+and Fire need one, and the "3D" badges are gone. `EffectKind.fromSaved` / `EffectMigration` read
+the old names (`WAVE`, `RISE`, `SPHERE`, `PLASMA3D`) and convert their parameters: Wave's
+wavelength λ = 0.12 + 0.8·size becomes waves = 1/λ and a crest width of λ/2 (exactly the old cos²
+profile, also for long waves: the width slider stretches to reach λ/2); Rise's band width
+(5-35 % of the room height) becomes Sweep's width in effect units with the room's height range,
+its 3 s pass Sweep's 2.5 s by a speed shift of log4(2.5/3)/2, trail 1; Sphere's shell width and
+speed are scaled to Ripple's. One limit: Sweep's narrowest band is 4 % of the room, so Rise's
+narrowest bands in flat rooms come out a bit wider.
+
+**Presets** (`rooms/Presets`) store the kind name and all `EffectParams`, and for the positions
+**anchors** (`rooms/Anchors`): the point's offsets to about ten LEDs by identity (the 4 nearest
+and the nearest in each of ±x, ±y(, ±z) cones), in the effect space they were made in. Resolving
+fits a weighted similarity transform (weights 1/(d + ε)², ε = half the median distance; 2D:
+closed-form angle; 3D: Horn's quaternion method by power iteration; both with a 5 % pull towards
+no rotation so that LEDs on a straight piece do not turn the point around the strip; scale
+clamped to 0.25-4) from the old offsets to the LEDs' new positions and takes the image of the
+point. Because only identities and relative offsets are stored, it does not matter that a new
+calibration has another frame, scale or bounding box (the normalization changes too). Tests
+(`AnchorsTest`): the demo room recalibrated with 1-2 cm noise, turned by up to 1.2 rad and
+shifted gives the origins back within 4 cm; a 2D map turned 20°, scaled 1.3 and shifted within
+4 px (and the 2D direction turns by the same 20°); moving the shelf by 50 cm moves a point near
+it by 50 ± 4 cm while one near the tree stays; an exact 3D similarity (oblique axis) is undone
+within 1 %. Free path points (`PathPoint.anchor`) use the same; the ViewModel relocates the
+current settings and the paths when a map is replaced (`setupPainting`).
+
+**Playlist**: `playlist/PlaylistRunner` (pure: order, shuffle with a fresh order per round and
+no repeat at round borders, switch times scheduled from the previous switch, a clock jump starts
+the next entry now) driven every 250 ms by the ViewModel; `EffectPlayer.crossfadeTo` keeps the
+old effect running with its own time and blends per channel with a smoothstep. The foreground
+service (`playlist/PlaybackService`, mediaPlayback, partial wake lock) only keeps the process
+and CPU alive and shows the notification; the frames still come from the activity's ViewModel,
+which owns the output (`PlaybackBridge` connects them). So the playlist survives the screen going
+off and the app going to the background, but not the activity being finished (back out of the
+app): then the room is closed and the playlist stops with it.
+
+**Music later**: `EffectParams.modulations` (source LEVEL / BASS / BEAT → target SIZE / SPEED /
+BRIGHTNESS, amount) are applied by the player per frame from `EffectPlayer.inputs`
+(`Modulations.apply`), and `Effect.trigger` lets a beat fire something (Ripple: a ring from its
+origin). Nothing feeds them yet; presets already store them.
+
 ### Demo
 
 "3D room" on the start screen: three simulated strips (tree 150, helix 100, shelf corner 100)
@@ -754,6 +799,11 @@ Kotlin 2.5 / compileSdk 37 is not a quick fit):
   2D demo strip (a flat map), with the curve and numbered points drawn over it.
 - `app/build/effects3d/paint-visible-vs-through.png`: one stroke across the helix with a 30 cm
   brush, Visible vs Through, from the front and from behind.
+- `app/build/effects3d/merged-effects.png` (`MergedEffectsImagesTest`): Sweep with one band vs
+  four waves going up, one band vs three waves along a swiped direction, Ripple on a 2D map
+  (circles) vs with the 3D map (shells), 4 frames each.
+- `app/build/effects3d/crossfade.png`: the crossfade from "Ocean waves" to "Shells from the tree
+  top" (1.5 s), every 0.25 s.
 
 ### Not built / open
 

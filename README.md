@@ -349,37 +349,43 @@ The map screen has a **Paint | Effects** switch. Effects use where the LEDs phys
 the wiring order: each LED's position is normalized to the strip's bounding box (aspect ratio
 kept, longer side 0..1), so an effect spans the strip whatever its shape.
 
-- **Sweep**: a soft band of light moves across the shape along a direction (colour, width, speed).
-- **Ripple**: rings spread from an origin and repeat; tapping the map drops a new ring there
-  (rings overlap and add up). Palette, ring width, speed.
-- **Rainbow**: colour follows the position along a direction and scrolls (palette, scale, speed).
-- **Breathe**: a disc of light breathes out from an origin and back (palette, softness, speed).
-- **Plasma**: smooth 2D noise flowing over the shape (palette, blob size, speed).
+Effects use 3D automatically when the room has a 3D map: real positions in the room frame (up
+along gravity, left/right/front/back from the room's front), normalized to the room's bounding
+box, and real sizes where it matters. Without a 3D map they run on the 2D map.
+
+- **Sweep**: bands of light move along a direction. **Waves** 1 = a single band crosses the shape,
+  then the next (with an optional **Trail** glowing behind it); more = a train of waves (about
+  that many crests along the room), the **Width** sets how sharp the crests are (at full width
+  they merge into a smooth wave). One colour or a palette. Direction: drag on the 2D map, or with
+  a 3D map pick **Up / Down / Left / Right / To front / To back** or swipe on the 3D view ("Flat"
+  goes back to the 2D direction). Sweep up with a trail is the former *Rise*, several waves the
+  former *Wave*.
+- **Ripple**: rings spread from an origin and repeat; a tap moves the origin and fires a ring
+  there (rings overlap and add up). With a 3D map they are spherical shells in the room (the
+  former *Sphere*), and a tap on an LED (2D or 3D view) moves the centre there; "Room centre"
+  puts it back.
+- **Rainbow**: colour follows the position along a direction and scrolls (palette, scale,
+  speed); a direction in space like Sweep.
+- **Breathe**: a disc (with a 3D map: a ball) of light breathes out from an origin and back.
+- **Plasma**: smooth noise flowing over the shape; with a 3D map 3D noise drifting through the
+  room (the former *Nebula*).
 - **Chase**: the classic light running along the strip index, for comparison.
 - **Path**: a light travels along a path you draw (below).
+- Only with a 3D map: **Spin** (a lighthouse beam turns around a vertical axis, clockwise or
+  counter-clockwise seen from above, with an afterglow; tap an LED to move the axis), **Rain**
+  (drops fall at 1.6 m/s through vertical columns; size = column width, 5-25 cm) and **Fire**
+  (flames rise from the lowest LEDs; size = how high they reach, 0.25-2 m).
 
-**With a 3D map** there are 3D effects too (marked "3D"; without a 3D map they are not offered).
-They use real 3D positions in the room frame (up along gravity, left/right/front/back from the
-room's front), normalized to the room's bounding box, and real sizes where it matters:
+Settings saved by older versions are converted: Wave and Rise become Sweep, Sphere becomes
+Ripple, Nebula becomes Plasma, with the same look (`EffectMigration`, compared frame by frame with
+the old effects in `EffectMigrationTest`). If both the old effect and the one it merged into had
+settings, the ones in use win and the others are kept as a preset ("Wave (before the merge)").
 
-- **Rise**: bands of light rise through the room (or sink: Up / Down), one palette colour each.
-- **Sphere**: shells of light expand from a point; tap an LED in the 3D view to move the centre
-  (and fire a shell from there), "Room centre" puts it back.
-- **Spin**: a lighthouse beam turns around a vertical axis (clockwise or counter-clockwise seen
-  from above) with an afterglow; tap an LED to move the axis.
-- **Rain**: drops fall at 1.6 m/s through vertical columns (size = column width, 5-25 cm).
-- **Fire**: flames rise from the lowest LEDs; size = how high they reach (0.25-2 m).
-- **Nebula**: smooth 3D noise drifting through the room (Plasma in space).
-- **Wave**: a wave travels through the room: right, left, up, down, to front or to back.
-
-The 2D effects keep working with a 3D map: on the 2D map's positions, or (a room with only a 3D
-map) on the front view. They span all strips of the room. In the 3D view a drag turns the model
-in effects mode; a tap on an LED moves the origin of Ripple / Breathe / Sphere / Spin there.
-**Sweep and Rainbow in space**: with Sweep or Rainbow selected, a one-finger swipe on the 3D view
-sets their direction in the room (the screen direction of the swipe, as seen from the current
-angle; two fingers turn the model). An arrow shows it, and a plane perpendicular to it sweeps
-through the room. "Flat", the Direction slider or a drag on the 2D map go back to the 2D
-direction (unchanged behaviour).
+In the 3D view a drag turns the model in effects mode; a tap on an LED moves the origin of
+Ripple / Breathe / Spin there. **Directions in space** (Sweep, Rainbow): a one-finger swipe on
+the 3D view sets the direction in the room (the screen direction of the swipe, as seen from the
+current angle; two fingers turn the model). An arrow shows it, and a plane perpendicular to it
+sweeps through the room.
 
 ### Path
 
@@ -408,6 +414,40 @@ point (keyframes), in 2D and in 3D, across all strips of the room.
   saved per room; points on LEDs remember the device and its LED number, so they follow when
   strips are reordered (points of a strip that is not in the view are left out).
 
+### Presets and playlist
+
+- **Save as preset** (top of the effects panel): the selected effect with all its settings
+  (palette or colour, speed, size, waves, trail, direction, origin or axis, the path), named.
+  Presets are per room and listed as chips: tap one to play it. **Edit…** renames, overwrites
+  ("Save current effect here") or deletes them.
+- **Recalibration-proof**: positions are not stored as coordinates only but relative to the LEDs
+  near them (about ten LEDs by device and LED number: the nearest ones and the nearest in each
+  direction, `rooms/Anchors`). After a new calibration the app fits the turn, scale and shift
+  that takes those LEDs from their old to their new positions (weighted towards the nearest) and
+  puts the point there: with the strips where they were it comes back to the same place (tested:
+  within 4 cm in 3D, a few px on a turned 2D map), and a strip that was moved carries its points
+  along. This holds for Ripple / Breathe origins, the Spin axis, free path points and the 2D
+  direction (turned with the map); 3D directions are relative to the room's up and front, which a
+  recalibration keeps. The current effect settings and the paths follow a recalibration the same
+  way. A Path preset references its path and keeps a copy, so it plays even if the path was
+  deleted since.
+- **Playlist** (Edit… › Playlist): presets in order (▲ ▼ to move, ✕ to remove), each for its time
+  (10 s to 30 min, default 1 min), optionally **shuffled** (every preset once per round, no repeat
+  across rounds), with a **crossfade** (default 1.5 s, up to 10 s; both effects keep running
+  while their colours blend) or a **hard cut**. "▶ Playlist" starts it; the panel shows what
+  plays and when the next starts, with **Next** and **Stop**.
+- The playlist **keeps playing with the screen off**: a foreground service (type mediaPlayback)
+  shows the notification "LED Strip: playing <preset>" with Next and Stop and holds a partial
+  wake lock; the output keeps its Wi-Fi lock and DDP keep-alive. On Android 13+ the app asks for
+  the notification permission when the playlist starts (it plays without it too). One thing at a
+  time drives the LEDs: painting, a test pattern, choosing an effect or a preset by hand,
+  calibration and leaving the room stop the playlist.
+- Stored in `presets/<room key>.json` (`data/PresetRepository`); the logic is plain Kotlin and
+  tested: `rooms/Presets` (capture, resolve), `rooms/Anchors`, `playlist/PlaylistRunner` (order,
+  shuffle, timing), the crossfade in `EffectPlayer`. `EffectParams.modulations` and
+  `Effect.trigger` are the hook for a later "react to music" (a live level or beat scaling size,
+  speed or brightness, or firing a ripple), stored with presets.
+
 Palettes: rainbow, warm, ocean, fire, neon. Dragging on the map sets the direction (an arrow
 shows it) or moves the origin; sliders do the same. Brightness is shared with painting. Switching
 back to Paint stops the effect and shows the painted state again; a test pattern from the menu
@@ -421,7 +461,9 @@ keep-alive do the rest). Effect time runs at 0.25x to 4x real time, so changing 
 make the effect jump. `Effects3DBenchmarkTest` renders every effect on 2000 LEDs: 0.005-0.15 ms
 per frame on a desktop JVM, no allocation per frame; `Effects3DImagesTest` draws contact sheets of
 every effect over the 3D test scenes and the 3D paint view into `app/build/effects3d/`, and
-`PathAndSweepImagesTest` the 3D Sweep, the Path effect and Visible vs Through painting.
+`PathAndSweepImagesTest` the 3D Sweep, the Path effect and Visible vs Through painting,
+`MergedEffectsImagesTest` the merged effects (`merged-effects.png`) and a crossfade between two
+presets (`crossfade.png`).
 `PathCurve` (curve, arc length, nearest point), `PathTiming` (speed profile and travel time),
 `OkLab` and `PathEffect` / `PathTrack` (per-LED place on the path, precomputed) are in
 `effects/`; the stored paths (`rooms/LightPaths`, `data/PathRepository`) in `rooms/` and `data/`.
@@ -431,7 +473,10 @@ comes with a ready-made 3D map, so the 3D view, the 3D effects and 3D painting c
 without a strip; "3D map › Add views" walks it with the virtual camera as usual. Every demo room
 comes with an example path for the Path effect ("Up the tree": a spiral up the tree, slowing down
 at the top, then fast out to a free point behind the room and back to the shelf, four colours; the
-2D demos: along the strips with a fast detour beside them).
+2D demos: along the strips with a fast detour beside them), with example presets (3D room:
+Sunrise, Ocean waves, Shells from the tree top, Nebula, Campfire, Lighthouse and the path; 2D
+demos: Amber sweep, Ocean waves, Ripples, Plasma and the path) and a playlist of five of them,
+20 s each, to try presets and the playlist without a strip.
 
 ## Troubleshooting
 
