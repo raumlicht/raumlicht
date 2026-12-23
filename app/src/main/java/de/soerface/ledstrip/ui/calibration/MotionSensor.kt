@@ -13,8 +13,16 @@ import kotlin.math.sqrt
  * Feeds the phone's rotation rate into [monitor]: from the gyroscope if there is one, else
  * derived from the rotation vector, else (roughly) from the change of the gravity direction.
  * Sensor timestamps are moved to the [System.nanoTime] base of the camera frames.
+ *
+ * With [orientationSensors] (the 3D walk) it also listens to the accelerometer, for gravity
+ * ([averageAccelerometer], [lowPassGravity]), and to the game rotation vector (else the rotation
+ * vector), for the viewing direction ([rotationQuaternion]).
  */
-class MotionSensor(context: Context, private val monitor: MotionMonitor) : SensorEventListener {
+class MotionSensor(
+    context: Context,
+    private val monitor: MotionMonitor,
+    private val orientationSensors: Boolean = false,
+) : SensorEventListener {
     enum class Kind { GYROSCOPE, ROTATION_VECTOR, ACCELEROMETER, NONE }
 
     private val manager = context.getSystemService(SensorManager::class.java)
@@ -33,19 +41,50 @@ class MotionSensor(context: Context, private val monitor: MotionMonitor) : Senso
         }
     }
 
+    /** Gravity and orientation for the 3D walk (only with [orientationSensors]). */
+    private val accelSensor: Sensor? = if (orientationSensors) manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
+    private val rotationSensor: Sensor? = if (orientationSensors) {
+        manager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) ?: manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    } else null
+
+    private class Accel(val t: Long, val x: Float, val y: Float, val z: Float)
+    private val accel = ArrayDeque<Accel>()
+    private var lowPass: FloatArray? = null
+    @Volatile private var quaternion: FloatArray? = null
+
     /** The sensor in use, for diagnostics. */
-    fun describe(): String = sensor?.let { "${kind.name.lowercase()} \"${it.name}\" (${it.vendor})" } ?: "no motion sensor"
+    fun describe(): String = (sensor?.let { "${kind.name.lowercase()} \"${it.name}\" (${it.vendor})" } ?: "no motion sensor") +
+        (if (orientationSensors) ", orientation: " + (rotationSensor?.let { "\"${it.name}\"" } ?: "none") + ", gravity: " + (accelSensor?.let { "\"${it.name}\"" } ?: "none") else "")
+
+    val hasRotation: Boolean get() = rotationSensor != null
+
+    /** Mean accelerometer reading (device axes, m/s²) over (from, to] on the [System.nanoTime] base; null without samples. */
+    fun averageAccelerometer(fromNanos: Long, toNanos: Long): FloatArray? = synchronized(accel) {
+        var n = 0
+        val sum = FloatArray(3)
+        for (a in accel) if (a.t > fromNanos && a.t <= toNanos) {
+            sum[0] += a.x; sum[1] += a.y; sum[2] += a.z; n++
+        }
+        if (n == 0) null else FloatArray(3) { sum[it] / n }
+    }
+
+    /** Low-pass filtered accelerometer (gravity) in device axes, or null. */
+    fun lowPassGravity(): FloatArray? = synchronized(accel) { lowPass?.copyOf() }
+
+    /** Latest rotation vector as a quaternion (w, x, y, z), device to world; null without one. */
+    fun rotationQuaternion(): FloatArray? = quaternion?.copyOf()
 
     private var lastTime = 0L
     private var lastQ: FloatArray? = null
     private var gravity: FloatArray? = null
 
     fun start() {
-        val s = sensor ?: return
         lastTime = 0L
         lastQ = null
         gravity = null
-        manager?.registerListener(this, s, SAMPLING_PERIOD_US)
+        sensor?.let { manager?.registerListener(this, it, SAMPLING_PERIOD_US) }
+        accelSensor?.takeIf { it != sensor }?.let { manager?.registerListener(this, it, SAMPLING_PERIOD_US) }
+        rotationSensor?.takeIf { it != sensor }?.let { manager?.registerListener(this, it, SAMPLING_PERIOD_US) }
     }
 
     fun stop() {
@@ -56,6 +95,13 @@ class MotionSensor(context: Context, private val monitor: MotionMonitor) : Senso
     override fun onSensorChanged(event: SensorEvent) {
         val t = event.timestamp + (System.nanoTime() - SystemClock.elapsedRealtimeNanos())
         val v = event.values
+        if (event.sensor == accelSensor) onAccelerometer(t, v)
+        if (event.sensor == rotationSensor) {
+            val q = FloatArray(4)
+            SensorManager.getQuaternionFromVector(q, v)
+            quaternion = q
+        }
+        if (event.sensor != sensor) return
         when (kind) {
             Kind.GYROSCOPE -> monitor.onAngularVelocity(t, v[0], v[1], v[2])
             Kind.ROTATION_VECTOR -> {
@@ -101,9 +147,18 @@ class MotionSensor(context: Context, private val monitor: MotionMonitor) : Senso
         }
     }
 
+    private fun onAccelerometer(t: Long, v: FloatArray) = synchronized(accel) {
+        accel.addLast(Accel(t, v[0], v[1], v[2]))
+        while (accel.size > 2 && accel.first().t < t - ACCEL_KEEP_NANOS) accel.removeFirst()
+        val p = lowPass
+        lowPass = if (p == null) floatArrayOf(v[0], v[1], v[2]) else FloatArray(3) { p[it] + LOW_PASS * (v[it] - p[it]) }
+    }
+
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private companion object {
         const val SAMPLING_PERIOD_US = 10_000
+        const val ACCEL_KEEP_NANOS = 20_000_000_000L
+        const val LOW_PASS = 0.05f
     }
 }

@@ -14,14 +14,16 @@ import kotlin.math.roundToInt
 
 /**
  * Calibrated LED maps, one JSON file per device (keyed by host, or "demo"), each with the
- * calibration's reference photo as a small grayscale JPEG next to it.
+ * calibration's reference photo as a small grayscale JPEG next to it, and the 3D map
+ * (`<key>.3d.json`, see [Saved3D]).
  */
 class LedMapRepository(context: Context) {
     private val dir = File(context.filesDir, "ledmaps")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = JSON
 
     private fun file(key: String) = File(dir, fileName(key) + ".json")
     private fun photoFile(key: String) = File(dir, fileName(key) + ".jpg")
+    private fun file3D(key: String) = File(dir, fileName(key) + ".3d.json")
 
     suspend fun load(key: String): LedMap? = withContext(Dispatchers.IO) {
         val f = file(key)
@@ -58,8 +60,36 @@ class LedMapRepository(context: Context) {
         photoFile(key).delete()
     }
 
+    /** The 3D map of a device (with the views it was made from), or null. */
+    suspend fun load3D(key: String): Saved3D? = withContext(Dispatchers.IO) {
+        val f = file3D(key)
+        if (!f.exists()) return@withContext null
+        try {
+            json.decodeFromString(Saved3D.serializer(), f.readText())
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    suspend fun save3D(key: String, saved: Saved3D) = withContext(Dispatchers.IO) {
+        dir.mkdirs()
+        val tmp = File(dir, "${file3D(key).name}.tmp")
+        tmp.writeText(json.encodeToString(Saved3D.serializer(), saved))
+        tmp.renameTo(file3D(key))
+    }
+
+    suspend fun delete3D(key: String) = withContext(Dispatchers.IO) {
+        file3D(key).delete()
+    }
+
     companion object {
         const val PHOTO_MAX_SIDE = 640
+
+        /** NaN is allowed: a 3D map's strip length ratio is NaN with fewer than two located neighbours. */
+        val JSON = Json {
+            ignoreUnknownKeys = true
+            allowSpecialFloatingPointValues = true
+        }
 
         fun fileName(key: String) = key.lowercase().replace(Regex("[^a-z0-9._-]"), "_")
 

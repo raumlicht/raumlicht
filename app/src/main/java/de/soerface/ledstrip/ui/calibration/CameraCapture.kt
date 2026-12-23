@@ -48,8 +48,12 @@ import kotlin.math.roundToInt
  * Exposure: during framing, exposure compensation is turned down so the LEDs don't bloom; for the
  * capture, focus, exposure and white balance are locked (best effort, via Camera2 interop).
  */
-class CameraCapture(private val context: Context, private val maxSide: Int = 640) {
-    val source = StreamFrameSource()
+class CameraCapture(
+    private val context: Context,
+    private val maxSide: Int = 640,
+    /** Where the frames go (the 3D walk passes its own, which outlives this camera). */
+    val source: StreamFrameSource = StreamFrameSource(),
+) {
     private val stabilityMeter = StabilityMeter()
     private val _imageSpeed = MutableStateFlow(0f)
     /** Smoothed image-based camera speed in px/s (stability indicator without motion sensor). */
@@ -67,15 +71,31 @@ class CameraCapture(private val context: Context, private val maxSide: Int = 640
     private var camera: Camera? = null
     private var provider: ProcessCameraProvider? = null
 
-    suspend fun bind(owner: LifecycleOwner, preview: Preview.SurfaceProvider) {
+    /** Size (as delivered, before rotation) and rotation of the last analysis frame; null before the first. */
+    @Volatile var streamInfo: StreamInfo? = null
+        private set
+
+    data class StreamInfo(val width: Int, val height: Int, val rotationDegrees: Int)
+
+    /** The bound camera (for Camera2 characteristics), or null. */
+    val boundCamera: Camera? get() = camera
+
+    /**
+     * Binds preview and analysis to [owner]. [configure] can add Camera2 options to both use
+     * cases before they are built (the 3D walk turns distortion correction off).
+     */
+    suspend fun bind(
+        owner: LifecycleOwner,
+        preview: Preview.SurfaceProvider,
+        configure: ((ImageAnalysis.Builder, Preview.Builder) -> Unit)? = null,
+    ) {
         val p = ProcessCameraProvider.getInstance(context).awaitQuietly() ?: throw IllegalStateException("no camera provider")
         provider = p
         val selector4x3 = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
             .build()
-        val previewUse = Preview.Builder().setResolutionSelector(selector4x3).build()
-        previewUse.surfaceProvider = preview
-        val analysis = ImageAnalysis.Builder()
+        val previewBuilder = Preview.Builder().setResolutionSelector(selector4x3)
+        val analysisBuilder = ImageAnalysis.Builder()
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
@@ -85,12 +105,20 @@ class CameraCapture(private val context: Context, private val maxSide: Int = 640
                     .build(),
             )
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .build()
+        configure?.invoke(analysisBuilder, previewBuilder)
+        val previewUse = previewBuilder.build()
+        previewUse.surfaceProvider = preview
+        val analysis = analysisBuilder.build()
         analysis.setAnalyzer(executor) { image ->
             try {
                 val arrived = System.nanoTime()
                 val exposure = exposureTime(image.imageInfo.timestamp, arrived)
                 val plane = image.planes[0]
+                streamInfo.let { info ->
+                    if (info == null || info.width != image.width || info.height != image.height || info.rotationDegrees != image.imageInfo.rotationDegrees) {
+                        streamInfo = StreamInfo(image.width, image.height, image.imageInfo.rotationDegrees)
+                    }
+                }
                 val gray = GrayImage.fromLumaPlane(
                     plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
                     image.imageInfo.rotationDegrees, maxSide,

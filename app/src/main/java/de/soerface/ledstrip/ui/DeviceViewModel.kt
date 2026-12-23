@@ -8,6 +8,8 @@ import de.soerface.ledstrip.calibration.GrayImage
 import de.soerface.ledstrip.calibration.LedMap
 import de.soerface.ledstrip.data.LedMapRepository
 import de.soerface.ledstrip.data.PaintRepository
+import de.soerface.ledstrip.data.Saved3D
+import de.soerface.ledstrip.mapping3d.LedMap3D
 import de.soerface.ledstrip.data.SavedPaint
 import de.soerface.ledstrip.effects.EffectKind
 import de.soerface.ledstrip.effects.EffectParams
@@ -70,6 +72,8 @@ data class DeviceUiState(
     val ledMap: LedMap? = null,
     /** The calibration's reference photo (grayscale), if saved with the map. */
     val mapPhoto: Bitmap? = null,
+    /** The 3D map of the connected device, if there is one. */
+    val ledMap3D: LedMap3D? = null,
 )
 
 /** Settings and transient state of the map screen. */
@@ -219,7 +223,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val map = maps.load(mapKey)?.takeIf { it.ledCount == info.leds.count }
                 val photo = if (map != null) maps.loadPhoto(mapKey) else null
                 val saved = paints.load(mapKey)
-                _state.update { it.copy(loading = false, session = session, pattern = null, ledMap = map, mapPhoto = photo) }
+                val map3D = maps.load3D(mapKey)?.map?.takeIf { it.ledCount == info.leds.count }
+                _state.update { it.copy(loading = false, session = session, pattern = null, ledMap = map, mapPhoto = photo, ledMap3D = map3D) }
                 saved?.let { restoreSettings(it) }
                 setupPainting(map, saved?.colors?.toIntArray())
                 // show the painted state or the effect again, so the strip looks as it was left
@@ -242,7 +247,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         device?.close()
         device = null
         previewSource.value = null
-        _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null) }
+        _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null, ledMap3D = null) }
         _effects.value = EffectsUiState()
     }
 
@@ -292,6 +297,31 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(ledMap = null, mapPhoto = null) }
         setupPainting(null, null)
         viewModelScope.launch { maps.delete(key) }
+    }
+
+    /** The saved 3D map with its views (to continue the walk), or null. */
+    suspend fun loadSaved3D(): Saved3D? {
+        val key = _state.value.session?.mapKey ?: return null
+        val count = _state.value.session?.info?.leds?.count
+        return maps.load3D(key)?.takeIf { it.map.ledCount == count }
+    }
+
+    fun save3D(saved: Saved3D) {
+        val key = _state.value.session?.mapKey ?: return
+        _state.update { it.copy(ledMap3D = saved.map) }
+        ioScope.launch {
+            try {
+                maps.save3D(key, saved)
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Could not save the 3D map: ${e.message}") }
+            }
+        }
+    }
+
+    fun delete3D() {
+        val key = _state.value.session?.mapKey ?: return
+        _state.update { it.copy(ledMap3D = null) }
+        ioScope.launch { maps.delete3D(key) }
     }
 
     // ---- painting on the map ----

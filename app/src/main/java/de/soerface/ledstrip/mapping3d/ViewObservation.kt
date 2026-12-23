@@ -2,9 +2,11 @@ package de.soerface.ledstrip.mapping3d
 
 import de.soerface.ledstrip.calibration.CalibrationResult
 import de.soerface.ledstrip.calibration.GrayImage
+import kotlinx.serialization.Serializable
 import kotlin.math.sqrt
 
 /** One LED seen in one view: pixel position in the analysis image and the decoder's confidence. */
+@Serializable
 data class Detection(val index: Int, val x: Double, val y: Double, val confidence: Double = 1.0)
 
 /**
