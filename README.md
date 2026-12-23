@@ -139,6 +139,8 @@ The latest build of `main` is published as the rolling pre-release
 [`latest`](https://code.soerface.de/soerface/ledstripapp/releases/tag/latest):
 [ledstrip-latest.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/latest/ledstrip-latest.apk).
 The version shown at the bottom of the app (`0.1.<commit count>-<sha>`) tells which commit it is.
+It is a **release build** (R8 optimized, not debuggable): debuggable builds run largely
+interpreted on recent Android versions, which made the calibration ~50x slower on a Pixel 8a.
 
 ## Build
 
@@ -146,7 +148,8 @@ Everything comes from the Nix flake (JDK 21, Android SDK platform 37 and build-t
 
 ```sh
 nix develop                       # dev shell; writes local.properties with sdk.dir
-./gradlew assembleDebug           # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug           # app/build/outputs/apk/debug/app-debug.apk (for development)
+./gradlew assembleRelease         # app/build/outputs/apk/release/app-release.apk (published)
 ./gradlew testDebugUnitTest       # JVM unit tests
 ```
 
@@ -161,9 +164,17 @@ compile/targetSdk 37. All dependency versions live in `gradle/libs.versions.toml
 
 ### Signing
 
-Debug builds are signed with `keystore/debug.keystore` (passwords `android`, alias
-`androiddebugkey`). **This key is public** (it is in this repo); it only exists so that debug APKs
-built on any machine install over each other. Never use it for a release.
+Debug and release builds are both signed with `keystore/debug.keystore` (passwords `android`,
+alias `androiddebugkey`). **This key is public** (it is in this repo); it exists so that APKs built
+on any machine install over each other, and the release build over earlier debug builds. Fine for
+an app sideloaded from our own release page; a store release would need a private key.
+
+The release build has `isDebuggable = false`, R8 (`isMinifyEnabled`, `isShrinkResources`; keep
+rules in `app/proguard-rules.pro`, kotlinx.serialization brings its own) and a baseline profile
+(`app/src/main/baseline-prof.txt`, installed by `androidx.profileinstaller`) that AOT-compiles
+all of the app's own code. The calibration **Details** show the build type, whether it is
+debuggable, the device and a small CPU benchmark (a fixed 5M-iteration float loop: a few ms
+when compiled, hundreds when interpreted).
 
 `versionCode` is the number of commits on `HEAD`, `versionName` contains the short commit sha.
 
@@ -173,7 +184,7 @@ built on any machine install over each other. Never use it for a release.
 scripts/publish-apk.sh
 ```
 
-Builds the debug APK of the current (clean, pushed) `HEAD`, deletes the previous `latest`
+Builds the release APK of the current (clean, pushed) `HEAD`, deletes the previous `latest`
 release and tag on code.soerface.de, recreates them at `HEAD` and uploads the APK as
 `ledstrip-<sha>.apk` and `ledstrip-latest.apk`. Needs a Forgejo token with write access to the
 repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
@@ -184,7 +195,7 @@ repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
 ```
 flake.nix                      Nix dev shell (JDK, Android SDK)
 gradle/libs.versions.toml      dependency versions
-keystore/debug.keystore        public debug signing key
+keystore/debug.keystore        public signing key (debug and release)
 scripts/publish-apk.sh         build + upload to the "latest" release
 app/src/main/java/de/soerface/ledstrip/
   MainActivity.kt              single activity, hosts Compose

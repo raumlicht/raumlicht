@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the debug APK and publish it as the rolling "latest" release on Forgejo.
+# Build the release APK (optimized, not debuggable, signed with the public key in keystore/)
+# and publish it as the rolling "latest" release on Forgejo.
 #
 #   scripts/publish-apk.sh            # build + publish
 #   SKIP_BUILD=1 scripts/publish-apk.sh   # publish the APK that is already built
@@ -32,12 +33,12 @@ if ! git merge-base --is-ancestor "$sha" origin/main; then
 fi
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
-  ./gradlew --console=plain assembleDebug
+  ./gradlew --console=plain assembleRelease
 fi
-apk="app/build/outputs/apk/debug/app-debug.apk"
+apk="app/build/outputs/apk/release/app-release.apk"
 [[ -f "$apk" ]] || { echo "error: $apk not found" >&2; exit 1; }
 
-version_name="$(jq -r '.elements[0].versionName' app/build/outputs/apk/debug/output-metadata.json)"
+version_name="$(jq -r '.elements[0].versionName' app/build/outputs/apk/release/output-metadata.json)"
 if [[ "$version_name" != *"-$short" ]]; then
   echo "error: built APK is $version_name, expected a clean build of $short" >&2
   exit 1
@@ -64,7 +65,7 @@ body="$(jq -n --arg tag "$TAG" --arg sha "$sha" --arg v "$version_name" --arg sh
   tag_name: $tag,
   target_commitish: $sha,
   name: "Latest build (\($v))",
-  body: "Rolling debug build of commit \($short), version \($v).\n\nInstall `ledstrip-latest.apk` (or the identical `ledstrip-\($short).apk`). Signed with the public debug key in `keystore/`, so it installs over any earlier build.",
+  body: "Rolling release build (R8 optimized, not debuggable) of commit \($short), version \($v).\n\nInstall `ledstrip-latest.apk` (or the identical `ledstrip-\($short).apk`). Signed with the public key in `keystore/` (the same as the debug builds), so it installs over any earlier build.",
   prerelease: true
 }')"
 release_id="$(api -X POST -H 'Content-Type: application/json' -d "$body" "$API/repos/$REPO/releases" | jq -er .id)"
