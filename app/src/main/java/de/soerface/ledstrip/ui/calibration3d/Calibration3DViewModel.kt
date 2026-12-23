@@ -129,7 +129,7 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         if (sim != null && walk == null) {
             val clock: () -> Long = System::nanoTime
             val history = LedHistory(sim.leds.value, clock)
-            val layout = VirtualLayout3D.create(Layout3DShape.TREE, ledCount)
+            val layout = demoLayout(ledCount, stripBreaks)
             val w = VirtualWalk(layout, history, clock)
             walk = w
             demoJobs = listOf(
@@ -274,6 +274,23 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         fun orbitAngle(cameraToWorld: Mat3): Double {
             val f = cameraToWorld.col(2)
             return (Math.toDegrees(atan2(-f.x, -f.z)) + 360) % 360
+        }
+
+        /** The demo's room: a tree, or for several strips a tree, a helix, a wall … side by side. */
+        fun demoLayout(ledCount: Int, breaks: List<Int>): VirtualLayout3D {
+            val bounds = (listOf(0) + breaks.filter { it in 1 until ledCount } + ledCount).zipWithNext()
+            if (bounds.size < 2) return VirtualLayout3D.create(Layout3DShape.TREE, ledCount)
+            val shapes = listOf(Layout3DShape.TREE, Layout3DShape.HELIX, Layout3DShape.WAVY_WALL, Layout3DShape.FREEFORM)
+            var x = 0.0
+            val parts = bounds.mapIndexed { k, (a, b) ->
+                val l = VirtualLayout3D.create(shapes[k % shapes.size], b - a)
+                val minX = l.positions.minOf { it.x }
+                val maxX = l.positions.maxOf { it.x }
+                val part = l to Vec3(x - minX, 0.0, 0.0)
+                x += maxX - minX + 40.0
+                part
+            }
+            return VirtualLayout3D.combine(parts)
         }
     }
 }
