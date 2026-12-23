@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -388,7 +389,12 @@ fun InteractiveMap(
     input: MapInput,
     modifier: Modifier = Modifier,
 ) {
-    var viewport by remember(geometry) { mutableStateOf<Viewport?>(null) }
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    // one state object for the whole lifetime: the gesture handler below keeps a reference to it
+    var viewport by remember { mutableStateOf<Viewport?>(null) }
+    LaunchedEffect(geometry, viewSize) {
+        viewport = viewSize.takeIf { it != IntSize.Zero }?.let { Viewport(geometry.bounds, it.width.toFloat(), it.height.toFloat()) }
+    }
     var finger by remember { mutableStateOf<Offset?>(null) }
     val image: ImageBitmap? = remember(photo) { photo?.asImageBitmap() }
     val currentTool by rememberUpdatedState(tool)
@@ -399,12 +405,8 @@ fun InteractiveMap(
         modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF0A0A0C))
-            .onSizeChanged { s ->
-                val w = s.width.toFloat()
-                val h = s.height.toFloat()
-                viewport = viewport?.withView(w, h) ?: Viewport(geometry.bounds, w, h)
-            }
-            .pointerInput(geometry) {
+            .onSizeChanged { viewSize = it }
+            .pointerInput(Unit) {
                 fun vp() = viewport
                 fun radii(v: Viewport): Triple<Float, Float, Float> {
                     val spacingPx = currentGeometry.spacing * v.scale
@@ -414,7 +416,7 @@ fun InteractiveMap(
                     return Triple(v.toMapDistance(brush), v.toMapDistance(light), v.toMapDistance(hit))
                 }
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown()
                     val t = currentTool
                     var transform = false
                     var moved = false

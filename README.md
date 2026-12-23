@@ -7,9 +7,9 @@ effects).
 
 Current state: connect to a WLED device by host/IP (or to the built-in **demo device**, a
 simulated 150-LED strip, no hardware needed), show its name, LED count and version, switch it on
-and off, stream test patterns (off, dim white, rainbow, chase) and **calibrate**: the camera
-watches the strip while the app blinks LED patterns, and the app learns where every LED is. The
-resulting map is stored per device and drawn on the test screen with the live colours.
+and off, stream test patterns (off, dim white, rainbow, chase), **calibrate** (the camera
+watches the strip while the app blinks LED patterns, and the app learns where every LED is) and
+**paint the strip by touch** on the resulting map.
 
 LED output goes only through WLED's realtime **DDP** stream (UDP port 4048); the JSON API is used
 for `/json/info` and power only. On Android 17+ the app asks for the local network permission.
@@ -45,12 +45,37 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   The every-4th-LED frames then refine each position from its isolated glow (fixes bloom between
   neighbours) and find LEDs the decoding missed; the rest are interpolated along the strip.
 - Result: `LedMap` with normalized x/y per LED, a confidence and an `estimated` flag, stored as
-  JSON in the app's files (`ledmaps/<host>.json`).
+  JSON in the app's files (`ledmaps/<host>.json`), with the reference photo as a small
+  grayscale JPEG next to it (`ledmaps/<host>.jpg`).
 
 `calibration/sim/VirtualCamera` renders what a camera would see of the simulated strip
 (perspective, textured background with a window and a lamp, LED glow and bloom, noise,
 occlusion, hand shake, latency). The unit tests run the whole pipeline against it, and in demo
 mode the calibration screen uses it instead of the real camera.
+
+## Map screen
+
+Once a map is saved, the device's main screen is the map: every LED at its calibrated position
+over the dimmed calibration photo (toggle "Photo"), drawn in its current colour with a glow;
+off LEDs are dark grey, LEDs the camera did not see are rings. Two fingers zoom and pan ("Fit"
+resets).
+
+- Tools: **Brush** (drag; paints all LEDs within ~1.5 LED spacings of the finger), **Tap**
+  (toggle the nearest LED), **Range** (tap the first and last LED: everything between them along
+  the strip is filled) and **Light** (live touch: LEDs near the finger glow with a soft falloff
+  and fade out over 0.5 s behind it; nothing is painted).
+- Colours: warm white, amber, red, green, blue, violet, a custom hue (slider) and the eraser.
+  **Brightness** scales what is sent (the slider is squared, so low levels are usable).
+- **Fill all**, **Clear all**, **Recalibrate**. The overflow menu runs the test patterns (the map
+  shows their live colours; "Stop" returns to the painting), hands the strip back to WLED,
+  switches power, and opens the device & test screen.
+- Every change is streamed over DDP (at most ~60 fps, with keep-alive). The painted state and the
+  screen's settings are saved per device (`paint/<host>.json`) and sent again on the next connect.
+
+The logic is plain Kotlin in `map/` and unit-tested: `MapGeometry` (nearest LED, LEDs within a
+radius or along a finger move, ranges), `Viewport` (map <-> screen with fit, letterboxing, zoom,
+pan), `LightTrail` (fade), `MapPainter` (the tools, blending, brightness) and `PaintSession`
+(streams the painter to the `LedOutput` and animates the trail). `DeviceViewModel` holds them.
 
 ## Download
 
@@ -115,7 +140,8 @@ app/src/main/java/de/soerface/ledstrip/
   ui/                          Compose screens, navigation, theme; DeviceViewModel owns the device
   ui/test/                     LED test screen and patterns
   ui/calibration/              calibration screen, CameraX capture
-  ui/map/                      the LED map view
+  map/                         map painting logic: geometry, viewport, tools, light trail, streaming
+  ui/map/                      map screen (touch painting) and the small LED map view
 app/src/test/                  JVM unit tests (WledClient, DDP bytes and timing, simulator incl.
                                DDP over loopback UDP, layouts, patterns, calibration end to end
                                against the virtual camera)
