@@ -33,8 +33,9 @@ android {
     }
 
     signingConfigs {
-        // Public debug key committed to the repo, so debug APKs built on any machine
-        // install over each other. Not a secret, never use it for release builds.
+        // Public key committed to the repo, so APKs built on any machine install over each
+        // other (and the release build over earlier debug builds). Not a secret: this app is
+        // only sideloaded from our own Forgejo release, never published to a store.
         getByName("debug") {
             storeFile = rootProject.file("keystore/debug.keystore")
             storePassword = "android"
@@ -47,9 +48,15 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
         }
+        // The published build: not debuggable (debuggable apps run largely interpreted or
+        // deoptimized on recent ART, which made calibration ~50x slower on a Pixel 8a), R8
+        // optimized, signed with the same key as the debug builds so it installs over them.
         release {
-            isMinifyEnabled = false
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -66,6 +73,8 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    // installs src/main/baseline-prof.txt so the hot paths are AOT compiled
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
