@@ -1,16 +1,37 @@
 package de.soerface.ledstrip.effects
 
 import de.soerface.ledstrip.map.MapGeometry
+import de.soerface.ledstrip.map.MapGeometry3D
+import kotlin.math.sqrt
 
 /**
- * LED positions normalized for effects: the bounding box of the LEDs is scaled (keeping the
- * aspect ratio) so that its longer side spans 0..1 and centered on (0.5, 0.5). So effects span
- * the actual strip, whatever part of the camera image it covered. y points down, like the map.
+ * LED positions normalized for effects.
+ *
+ * **2D** ([u], [v]): the bounding box of the LEDs is scaled (keeping the aspect ratio) so that
+ * its longer side spans 0..1 and centered on (0.5, 0.5). So effects span the actual strip,
+ * whatever part of the camera image it covered. y points down, like the map.
+ *
+ * **3D** ([x], [y], [z]): with a 3D map, the LEDs in the room frame (x right as seen from the
+ * front, y up along gravity, z towards the front), their bounding box scaled the same way: the
+ * longest side spans 0..1, centred on (0.5, 0.5, 0.5). [metresPerUnit] gives real sizes (for
+ * rain and fire). Without a 3D map ([is3D] false) the 3D positions are the 2D ones standing up
+ * (x = u, y = 1 - v, z = 0.5), so 3D effects still run; the app offers them only with a 3D map.
+ *
  * The wiring order is kept only as the index (for the classic effects).
  */
-class EffectSpace(xs: FloatArray, ys: FloatArray) {
+class EffectSpace private constructor(
+    xs: FloatArray,
+    ys: FloatArray,
+    room: MapGeometry3D?,
+    /** Metres per 2D map unit, if known (from the LED spacing), else NaN. */
+    metresPerMapUnit: Float,
+) {
+    /** A 2D-only space from LED positions in map coordinates. */
+    constructor(xs: FloatArray, ys: FloatArray) : this(xs, ys, null, Float.NaN)
+
     init {
         require(xs.size == ys.size)
+        require(room == null || room.size == xs.size)
     }
 
     val size: Int = xs.size
@@ -27,6 +48,21 @@ class EffectSpace(xs: FloatArray, ys: FloatArray) {
 
     /** Map units per effect unit (the longer side of the bounding box; 1 if all LEDs coincide). */
     val scale: Float
+
+    /** True if [x], [y], [z] come from a 3D map. */
+    val is3D: Boolean = room != null
+
+    /** Normalized 3D position per LED: right, up, front (see the class comment). */
+    val x = FloatArray(size)
+    val y = FloatArray(size)
+    val z = FloatArray(size)
+
+    /** Metres per 3D effect unit (NaN if unknown: a 2D map without spacing). */
+    val metresPerUnit: Float
+
+    /** Lowest and highest LED, in normalized 3D units. */
+    val minY: Float
+    val maxY: Float
 
     init {
         var l = Float.MAX_VALUE
@@ -46,6 +82,37 @@ class EffectSpace(xs: FloatArray, ys: FloatArray) {
             u[i] = toEffectX(xs[i])
             v[i] = toEffectY(ys[i])
         }
+
+        if (room != null && size > 0) {
+            val rx = room.roomX
+            val ry = room.roomY
+            val rz = room.roomZ
+            val x0 = rx.min(); val x1 = rx.max()
+            val y0 = ry.min(); val y1 = ry.max()
+            val z0 = rz.min(); val z1 = rz.max()
+            val ext = maxOf(x1 - x0, y1 - y0, z1 - z0)
+            val e = if (ext > 1e-6f) ext else 1f
+            for (i in 0 until size) {
+                x[i] = (rx[i] - (x0 + x1) / 2f) / e + 0.5f
+                y[i] = (ry[i] - (y0 + y1) / 2f) / e + 0.5f
+                z[i] = (rz[i] - (z0 + z1) / 2f) / e + 0.5f
+            }
+            metresPerUnit = e
+        } else {
+            for (i in 0 until size) {
+                x[i] = u[i]
+                y[i] = 1f - v[i]
+                z[i] = 0.5f
+            }
+            metresPerUnit = metresPerMapUnit * scale
+        }
+        var lo = Float.MAX_VALUE
+        var hi = -Float.MAX_VALUE
+        for (i in 0 until size) {
+            lo = minOf(lo, y[i]); hi = maxOf(hi, y[i])
+        }
+        minY = if (size == 0) 0.5f else lo
+        maxY = if (size == 0) 0.5f else hi
     }
 
     fun toEffectX(mapX: Float): Float = (mapX - centerX) / scale + 0.5f
@@ -62,10 +129,49 @@ class EffectSpace(xs: FloatArray, ys: FloatArray) {
             val d = dx * dx + dy * dy
             if (d > m) m = d
         }
-        return kotlin.math.sqrt(m)
+        return sqrt(m)
+    }
+
+    /** Largest 3D distance from (ox, oy, oz) to any LED, in effect units. */
+    fun maxDistance3From(ox: Float, oy: Float, oz: Float): Float {
+        var m = 0f
+        for (i in 0 until size) {
+            val dx = x[i] - ox
+            val dy = y[i] - oy
+            val dz = z[i] - oz
+            val d = dx * dx + dy * dy + dz * dz
+            if (d > m) m = d
+        }
+        return sqrt(m)
+    }
+
+    /** The LED nearest to (u, v), or -1 without LEDs (to show a 2D origin on the 3D view). */
+    fun nearest2D(pu: Float, pv: Float): Int {
+        var best = -1
+        var bestD = Float.MAX_VALUE
+        for (i in 0 until size) {
+            val dx = u[i] - pu
+            val dy = v[i] - pv
+            val d = dx * dx + dy * dy
+            if (d < bestD) { bestD = d; best = i }
+        }
+        return best
     }
 
     companion object {
-        fun of(geometry: MapGeometry): EffectSpace = EffectSpace(geometry.xs, geometry.ys)
+        /** LED spacing of the strips (30 LEDs/m), for the metric size of 2D maps. */
+        const val DEFAULT_SPACING_M = 1f / 30f
+
+        /** A 2D space; its 3D positions stand the map up (see the class comment). */
+        fun of(geometry: MapGeometry): EffectSpace =
+            EffectSpace(geometry.xs, geometry.ys, null, DEFAULT_SPACING_M / geometry.spacing.coerceAtLeast(1e-6f))
+
+        /**
+         * The space of a room: 2D from [geometry] (the 2D map, or the 3D map's front projection),
+         * 3D from [room] if there is a 3D map.
+         */
+        fun of(geometry: MapGeometry, room: MapGeometry3D?): EffectSpace =
+            if (room == null) of(geometry)
+            else EffectSpace(geometry.xs, geometry.ys, room, Float.NaN)
     }
 }

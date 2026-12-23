@@ -38,9 +38,8 @@ class PaintSession(
 
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
-    private var held: Held? = null
-
-    private class Held(val x: Float, val y: Float, val radius: Float, val color: Int)
+    /** While a light-tool finger rests: lights its spot again every frame (at the given time). */
+    private var held: ((Long) -> Unit)? = null
 
     /** True while this session drives the output. */
     val streaming: Boolean get() = job?.isActive == true
@@ -66,7 +65,14 @@ class PaintSession(
     /** Light tool: the finger moved from (x0, y0) to (x1, y1) and rests there until [lightEnd]. */
     fun lightMove(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float, color: Int) {
         painter.light(x0, y0, x1, y1, radius, color, clock())
-        held = Held(x1, y1, radius, color)
+        held = { now -> painter.light(x1, y1, x1, y1, radius, color, now) }
+        start()
+    }
+
+    /** Light tool in 3D: the finger is on LED [center] of [g] (and rests there until [lightEnd]). */
+    fun lightSphere(g: MapGeometry3D, center: Int, radiusM: Float, color: Int) {
+        painter.lightSphere(g, center, radiusM, color, clock())
+        held = { now -> painter.lightSphere(g, center, radiusM, color, now) }
         start()
     }
 
@@ -79,7 +85,7 @@ class PaintSession(
             wake.receive()
             do {
                 val now = clock()
-                held?.let { painter.light(it.x, it.y, it.x, it.y, it.radius, it.color, now) }
+                held?.invoke(now)
                 output.show(painter.frame(now, brightness))
                 _display.value = painter.display(now)
                 val animating = held != null || painter.trail.isActive(now)

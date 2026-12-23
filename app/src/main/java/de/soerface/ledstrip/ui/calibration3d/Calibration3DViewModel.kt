@@ -8,7 +8,7 @@ import de.soerface.ledstrip.calibration.GrayImage
 import de.soerface.ledstrip.calibration.MotionMonitor
 import de.soerface.ledstrip.calibration.MotionProbe
 import de.soerface.ledstrip.calibration.StreamFrameSource
-import de.soerface.ledstrip.calibration.sim.Layout3DShape
+import de.soerface.ledstrip.calibration.sim.DemoScene3D
 import de.soerface.ledstrip.calibration.sim.LedHistory
 import de.soerface.ledstrip.calibration.sim.VirtualLayout3D
 import de.soerface.ledstrip.calibration.sim.VirtualWalk
@@ -276,21 +276,7 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
             return (Math.toDegrees(atan2(-f.x, -f.z)) + 360) % 360
         }
 
-        /** The demo's room: a tree, or for several strips a tree, a helix, a wall … side by side. */
-        fun demoLayout(ledCount: Int, breaks: List<Int>): VirtualLayout3D {
-            val bounds = (listOf(0) + breaks.filter { it in 1 until ledCount } + ledCount).zipWithNext()
-            if (bounds.size < 2) return VirtualLayout3D.create(Layout3DShape.TREE, ledCount)
-            val shapes = listOf(Layout3DShape.TREE, Layout3DShape.HELIX, Layout3DShape.WAVY_WALL, Layout3DShape.FREEFORM)
-            var x = 0.0
-            val parts = bounds.mapIndexed { k, (a, b) ->
-                val l = VirtualLayout3D.create(shapes[k % shapes.size], b - a)
-                val minX = l.positions.minOf { it.x }
-                val maxX = l.positions.maxOf { it.x }
-                val part = l to Vec3(x - minX, 0.0, 0.0)
-                x += maxX - minX + 40.0
-                part
-            }
-            return VirtualLayout3D.combine(parts)
-        }
+        /** The demo's room: a tree, or for several strips a tree, a helix, a shelf corner … side by side. */
+        fun demoLayout(ledCount: Int, breaks: List<Int>): VirtualLayout3D = DemoScene3D.layout(ledCount, breaks)
     }
 }

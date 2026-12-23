@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +57,10 @@ fun EffectsPanel(
     onParams: ((EffectParams) -> EffectParams) -> Unit,
     onReset: () -> Unit,
     onBrightness: (Float) -> Unit,
+    /** The room has a 3D map: the 3D effects are offered. */
+    has3D: Boolean = false,
+    /** 3D view: the origin of the selected effect can be reset to the room centre. */
+    onCentre: () -> Unit = {},
 ) {
     val kind = effects.kind
     val p = effects.current
@@ -66,12 +72,22 @@ fun EffectsPanel(
             .verticalScroll(rememberScrollState())
             .padding(bottom = 8.dp),
     ) {
-        EffectKind.entries.chunked(3).forEach { row ->
+        val kinds = EffectKind.entries.filter { has3D || !it.needs3D }
+        kinds.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 row.forEach { k ->
                     EffectCard(k, effects.params[k] ?: k.defaults, selected = k == kind, onClick = { onEffect(k) }, modifier = Modifier.weight(1f))
                 }
+                // keep the cards of a short last row as wide as the others
+                repeat(3 - row.size) { Box(Modifier.weight(1f)) }
             }
+        }
+        if (!has3D) {
+            Text(
+                "More effects in 3D space (rise, spin, rain, fire …) come with a 3D map: menu › 3D map.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -84,6 +100,28 @@ fun EffectsPanel(
         }
         if (kind.usesDirection) {
             LabeledSlider("Direction", p.angle, { a -> onParams { it.copy(angle = a) } }, 0f..360f, "${p.angle.roundToInt()}°")
+        }
+        if (kind.directions3D.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                kind.directions3D.forEach { (d, label) ->
+                    FilterChip(selected = p.direction3D == d, onClick = { onParams { it.copy(direction3D = d) } }, label = { Text(label) })
+                }
+            }
+        }
+        if (kind.usesOrigin3D) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (kind == EffectKind.SPIN) "Axis: tap an LED in the 3D view." else "Centre: tap an LED in the 3D view.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCentre) { Text("Room centre") }
+            }
         }
         LabeledSlider("Speed", p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
         LabeledSlider(kind.sizeLabel, p.size, { v -> onParams { it.copy(size = v) } }, 0f..1f, "${(p.size * 100).roundToInt()} %")
@@ -147,14 +185,33 @@ private fun EffectCard(kind: EffectKind, params: EffectParams, selected: Boolean
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Canvas(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(6.dp))) { drawPreview(kind, params) }
-        Text(
-            kind.label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) Amber else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                kind.label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) Amber else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (kind.needs3D) Badge3D()
+        }
     }
+}
+
+/** The small "3D" mark of the 3D-only effects. */
+@Composable
+internal fun Badge3D() {
+    Text(
+        "3D",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = Color.Black,
+        maxLines = 1,
+        modifier = Modifier
+            .background(Amber.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 3.dp),
+    )
 }
 
 /** A small static picture of what the effect looks like. */
@@ -185,6 +242,43 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
                 drawCircle(c, radius = 2.5.dp.toPx(), center = Offset(size.width * (n - i - 0.5f) / n, size.height / 2f), alpha = a)
             }
         }
+        EffectKind.RISE -> {
+            val col = ledColor(p.palette.sample(0f))
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, col, col.copy(alpha = 0.25f), Color.Transparent), startY = size.height * 0.1f, endY = size.height))
+        }
+        EffectKind.SPHERE -> {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            listOf(0.08f, 0.22f, 0.38f).forEachIndexed { i, r ->
+                val col = ledColor(p.palette.sample(i * 0.17f))
+                drawCircle(Brush.radialGradient(listOf(Color.Transparent, col.copy(alpha = 0.9f - i * 0.2f), Color.Transparent), center = center, radius = size.width * r + 6.dp.toPx()), radius = size.width * r + 6.dp.toPx(), center = center)
+            }
+        }
+        EffectKind.SPIN -> {
+            val center = Offset(size.width / 2f, size.height * 1.1f)
+            val col = ledColor(p.palette.sample(0.1f))
+            drawArc(Brush.sweepGradient(listOf(Color.Transparent, col.copy(alpha = 0.5f), col), center = center), 200f, 70f, true, topLeft = Offset(center.x - size.width, center.y - size.width), size = androidx.compose.ui.geometry.Size(size.width * 2, size.width * 2))
+        }
+        EffectKind.RAIN -> {
+            val xs = listOf(0.12f, 0.3f, 0.47f, 0.63f, 0.8f, 0.92f)
+            val ys = listOf(0.2f, 0.65f, 0.35f, 0.8f, 0.15f, 0.55f)
+            xs.forEachIndexed { i, x ->
+                val col = ledColor(p.palette.sample(0.15f + 0.1f * i))
+                val y = size.height * ys[i]
+                drawLine(Brush.verticalGradient(listOf(Color.Transparent, col), startY = y - 9.dp.toPx(), endY = y), Offset(size.width * x, y - 9.dp.toPx()), Offset(size.width * x, y), 2.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        EffectKind.FIRE -> {
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, ledColor(p.palette.sample(0.6f)), ledColor(p.palette.sample(0.25f)))))
+            drawRect(Brush.horizontalGradient((0..8).map { if (it % 2 == 0) Color.Black.copy(alpha = 0.55f) else Color.Transparent }), size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.55f))
+        }
+        EffectKind.PLASMA3D -> {
+            drawRect(paletteBrush(p.palette, 0.85f), alpha = 0.85f)
+            drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)), radius = size.width * 0.6f))
+        }
+        EffectKind.WAVE -> drawRect(Brush.horizontalGradient((0..12).map { k ->
+            val crest = k % 4 == 0
+            ledColor(p.palette.sample(k / 24f)).copy(alpha = if (crest) 1f else if (k % 2 == 0) 0f else 0.35f)
+        }))
     }
 }
 

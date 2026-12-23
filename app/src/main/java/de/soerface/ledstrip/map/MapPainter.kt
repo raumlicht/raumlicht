@@ -51,6 +51,35 @@ class MapPainter(val geometry: MapGeometry, initial: IntArray? = null, fadeMilli
         return i
     }
 
+    /** Paints LEDs [indices] (e.g. picked in the 3D view). Returns true if anything changed. */
+    fun paint(indices: IntArray, color: Int): Boolean {
+        var changed = false
+        for (i in indices) if (i in 0 until size) changed = set(i, color) || changed
+        return changed
+    }
+
+    /**
+     * 3D brush: paints every LED within [radiusM] (a sphere in space) of LED [center] of [g],
+     * so strips behind it within the radius are hit too. Returns true if anything changed.
+     */
+    fun brushSphere(g: MapGeometry3D, center: Int, radiusM: Float, color: Int): Boolean =
+        paint(g.withinSphere(center, radiusM), color)
+
+    /** Switches LED [i] on in [color] if it is off, else off (the Tap tool on the 3D view). */
+    fun toggleLed(i: Int, color: Int) {
+        if (i in 0 until size) set(i, if (colors[i] != 0) 0 else color)
+    }
+
+    /**
+     * 3D light: LEDs within [radiusM] of LED [center] of [g] glow in [color], with the same soft
+     * falloff as in 2D over the 3D distance.
+     */
+    fun lightSphere(g: MapGeometry3D, center: Int, radiusM: Float, color: Int, now: Long) {
+        for (i in g.withinSphere(center, radiusM)) {
+            trail.touch(i, LightTrail.falloff(kotlin.math.sqrt(g.distance2(center, i)), radiusM), color, now)
+        }
+    }
+
     fun fill(range: IntRange, color: Int) {
         for (i in range) if (i in 0 until size) set(i, color)
     }

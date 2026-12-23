@@ -21,6 +21,9 @@ interface Effect {
 
     /** The user tapped at (u, v) in effect space at effect time [t]. */
     fun tap(u: Float, v: Float, t: Double) {}
+
+    /** The user tapped an LED at (x, y, z) in 3D effect space at effect time [t]. */
+    fun tap3(x: Float, y: Float, z: Float, t: Double) {}
 }
 
 /** Unit vector of [angleDeg] in effect space (y down, so 90° points up). */

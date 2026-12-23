@@ -21,9 +21,27 @@ data class EffectParams(
     /** Origin of the radial effects, in effect space (see [EffectSpace]). */
     val originX: Float = 0.5f,
     val originY: Float = 0.5f,
+    /** Direction of the 3D effects (Rise: up or down, Spin: [Direction3D.DOWN] clockwise seen from above, Wave: any). */
+    val direction3D: Direction3D = Direction3D.UP,
+    /** Origin of the 3D effects (Sphere's centre, Spin's axis), in normalized 3D effect space (see [EffectSpace]). */
+    val origin3X: Float = 0.5f,
+    val origin3Y: Float = 0.5f,
+    val origin3Z: Float = 0.5f,
 ) {
     /** Effect time runs this much faster than real time: 0.25x .. 4x, 1x in the middle. */
     val speedFactor: Double get() = 4.0.pow(2.0 * speed.coerceIn(0f, 1f) - 1.0)
+}
+
+/** Directions in the room frame (as seen from the front). */
+@Serializable
+enum class Direction3D(val label: String, val dx: Float, val dy: Float, val dz: Float) {
+    RIGHT("Right", 1f, 0f, 0f),
+    LEFT("Left", -1f, 0f, 0f),
+    UP("Up", 0f, 1f, 0f),
+    DOWN("Down", 0f, -1f, 0f),
+    /** Towards the viewer standing in front. */
+    FRONT("To front", 0f, 0f, 1f),
+    BACK("To back", 0f, 0f, -1f),
 }
 
 /** The available effects, with what they use and their defaults. */
@@ -36,6 +54,12 @@ enum class EffectKind(
     val usesColor: Boolean,
     val sizeLabel: String,
     val defaults: EffectParams,
+    /** Needs a 3D map (offered only with one). */
+    val needs3D: Boolean = false,
+    /** The 3D directions to choose from, with their labels (empty: none). */
+    val directions3D: List<Pair<Direction3D, String>> = emptyList(),
+    /** Uses the 3D origin (tap an LED in the 3D view to move it). */
+    val usesOrigin3D: Boolean = false,
 ) {
     SWEEP(
         "Sweep", "A soft band of light moves across the strip's shape. Drag on the map to set the direction.",
@@ -67,6 +91,53 @@ enum class EffectKind(
         usesDirection = false, usesOrigin = false, usesColor = true, sizeLabel = "Tail",
         defaults = EffectParams(size = 0.3f, color = 0xFFB547),
     ),
+    RISE(
+        "Rise", "Bands of light rise through the room along gravity (or sink).",
+        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Band",
+        defaults = EffectParams(size = 0.35f, palette = EffectPalette.WARM, direction3D = Direction3D.UP),
+        needs3D = true, directions3D = listOf(Direction3D.UP to "Up", Direction3D.DOWN to "Down"),
+    ),
+    SPHERE(
+        "Sphere", "Shells of light expand through space from a point. Tap an LED in the 3D view to move the centre.",
+        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Shell width",
+        defaults = EffectParams(size = 0.35f, palette = EffectPalette.NEON),
+        needs3D = true, usesOrigin3D = true,
+    ),
+    SPIN(
+        "Spin", "A lighthouse beam turns around a vertical axis. Tap an LED in the 3D view to move the axis.",
+        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Beam",
+        defaults = EffectParams(size = 0.3f, palette = EffectPalette.RAINBOW, direction3D = Direction3D.DOWN),
+        needs3D = true, usesOrigin3D = true,
+        directions3D = listOf(Direction3D.DOWN to "Clockwise", Direction3D.UP to "Counter-clockwise"),
+    ),
+    RAIN(
+        "Rain", "Drops fall down through the room at their real height.",
+        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Drop spread",
+        defaults = EffectParams(size = 0.4f, palette = EffectPalette.OCEAN),
+        needs3D = true,
+    ),
+    FIRE(
+        "Fire", "Flames rise from the lowest LEDs; size sets how high they reach.",
+        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Flame height",
+        defaults = EffectParams(size = 0.55f, palette = EffectPalette.FIRE, speed = 0.55f),
+        needs3D = true,
+    ),
+    PLASMA3D(
+        "Nebula", "3D noise drifting through the room: like Plasma, but in space.",
+        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Blob size",
+        defaults = EffectParams(size = 0.5f, speed = 0.4f, palette = EffectPalette.NEON),
+        needs3D = true,
+    ),
+    WAVE(
+        "Wave", "A wave travels through the room in one direction.",
+        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Wavelength",
+        defaults = EffectParams(size = 0.4f, palette = EffectPalette.OCEAN, direction3D = Direction3D.RIGHT),
+        needs3D = true,
+        directions3D = listOf(
+            Direction3D.RIGHT to "Right", Direction3D.LEFT to "Left", Direction3D.UP to "Up",
+            Direction3D.DOWN to "Down", Direction3D.FRONT to "To front", Direction3D.BACK to "To back",
+        ),
+    ),
     ;
 
     fun create(): Effect = when (this) {
@@ -76,5 +147,12 @@ enum class EffectKind(
         PULSE -> PulseEffect()
         PLASMA -> PlasmaEffect()
         CHASE -> ChaseEffect()
+        RISE -> RiseEffect()
+        SPHERE -> SphereEffect()
+        SPIN -> SpinEffect()
+        RAIN -> RainEffect()
+        FIRE -> FireEffect()
+        PLASMA3D -> Plasma3DEffect()
+        WAVE -> WaveEffect()
     }
 }

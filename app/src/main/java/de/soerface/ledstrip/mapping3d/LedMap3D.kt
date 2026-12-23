@@ -45,6 +45,12 @@ data class LedMap3D(
     val createdAtMillis: Long = 0,
     /** The room's devices when the map was made (see [de.soerface.ledstrip.calibration.LedMap.segments]). */
     val segments: List<de.soerface.ledstrip.rooms.MapSegment>? = null,
+    /**
+     * The room's front, set by the user ("Set as front"): heading in radians of the direction
+     * from the setup towards the viewer, (sin, 0, cos) in this map's world frame. Null = the
+     * heading of the first view (see [de.soerface.ledstrip.map.MapGeometry3D.defaultFrontYaw]).
+     */
+    val frontYaw: Double? = null,
 ) {
     val locatedCount: Int get() = leds.count { it.status == LedStatus.LOCATED }
     val oneViewCount: Int get() = leds.count { it.status == LedStatus.ONE_VIEW }

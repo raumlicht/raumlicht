@@ -81,6 +81,14 @@ class EffectPlayer(
         if (!playing) renderPreview()
     }
 
+    /** A tap on LED [i] (3D view): 2D effects get its 2D position, 3D effects its 3D one. */
+    fun tapLed(i: Int) {
+        if (i !in 0 until space.size) return
+        effect.tap(space.u[i], space.v[i], time)
+        effect.tap3(space.x[i], space.y[i], space.z[i], time)
+        if (!playing) renderPreview()
+    }
+
     private suspend fun loop() {
         var last = clock()
         var next = last
