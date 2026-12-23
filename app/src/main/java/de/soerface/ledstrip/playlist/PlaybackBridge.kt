@@ -13,11 +13,15 @@ object PlaybackBridge {
         val preset: String,
         /** When the preset playing ends ([android.os.SystemClock.elapsedRealtime] millis). */
         val endsAt: Long,
+        /** "Hold": the playlist stays on this preset. */
+        val held: Boolean = false,
     )
 
     interface Controls {
         fun next()
         fun stop()
+        /** Toggles "Hold" (stay on the preset playing). */
+        fun hold()
     }
 
     val status = MutableStateFlow<Status?>(null)

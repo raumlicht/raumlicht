@@ -138,7 +138,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
             override fun seconds(index: Int, seconds: Float) = viewModel.setEntrySeconds(index, seconds)
             override fun shuffle(on: Boolean) = viewModel.setShuffle(on)
             override fun crossfade(seconds: Float) = viewModel.setCrossfade(seconds)
-            override fun hardCut(on: Boolean) = viewModel.setHardCut(on)
+            override fun hold() = viewModel.toggleHold()
             override fun play(from: Int) = viewModel.playPlaylist(from)
             override fun next() = viewModel.nextInPlaylist()
             override fun stop() = viewModel.stopPlaylist()

@@ -63,8 +63,10 @@ interface PresetActions {
     fun move(index: Int, delta: Int)
     fun seconds(index: Int, seconds: Float)
     fun shuffle(on: Boolean)
+    /** Seconds of crossfade between presets; 0 = hard cut. */
     fun crossfade(seconds: Float)
-    fun hardCut(on: Boolean)
+    /** Toggles "Hold" (stay on the preset playing). */
+    fun hold()
     fun play(from: Int)
     fun next()
     fun stop()
@@ -149,11 +151,13 @@ private fun PlayingRow(state: PresetsUiState, actions: PresetActions) {
             Column(Modifier.weight(1f)) {
                 Text("Playlist: $name", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "next in ${formatSeconds(left.toFloat())}" + if (state.saved.playlist.shuffle) " · shuffle" else "",
+                    (if (state.held) "holding · ${formatSeconds(left.toFloat())} left" else "next in ${formatSeconds(left.toFloat())}") +
+                        if (state.saved.playlist.shuffle) " · shuffle" else "",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (state.held) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            FilterChip(selected = state.held, onClick = actions::hold, label = { Text(if (state.held) "Holding" else "Hold") })
             TextButton(onClick = actions::next) { Text("Next") }
             TextButton(onClick = actions::stop) { Text("Stop") }
         }
@@ -221,15 +225,21 @@ private fun PresetsDialog(state: PresetsUiState, actions: PresetActions, play: (
                     Text("Shuffle", modifier = Modifier.weight(1f))
                     Switch(checked = saved.playlist.shuffle, onCheckedChange = actions::shuffle)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Hard cut (no crossfade)", modifier = Modifier.weight(1f))
-                    Switch(checked = saved.playlist.hardCut, onCheckedChange = actions::hardCut)
-                }
-                if (!saved.playlist.hardCut) {
-                    LabeledSlider(
-                        "Crossfade", saved.playlist.crossfade, { actions.crossfade((it * 10).roundToInt() / 10f) },
-                        0.2f..Playlist.MAX_CROSSFADE, "%.1f s".format(saved.playlist.crossfade),
-                    )
+                Text("Transition", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    val fade = saved.playlist.fadeSeconds.toFloat()
+                    // an older stored value that is not one of the options is shown too
+                    val options = (Playlist.CROSSFADE_OPTIONS + fade).distinct().sorted()
+                    options.forEach { o ->
+                        FilterChip(
+                            selected = fade == o,
+                            onClick = { actions.crossfade(o) },
+                            label = { Text(if (o <= 0f) "Hard cut" else if (o == o.roundToInt().toFloat()) "${o.roundToInt()} s" else "%.1f s".format(o)) },
+                        )
+                    }
                 }
             }
         },

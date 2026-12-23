@@ -230,6 +230,8 @@ data class PresetsUiState(
     val entryEndsAt: Long = 0,
     /** The preset applied last (shown as selected until the effect is changed by hand). */
     val activePreset: String? = null,
+    /** "Hold": the playlist stays on the entry playing (its time stands still) until resumed or Next. */
+    val held: Boolean = false,
 ) {
     val playing: Boolean get() = playingEntry >= 0
 }
@@ -311,6 +313,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         PlaybackBridge.controls = object : PlaybackBridge.Controls {
             override fun next() = nextInPlaylist()
             override fun stop() = stopPlaylist()
+            override fun hold() = toggleHold()
         }
     }
 
@@ -1445,9 +1448,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setShuffle(on: Boolean) = changePresets { it.copy(playlist = it.playlist.copy(shuffle = on)) }
 
-    fun setCrossfade(seconds: Float) = changePresets { it.copy(playlist = it.playlist.copy(crossfade = seconds.coerceIn(0.2f, de.soerface.ledstrip.rooms.Playlist.MAX_CROSSFADE), hardCut = false)) }
-
-    fun setHardCut(on: Boolean) = changePresets { it.copy(playlist = it.playlist.copy(hardCut = on)) }
+    /** The transition between presets: [seconds] of crossfade, 0 = a hard cut (keeps the crossfade length for later). */
+    fun setCrossfade(seconds: Float) = changePresets {
+        if (seconds <= 0f) it.copy(playlist = it.playlist.copy(hardCut = true))
+        else it.copy(playlist = it.playlist.copy(crossfade = seconds.coerceAtMost(de.soerface.ledstrip.rooms.Playlist.MAX_CROSSFADE), hardCut = false))
+    }
 
     private fun nowSeconds(): Double = SystemClock.elapsedRealtime() / 1000.0
 
@@ -1494,10 +1499,28 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         return false
     }
 
-    /** Skips to the next playlist entry. */
+    /** Skips to the next playlist entry (and ends a hold). */
     fun nextInPlaylist() {
         val r = runner ?: return
+        _presets.update { it.copy(held = false) }
         playEntry(r.next(nowSeconds()), _presets.value.saved.playlist.fadeSeconds)
+        syncPause()
+    }
+
+    /** "Hold" / resume: stay on the entry playing (the playlist's time stands still), or go on with it. */
+    fun toggleHold() {
+        if (runner == null) return
+        _presets.update { it.copy(held = !it.held) }
+        syncPause()
+    }
+
+    /** Pauses or resumes the runner's time to match the hold, and shows when the entry ends. */
+    private fun syncPause() {
+        val r = runner ?: return
+        val now = nowSeconds()
+        if (_presets.value.held) r.pause(now) else r.resume(now)
+        _presets.update { it.copy(entryEndsAt = SystemClock.elapsedRealtime() + (r.remaining(now) * 1000).toLong()) }
+        publishPlayback()
     }
 
     fun stopPlaylist() {
@@ -1505,7 +1528,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         playlistJob = null
         runner = null
         playing = emptyList()
-        if (_presets.value.playing) _presets.update { it.copy(playingEntry = -1, entryEndsAt = 0) }
+        if (_presets.value.playing || _presets.value.held) _presets.update { it.copy(playingEntry = -1, entryEndsAt = 0, held = false) }
         PlaybackBridge.status.value = null
     }
 
@@ -1517,6 +1540,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val r = PlaylistRunner(entries.map { it.seconds.toDouble() }, _presets.value.saved.playlist.shuffle)
         val at = entries.indexOf(cur).takeIf { it >= 0 }
         r.start(nowSeconds(), at ?: 0)
+        if (_presets.value.held) r.pause(nowSeconds())
         runner = r
         playing = entries
         if (at == null) playEntry(r.current, _presets.value.saved.playlist.fadeSeconds) else {
@@ -1535,6 +1559,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             room = _state.value.session?.label ?: "",
             preset = name,
             endsAt = st.entryEndsAt,
+            held = st.held,
         )
     }
 

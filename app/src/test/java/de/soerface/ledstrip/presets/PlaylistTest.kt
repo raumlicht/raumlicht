@@ -53,6 +53,44 @@ class PlaylistTest {
     }
 
     @Test
+    fun holdKeepsTheEntryUntilResumedOrNext() {
+        val r = PlaylistRunner(listOf(10.0, 5.0), shuffle = false)
+        r.start(0.0)
+        r.pause(4.0)
+        assertTrue(r.paused)
+        // its time stands still: no switch however long it holds
+        assertEquals(-1, r.update(100.0))
+        assertEquals(6.0, r.remaining(100.0), 1e-9)
+        // resumed: the 6 s left go on from now
+        r.resume(100.0)
+        assertFalse(r.paused)
+        assertEquals(6.0, r.remaining(100.0), 1e-9)
+        assertEquals(-1, r.update(105.9))
+        assertEquals(1, r.update(106.0))
+        // Next ends a hold
+        r.pause(107.0)
+        assertEquals(0, r.next(200.0))
+        assertFalse(r.paused)
+        assertEquals(0, r.current)
+        assertEquals(1, r.update(210.0))
+    }
+
+    @Test
+    fun crossfadeDefaultsToThreeSecondsAlsoForStoredPlaylistsThatNeverChangedIt() {
+        assertEquals(3.0, Playlist().fadeSeconds, 1e-9)
+        // stored by an older build with its default (1.5 s, not written: encodeDefaults = false)
+        val old = Presets.decode("""{"presets":[],"playlist":{"entries":[{"presetId":"a"}]}}""")
+        assertEquals(3.0, old.playlist.fadeSeconds, 1e-9)
+        // a value the user chose stays
+        val chosen = Presets.decode("""{"playlist":{"crossfade":2.0}}""")
+        assertEquals(2.0, chosen.playlist.fadeSeconds, 1e-9)
+        val cut = Presets.decode("""{"playlist":{"hardCut":true}}""")
+        assertEquals(0.0, cut.playlist.fadeSeconds, 1e-9)
+        // the round trip keeps a hard cut and does not write the default
+        assertFalse(Presets.encode(SavedPresets()).contains("crossfade"))
+    }
+
+    @Test
     fun aClockJumpStartsTheNextEntryNow() {
         val r = PlaylistRunner(listOf(10.0, 10.0), shuffle = false)
         r.start(0.0)

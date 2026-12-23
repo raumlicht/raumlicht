@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the playlist running with the screen off: a foreground service (type mediaPlayback) with
- * the notification "LED Strip: playing <preset>" (Next, Stop) and a partial wake lock, so the
+ * the notification "LED Strip: playing <preset>" (Hold, Next, Stop) and a partial wake lock, so the
  * CPU keeps computing frames. The frames themselves come from the ViewModel (see
  * [PlaybackBridge]); its output keeps the Wi-Fi lock and the DDP keep-alive. The service stops
  * when the playlist stops.
@@ -52,6 +52,7 @@ class PlaybackService : Service() {
         when (intent?.action) {
             ACTION_NEXT -> PlaybackBridge.controls?.next()
             ACTION_STOP -> PlaybackBridge.controls?.stop()
+            ACTION_HOLD -> PlaybackBridge.controls?.hold()
         }
         val status = PlaybackBridge.status.value
         // in the foreground first in any case (startForegroundService requires it), then maybe stop
@@ -105,13 +106,17 @@ class PlaybackService : Service() {
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_playlist)
             .setContentTitle(if (s != null) "LED Strip: playing ${s.preset}" else "LED Strip")
-            .setContentText(s?.room?.takeIf { it.isNotBlank() }?.let { "Playlist in $it" } ?: "Playlist")
+            .setContentText(
+                (s?.room?.takeIf { it.isNotBlank() }?.let { "Playlist in $it" } ?: "Playlist") +
+                    if (s?.held == true) " · holding this preset" else "",
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openApp())
+            .addAction(0, if (s?.held == true) "Resume" else "Hold", action(ACTION_HOLD, 3))
             .addAction(0, "Next", action(ACTION_NEXT, 1))
             .addAction(0, "Stop", action(ACTION_STOP, 2))
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -122,6 +127,7 @@ class PlaybackService : Service() {
         private const val NOTIFICATION_ID = 17
         private const val ACTION_NEXT = "de.soerface.ledstrip.playlist.NEXT"
         private const val ACTION_STOP = "de.soerface.ledstrip.playlist.STOP"
+        private const val ACTION_HOLD = "de.soerface.ledstrip.playlist.HOLD"
 
         /** The wake lock's safety timeout: a long evening of playlist. */
         private const val MAX_WAKE_MILLIS = 12L * 60 * 60 * 1000

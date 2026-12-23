@@ -36,20 +36,46 @@ class PlaylistRunner(
         if (size == 0) return -1
         order = newOrder(-1, first)
         pos = 0
+        pausedAt = Double.NaN
         startedAt = now
         current = order[0]
         return current
     }
 
-    /** Seconds left of the current entry at [now]. */
-    fun remaining(now: Double): Double = if (current < 0) 0.0 else (startedAt + durations[current] - now).coerceAtLeast(0.0)
+    /** When [paused] was set (its clock time), NaN while running. */
+    private var pausedAt: Double = Double.NaN
+
+    /** True while the entry's time is stopped ([pause]): it plays on until [resume] or [next]. */
+    val paused: Boolean get() = !pausedAt.isNaN()
+
+    /**
+     * Stops the current entry's time at [now] (the "Hold" button, or switching by bars of music
+     * instead): [update] switches nothing and [remaining] stays, until [resume] or [next].
+     */
+    fun pause(now: Double) {
+        if (!paused) pausedAt = now
+    }
+
+    /** Lets the entry's time run on from where [pause] stopped it (its remaining time is kept). */
+    fun resume(now: Double) {
+        if (!paused) return
+        startedAt += (now - pausedAt).coerceAtLeast(0.0)
+        pausedAt = Double.NaN
+    }
+
+    /** Seconds left of the current entry at [now] (frozen while [paused]). */
+    fun remaining(now: Double): Double {
+        if (current < 0) return 0.0
+        val at = if (paused) pausedAt else now
+        return (startedAt + durations[current] - at).coerceAtLeast(0.0)
+    }
 
     /**
      * The entry to switch to at [now] if the current one's time is up, else -1. Several entries
      * whose time all passed are skipped over, unless the clock jumped (then the next starts now).
      */
     fun update(now: Double): Int {
-        if (current < 0) return -1
+        if (current < 0 || paused) return -1
         if (now < startedAt + durations[current]) return -1
         var at = startedAt + durations[current]
         advance()
@@ -59,9 +85,10 @@ class PlaylistRunner(
         return current
     }
 
-    /** Skips to the next entry at [now]; returns it. */
+    /** Skips to the next entry at [now]; returns it. Ends a [pause]. */
     fun next(now: Double): Int {
         if (current < 0) return -1
+        pausedAt = Double.NaN
         advance()
         startedAt = now
         return current

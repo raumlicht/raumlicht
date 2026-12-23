@@ -62,8 +62,15 @@ data class Playlist(
     val fadeSeconds: Double get() = if (hardCut) 0.0 else crossfade.coerceIn(0f, MAX_CROSSFADE).toDouble()
 
     companion object {
-        const val DEFAULT_CROSSFADE = 1.5f
+        /**
+         * 3 s (was 1.5 s until 0.1.87). Stored playlists keep only values the user changed
+         * (`encodeDefaults = false`), so a playlist on the old default gets the new one.
+         */
+        const val DEFAULT_CROSSFADE = 3f
         const val MAX_CROSSFADE = 10f
+
+        /** The transitions offered: 0 = hard cut. */
+        val CROSSFADE_OPTIONS = listOf(0f, 1f, 3f, 5f)
     }
 }
 
