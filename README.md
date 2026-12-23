@@ -9,7 +9,7 @@ Current state: connect to a WLED device by host/IP (or to the built-in **demo de
 simulated 150-LED strip, no hardware needed), show its name, LED count and version, switch it on
 and off, stream test patterns (off, dim white, rainbow, chase), **calibrate** (the camera
 watches the strip while the app blinks LED patterns, and the app learns where every LED is) and
-**paint the strip by touch** on the resulting map.
+**paint the strip by touch** on the resulting map or play **effects in space** on it.
 
 LED output goes only through WLED's realtime **DDP** stream (UDP port 4048); the JSON API is used
 for `/json/info` and power only. On Android 17+ the app asks for the local network permission.
@@ -93,6 +93,32 @@ radius or along a finger move, ranges), `Viewport` (map <-> screen with fit, let
 pan), `LightTrail` (fade), `MapPainter` (the tools, blending, brightness) and `PaintSession`
 (streams the painter to the `LedOutput` and animates the trail). `DeviceViewModel` holds them.
 
+## Effects in space
+
+The map screen has a **Paint | Effects** switch. Effects use where the LEDs physically are, not
+the wiring order: each LED's position is normalized to the strip's bounding box (aspect ratio
+kept, longer side 0..1), so an effect spans the strip whatever its shape.
+
+- **Sweep**: a soft band of light moves across the shape along a direction (colour, width, speed).
+- **Ripple**: rings spread from an origin and repeat; tapping the map drops a new ring there
+  (rings overlap and add up). Palette, ring width, speed.
+- **Rainbow**: colour follows the position along a direction and scrolls (palette, scale, speed).
+- **Breathe**: a disc of light breathes out from an origin and back (palette, softness, speed).
+- **Plasma**: smooth 2D noise flowing over the shape (palette, blob size, speed).
+- **Chase**: the classic light running along the strip index, for comparison.
+
+Palettes: rainbow, warm, ocean, fire, neon. Dragging on the map sets the direction (an arrow
+shows it) or moves the origin; sliders do the same. Brightness is shared with painting. Switching
+back to Paint stops the effect and shows the painted state again; a test pattern from the menu
+pauses it ("Stop" resumes). The mode, the selected effect and each effect's parameters are saved
+per device, and an effect that was running is resumed on the next connect.
+
+`effects/` is plain Kotlin and unit-tested: `EffectSpace` (normalization), the effects
+(`Effect.render(t, space, params, out)`, no allocation per frame), `EffectPalette`, and
+`EffectPlayer`, which renders at 50 fps on a coroutine into the `LedOutput` (whose frame cap and
+keep-alive do the rest). Effect time runs at 0.25x to 4x real time, so changing the speed does not
+make the effect jump.
+
 ## Download
 
 The latest build of `main` is published as the rolling pre-release
@@ -157,6 +183,7 @@ app/src/main/java/de/soerface/ledstrip/
   ui/test/                     LED test screen and patterns
   ui/calibration/              calibration screen, CameraX capture
   map/                         map painting logic: geometry, viewport, tools, light trail, streaming
+  effects/                     effects in space: normalized positions, effects, palettes, player
   ui/map/                      map screen (touch painting) and the small LED map view
 app/src/test/                  JVM unit tests (WledClient, DDP bytes and timing, simulator incl.
                                DDP over loopback UDP, layouts, patterns, calibration end to end

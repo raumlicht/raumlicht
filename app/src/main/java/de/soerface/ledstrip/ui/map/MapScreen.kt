@@ -347,7 +347,7 @@ internal fun BrightnessRow(brightness: Float, onBrightness: (Float) -> Unit) {
 internal fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, valueText: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp), maxLines = 1)
-        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f).height(36.dp))
+        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f))
         Text(valueText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp).padding(start = 8.dp), maxLines = 1)
     }
 }
