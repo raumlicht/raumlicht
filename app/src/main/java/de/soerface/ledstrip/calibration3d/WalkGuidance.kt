@@ -90,6 +90,8 @@ object WalkGuidance {
         val unseen: Int,
         /** The most recent view is not connected. */
         val lastPending: Boolean,
+        /** Views captured (linked or not). */
+        val captured: Int,
         /** Heading offset from the sensor world to the model, radians (null: no rotation sensor). */
         private val sensorOffset: Double?,
         /** "Up" of the sensor's world (ENU: z; the simulation: y). */
@@ -108,7 +110,14 @@ object WalkGuidance {
         }
 
         fun directive(now: Mat3?): GuidanceDirective {
-            if (views.isEmpty()) return GuidanceDirective(GuidanceArrow.NONE, "")
+            if (views.isEmpty()) {
+                // not started: the second view needs some angle to the first one
+                return when (captured) {
+                    0 -> GuidanceDirective(GuidanceArrow.NONE, "")
+                    1 -> GuidanceDirective(GuidanceArrow.WALK_RIGHT, "Walk about 30° around the strip (either way) and capture the next view.")
+                    else -> GuidanceDirective(GuidanceArrow.WALK_RIGHT, "Walk on around the strip, about 30° from the first view, keeping most of the strip in the picture.")
+                }
+            }
             val second = if (oneView == 1) "1 LED still needs a second angle" else "$oneView LEDs still need a second angle"
             val detail = when {
                 oneView == 0 && unseen == 0 -> null
@@ -249,6 +258,7 @@ object WalkGuidance {
                     oneView = map.leds.count { it.status == LedStatus.ONE_VIEW },
                     unseen = map.leds.count { it.status == LedStatus.UNSEEN },
                     lastPending = lastPending,
+                    captured = observations.size,
                     sensorOffset = offset,
                     sensorUp = sensorUp,
                 )

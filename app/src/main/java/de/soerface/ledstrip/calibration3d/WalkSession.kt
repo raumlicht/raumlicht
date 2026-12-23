@@ -2,6 +2,7 @@ package de.soerface.ledstrip.calibration3d
 
 import de.soerface.ledstrip.calibration.CalibrationConfig
 import de.soerface.ledstrip.calibration.CalibrationRunner
+import de.soerface.ledstrip.calibration.CaptureAbort
 import de.soerface.ledstrip.wled.WledLinkMonitor
 import de.soerface.ledstrip.calibration.CameraFrame
 import de.soerface.ledstrip.calibration.CaptureOutcome
@@ -14,9 +15,9 @@ import de.soerface.ledstrip.calibration.StabilityIndicator
 import de.soerface.ledstrip.mapping3d.CameraIntrinsics
 import de.soerface.ledstrip.mapping3d.LedMap3D
 import de.soerface.ledstrip.mapping3d.LedStatus
-import de.soerface.ledstrip.mapping3d.LinkProblem
 import de.soerface.ledstrip.mapping3d.Mat3
 import de.soerface.ledstrip.mapping3d.Quaternion
+import de.soerface.ledstrip.mapping3d.ReconstructionMessage
 import de.soerface.ledstrip.mapping3d.ReconstructionUpdate
 import de.soerface.ledstrip.mapping3d.Reconstructor
 import de.soerface.ledstrip.mapping3d.StatusCounts
@@ -41,7 +42,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /** The camera of the 3D walk: frames for the captures, a live stream for the preview analysis. */
 interface WalkCamera : FrameSource {
@@ -78,9 +78,12 @@ interface WalkSensors {
 }
 
 data class WalkConfig(
-    /** 3D views see only part of the strip: accept a view with 5 % of the LEDs. */
-    val decoder: CalibrationConfig = CalibrationConfig(minFoundFraction = 0.05f),
-    val motion: MotionConfig = MotionConfig(),
+    /** 3D views see only part of the strip: accept a view with a few LEDs (every view counts). */
+    val decoder: CalibrationConfig = CalibrationConfig(minFoundFraction = 0.03f),
+    /** Hand-held 3D views: wait longer for a steady moment before giving up on a frame. */
+    val motion: MotionConfig = MotionConfig(maxRetakeMillis = 6_000),
+    /** A capture stopped by shaking is started again by itself this many times. */
+    val shakeRetries: Int = 2,
     val auto: AutoCaptureConfig = AutoCaptureConfig(),
     val counter: NeedyCounterConfig = NeedyCounterConfig(),
     /** Status animation frame rate on the strip. */
@@ -102,7 +105,15 @@ enum class WalkPhase {
     ANALYSING,
 }
 
-enum class WalkHint { FIRST_VIEW, CAPTURING, ANALYSING, ALL_LOCATED, STEP_BACK, TOO_CLOSE, NOTHING_NEEDY, HOLD_STILL, GOOD_SPOT }
+enum class WalkHint {
+    FIRST_VIEW, CAPTURING, ANALYSING, ALL_LOCATED,
+
+    /** Where to go next ([WalkState.guidance]). */
+    GUIDE,
+
+    /** The spot qualifies: hold still for the auto-capture. */
+    GOOD_SPOT,
+}
 
 data class WalkState(
     val phase: WalkPhase = WalkPhase.WALK,
@@ -122,8 +133,14 @@ data class WalkState(
     val hintText: String = "",
     /** Messages of the last reconstruction update or capture. */
     val message: String? = null,
-    /** The last view stayed pending for lack of shared LEDs: suggest stepping back. */
-    val stepBack: Boolean = false,
+    /** Where to go next (null before the first view). */
+    val guidance: GuidanceDirective? = null,
+    /** The strip overlaps itself a lot: suggest the 2D map. */
+    val heavyOverlap: Boolean = false,
+    /** "n LEDs need a wider angle", … (why LEDs are not located). */
+    val issueSummary: List<String> = emptyList(),
+    /** "Capture now" was pressed while the last view was analysed: it starts right after. */
+    val captureQueued: Boolean = false,
     val captureFrame: Int = 0,
     val captureTotal: Int = 0,
     val holdStill: Boolean = false,
@@ -139,6 +156,9 @@ data class WalkState(
     val complete: Boolean get() = counts != null && counts.needy == 0
     val started: Boolean get() = views.isNotEmpty()
     val busy: Boolean get() = phase != WalkPhase.WALK
+
+    /** "Capture now" is possible (or can be queued while analysing). */
+    val canCapture: Boolean get() = phase != WalkPhase.CAPTURING
 }
 
 /**
@@ -190,6 +210,10 @@ class WalkSession(
     /** The phone moved since the last capture (a new spot; also covers phones without a rotation sensor). */
     @Volatile private var movedSinceCapture = true
 
+    /** Where to go next, rebuilt after every reconstruction update. */
+    @Volatile private var guide: WalkGuidance.Model? = null
+    @Volatile private var queuedCapture = false
+
     private var loops: Job? = null
     private var statusJob: Job? = null
     private var captureJob: Job? = null
@@ -233,9 +257,18 @@ class WalkSession(
         _state.update { it.copy(autoEnabled = enabled) }
     }
 
-    /** "Capture now": the manual fallback. */
+    /**
+     * "Capture now": always taken (no angle or "needs work" check). While the last view is
+     * still being analysed it is queued and starts right after.
+     */
     fun captureNow() {
-        if (_state.value.busy || captureJob?.isActive == true) return
+        val s = _state.value
+        if (s.phase == WalkPhase.ANALYSING) {
+            queuedCapture = true
+            _state.update { it.copy(captureQueued = true) }
+            return
+        }
+        if (s.busy || captureJob?.isActive == true) return
         captureJob = scope.launch { runCapture() }
     }
 
@@ -252,6 +285,7 @@ class WalkSession(
             nextId = saved.maxOf { it.id } + 1
         }
         last?.let { applyUpdate(it, showMessages = false) }
+        if (last != null) refreshGuide()
         resetCounter = true
     }
 
@@ -279,9 +313,11 @@ class WalkSession(
         }
         if (update != null) {
             applyUpdate(update, showMessages = false)
+            refreshGuide()
         } else {
             // no views left: back to the start
-            _state.update { it.copy(statuses = null, counts = null, views = emptyList(), stepBack = false, message = null) }
+            guide = null
+            _state.update { it.copy(statuses = null, counts = null, views = emptyList(), guidance = null, heavyOverlap = false, issueSummary = emptyList(), message = null) }
         }
         movedSinceCapture = true
         resetCounter = true
@@ -367,8 +403,8 @@ class WalkSession(
             minAngleToViews = if (!movedSinceCapture && !firstView) 0.0 else angle,
         )
         val auto = autoCapture.update(now / 1_000_000, input)
-        val (hint, text) = hint(s0, input, auto, angle)
-        _state.update { it.copy(stability = stability, speed = speed, auto = auto, minAngleToViews = angle, hint = hint, hintText = text) }
+        val (hint, text, directive) = hint(s0, input, auto)
+        _state.update { it.copy(stability = stability, speed = speed, auto = auto, minAngleToViews = angle, hint = hint, hintText = text, guidance = directive) }
         if (auto.phase == AutoPhase.FIRE) captureNow()
     }
 
@@ -379,70 +415,96 @@ class WalkSession(
         return all.minOf { ViewObservation.viewAngleDegrees(now, it) }
     }
 
-    private fun hint(s: WalkState, input: AutoCaptureInput, auto: AutoCaptureStatus, angle: Double?): Pair<WalkHint, String> {
-        val blocker = autoCapture.blocker(input.copy(enabled = true))
+    private fun hint(s: WalkState, input: AutoCaptureInput, auto: AutoCaptureStatus): Triple<WalkHint, String, GuidanceDirective?> {
         val n = s.needyInView
-        return when {
-            s.phase == WalkPhase.CAPTURING -> WalkHint.CAPTURING to "Hold still while the strip blinks…"
-            s.phase == WalkPhase.ANALYSING -> WalkHint.ANALYSING to "Working out this view. You can already walk on."
-            s.complete -> WalkHint.ALL_LOCATED to "Every LED is located from at least two angles. You can finish."
-            !s.started -> WalkHint.FIRST_VIEW to
+        if (s.phase == WalkPhase.CAPTURING) return Triple(WalkHint.CAPTURING, "Hold still while the strip blinks…", s.guidance)
+        if (s.phase == WalkPhase.ANALYSING) return Triple(WalkHint.ANALYSING, "Working out this view. You can already walk on.", s.guidance)
+        if (!s.started) {
+            return Triple(
+                WalkHint.FIRST_VIEW,
                 "Stand where you see most of the strip and capture the first view. Afterwards the strip itself shows what is still missing." +
-                if (s.autoEnabled && n >= config.auto.minLedsFirstView) " Hold still – it captures by itself." else ""
-            s.stepBack && blocker != null -> WalkHint.STEP_BACK to
-                "Couldn't connect the last view yet – step back towards your last position so the views overlap."
-            blocker == AutoBlocker.TOO_CLOSE -> WalkHint.TOO_CLOSE to
-                if (angle != null && movedSinceCapture) "Only ${angle.roundToInt()}° from an earlier view. Walk further so the angle is different enough to measure depth."
-                else "Walk on to a new spot, about a quarter turn further around the setup."
-            blocker == AutoBlocker.TOO_FEW_NEEDY || (blocker == AutoBlocker.MOVING && n < config.auto.minNeedyInView) -> WalkHint.NOTHING_NEEDY to
-                if (n == 0) "Nothing in view needs work. Walk on and look for amber or red LEDs."
-                else "Only $n LED${if (n == 1) "" else "s"} in view need${if (n == 1) "s" else ""} work. Walk on and look for amber or red LEDs."
-            blocker == AutoBlocker.MOVING -> WalkHint.HOLD_STILL to "$n LEDs that need work are in view. Hold still to capture."
-            else -> WalkHint.GOOD_SPOT to
-                if (s.autoEnabled) "Good spot: $n LEDs that need work are in view. Hold still – capturing automatically."
-                else "Good spot: $n LEDs that need work are in view. Hold still and capture."
-        }.let { if (auto.phase == AutoPhase.COUNTDOWN && it.first == WalkHint.GOOD_SPOT) WalkHint.GOOD_SPOT to "Hold still – capturing…" else it }
+                    if (s.autoEnabled && n >= config.auto.minLedsFirstView) " Hold still – it captures by itself." else "",
+                null,
+            )
+        }
+        if (s.complete) return Triple(WalkHint.ALL_LOCATED, "Every LED is located. You can finish.", null)
+        val directive = guide?.directive(sensors.orientation())
+        if (auto.phase == AutoPhase.COUNTDOWN) return Triple(WalkHint.GOOD_SPOT, "Hold still – capturing…", directive)
+        if (directive != null && directive.text.isNotEmpty()) return Triple(WalkHint.GUIDE, directive.text, directive)
+        return Triple(WalkHint.GUIDE, "Walk around the strip and look for amber or red LEDs.", directive)
     }
 
     // ---- capture ----
 
     private suspend fun runCapture() {
         if (_state.value.busy) return
-        _state.update { it.copy(phase = WalkPhase.CAPTURING, error = null, message = null, holdStill = false, captureFrame = 0) }
+        _state.update { it.copy(phase = WalkPhase.CAPTURING, error = null, message = null, holdStill = false, captureFrame = 0, captureQueued = false) }
+        queuedCapture = false
         stopStatusStream()
-        val orientation = sensors.orientation()
-        val start = clock()
-        val runner = CalibrationRunner(output, camera, config.decoder, clock, sensors.motion.takeIf { it.available }, config.motion, link)
-        runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
-        _state.update { it.copy(captureTotal = runner.totalFrames) }
-        val linkJob = link?.let { l -> scope.launch { l.run() } }
-        val outcome = try {
-            output.show(runner.patterns.frame(runner.patterns.steps.first()))
-            camera.lock()
-            delay(300)
-            withContext(work) {
-                runner.capture { p -> _state.update { it.copy(captureFrame = p.frame, captureTotal = p.total, holdStill = p.holdStill, stripLost = p.stripLost) } }
-            }
-        } catch (e: CancellationException) {
-            linkJob?.cancel()
-            camera.unlock()
-            throw e
-        } catch (e: Exception) {
-            linkJob?.cancel()
-            camera.unlock()
-            finishCapture(error = e.message ?: e.toString(), details = details(runner, null, null))
-            return
-        }
-        linkJob?.cancel()
-        camera.unlock()
-        val end = clock()
-        when (outcome) {
-            is CaptureOutcome.Aborted -> {
-                finishCapture(error = outcome.message, details = details(runner, null, null))
+        var attempt = 0
+        while (true) {
+            val orientation = sensors.orientation()
+            val start = clock()
+            val runner = CalibrationRunner(output, camera, config.decoder, clock, sensors.motion.takeIf { it.available }, config.motion, link)
+            runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
+            _state.update { it.copy(captureTotal = runner.totalFrames) }
+            val linkJob = link?.let { l -> scope.launch { l.run() } }
+            val outcome = try {
+                output.show(runner.patterns.frame(runner.patterns.steps.first()))
+                camera.lock()
+                delay(300)
+                withContext(work) {
+                    runner.capture { p -> _state.update { it.copy(captureFrame = p.frame, captureTotal = p.total, holdStill = p.holdStill, stripLost = p.stripLost) } }
+                }
+            } catch (e: CancellationException) {
+                linkJob?.cancel()
+                camera.unlock()
+                throw e
+            } catch (e: Exception) {
+                linkJob?.cancel()
+                camera.unlock()
+                finishCapture(error = e.message ?: e.toString(), details = details(runner, null, null))
                 return
             }
-            is CaptureOutcome.Completed -> Unit
+            linkJob?.cancel()
+            camera.unlock()
+            when (outcome) {
+                is CaptureOutcome.Aborted -> {
+                    // shaking is not a reason to give up on this spot: wait for a steady moment, go again
+                    if (outcome.reason == CaptureAbort.SHAKING && attempt < config.shakeRetries) {
+                        attempt++
+                        _state.update { it.copy(holdStill = true, captureFrame = 0, message = "Too shaky – starting this view again. Hold still.") }
+                        waitUntilSteady(5_000)
+                        continue
+                    }
+                    finishCapture(error = outcome.message, details = details(runner, null, null))
+                    return
+                }
+                is CaptureOutcome.Completed -> analyse(runner, outcome, orientation, start, clock())
+            }
+            return
         }
+    }
+
+    /** Waits until the phone has been steady for a moment (or [timeoutMillis]). */
+    private suspend fun waitUntilSteady(timeoutMillis: Long) {
+        val motion = sensors.motion
+        if (!motion.available) { delay(1_000); return }
+        val until = clock() + timeoutMillis * 1_000_000
+        var steadySince: Long? = null
+        while (clock() < until) {
+            val now = clock()
+            if (motion.speed() < config.motion.steadySpeed) {
+                val since = steadySince ?: now.also { steadySince = it }
+                if (now - since >= 500_000_000L) return
+            } else {
+                steadySince = null
+            }
+            delay(50)
+        }
+    }
+
+    private suspend fun analyse(runner: CalibrationRunner, outcome: CaptureOutcome.Completed, orientation: Mat3?, start: Long, end: Long) {
         _state.update { it.copy(phase = WalkPhase.ANALYSING, holdStill = false, stripLost = false) }
         startStatusStream()
         val gravity = sensors.gravityCam(start - config.gravityLeadMillis * 1_000_000, end)
@@ -452,7 +514,8 @@ class WalkSession(
             val decodeMs = (System.nanoTime() - t0) / 1_000_000
             if (!result.success) {
                 finishCapture(
-                    error = "Too few LEDs found in this view (${result.stats.found}). Point the phone at the strip and try again.",
+                    error = if (result.stats.found == 0) "No LEDs found in this view. Point the phone at the strip and try again."
+                    else "Only ${result.stats.found} LEDs found in this view – too few to use. Point the phone at the strip and try again.",
                     details = details(runner, decodeMs, null),
                 )
                 return
@@ -466,6 +529,7 @@ class WalkSession(
                 orientation?.let { orientations[id] = it }
             }
             applyUpdate(update, showMessages = true)
+            refreshGuide()
             movedSinceCapture = false
             finishCapture(error = null, details = details(runner, decodeMs, update) + "\nView ${id + 1}: ${obs.detections.size} LEDs found" +
                 (if (gravity == null) ", no gravity" else "") + (if (orientation == null) ", no rotation sensor" else ""))
@@ -479,26 +543,36 @@ class WalkSession(
     private fun finishCapture(error: String?, details: String?) {
         resetCounter = true
         autoCapture.reset()
-        _state.update { it.copy(phase = WalkPhase.WALK, error = error, details = details, holdStill = false, stripLost = false) }
+        _state.update { it.copy(phase = WalkPhase.WALK, error = error, details = details, holdStill = false, stripLost = false, captureQueued = false) }
         startStatusStream()
+        if (queuedCapture) {
+            queuedCapture = false
+            captureNow()
+        }
     }
 
     private fun applyUpdate(u: ReconstructionUpdate, showMessages: Boolean) {
-        // the latest view stayed pending for lack of shared LEDs: suggest stepping back
-        val latest = u.views.maxByOrNull { it.id }
-        val stepBack = u.views.size >= 2 && latest != null && !latest.linked && latest.problem == LinkProblem.TOO_FEW_SHARED
         resetCounter = true
         _state.update {
             it.copy(
                 statuses = u.statuses,
                 counts = u.counts,
                 views = u.views,
-                stepBack = stepBack,
-                message = if (showMessages) u.messages.joinToString(" ") { m -> m.text }.ifBlank { null } else it.message,
+                message = if (showMessages) u.messages.filter { m -> m !is ReconstructionMessage.ViewPending }.joinToString(" ") { m -> m.text }.ifBlank { null } else it.message,
                 flatness = u.flatness,
                 meanReprojectionErrorPx = u.meanReprojectionErrorPx,
+                heavyOverlap = u.heavyOverlap,
+                issueSummary = u.issueSummary,
             )
         }
+    }
+
+    /** Rebuilds the "where to go next" plan from the current map. */
+    private suspend fun refreshGuide() {
+        val map = recLock.withLock { withContext(reconstruction) { reconstructor.result() } }
+        val obs = observations()
+        val sensorsById = synchronized(observations) { HashMap(orientations) }
+        guide = withContext(work) { WalkGuidance.Model.from(map, obs, sensorsById) }
     }
 
     private fun details(runner: CalibrationRunner, decodeMs: Long?, update: ReconstructionUpdate?): String = buildList {
@@ -506,6 +580,12 @@ class WalkSession(
         camera.diagnostics().takeIf { it.isNotBlank() }?.let { add(it) }
         sensors.describe().takeIf { it.isNotBlank() }?.let { add(it) }
         decodeMs?.let { add("Analysis $it ms") }
-        update?.let { add("Reconstruction %.0f ms, %d linked, %d pending, mean %.2f px, focal x%.3f".format(it.millis, it.linkedViews.size, it.pendingViews.size, it.meanReprojectionErrorPx, it.focalScale)) }
+        update?.let { u ->
+            add("Reconstruction %.0f ms, %d linked, %d pending, mean %.2f px, focal x%.3f".format(u.millis, u.linkedViews.size, u.pendingViews.size, u.meanReprojectionErrorPx, u.focalScale))
+            add("Views: " + u.views.sortedBy { it.id }.joinToString(", ") { v ->
+                "${v.id + 1} " + if (v.linked) "σ %.1f px".format(v.residualSigmaPx ?: Double.NaN) else "pending (${v.problem?.name?.lowercase()})"
+            })
+            u.issueSummary.takeIf { it.isNotEmpty() }?.let { add("Not located: " + it.joinToString("; ")) }
+        }
     }.filter { it.isNotBlank() }.joinToString("\n")
 }

@@ -108,7 +108,11 @@ class WalkSessionTest {
         // standing still: no second capture, the hint says to walk on
         advanceUntil(8_000) { false }
         assertEquals(1, s.state.value.viewCount)
-        assertEquals(WalkHint.TOO_CLOSE, s.state.value.hint)
+        // the hint says where to go instead
+        assertEquals(WalkHint.GUIDE, s.state.value.hint)
+        val g = s.state.value.guidance!!
+        println("guidance after the first view: $g")
+        assertTrue(g.toString(), g.arrow == GuidanceArrow.WALK_LEFT || g.arrow == GuidanceArrow.WALK_RIGHT)
         // walking only 10° is not enough
         r.walk.walkTo(10.0)
         advanceUntil(8_000) { false }
