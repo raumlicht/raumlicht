@@ -5,14 +5,69 @@ let the app light LEDs one by one to learn where each LED is in the picture, and
 strip through an on-screen map in its real physical shape (tap to toggle LEDs, later shape-aware
 effects).
 
-Current state: connect to a WLED device by host/IP (or to the built-in **demo device**, a
-simulated 150-LED strip, no hardware needed), show its name, LED count and version, switch it on
-and off, stream test patterns (off, dim white, rainbow, chase), **calibrate** (the camera
-watches the strip while the app blinks LED patterns, and the app learns where every LED is) and
-**paint the strip by touch** on the resulting map or play **effects in space** on it.
+Current state: group WLED devices into **rooms** (found on the Wi-Fi by the **WLED finder** or
+entered by IP; or try the built-in **demo rooms** with one or two simulated strips, no hardware
+needed), see each device's status, blink it, switch the room on and off, stream test patterns
+(off, dim white, rainbow, chase), **calibrate** (the camera watches the strips while the app
+blinks LED patterns, and the app learns where every LED is) and **paint the strips by touch** on
+the resulting map or play **effects in space** on it.
 
 LED output goes only through WLED's realtime **DDP** stream (UDP port 4048); the JSON API is used
 for `/json/info` and power only. On Android 17+ the app asks for the local network permission.
+
+## Rooms and several strips
+
+The start screen lists the **rooms** (setups such as "Living room"; the name is optional). A room
+holds any number of WLED devices, each with an optional name; a device belongs to exactly one
+room. Tap a room to open it: all its strips are used together, with **one map** for the whole
+room, and painting, effects and test patterns span all strips. The chips above the map switch
+between **All strips** and **one strip on its own** (its part of the room map, its own painting;
+the other strips go back to WLED). If a strip does not answer, the room opens with the others
+and says which one is missing ("Reconnect" tries again).
+
+- **Room screen** (room menu "Strips", or "Strips & room" in the map menu): every device with a
+  status dot (green answers, red not reachable), LED count, RGB/RGBW, whether WLED shows our
+  stream (live), its address and MAC; **Blink** flashes it three times (through the room's stream
+  if the room is open, else with a short stream of its own) and hands it back; rename, move
+  up/down, remove; add a device by host/IP or with the finder.
+- **LED addressing**: the room's LEDs are numbered over its devices in list order (first strip
+  0..n-1, then the second ...; `rooms/RoomAddressing`). The map, the 3D map and the painting store
+  which devices they were made for, so reordering or removing a device keeps them; a new device
+  (or one whose LED count changed) needs a new calibration of the room.
+- **Output**: one DDP stream per device (`wled/RoomOutput`), each with its own keep-alive and
+  sequence numbers, so an unreachable device does not hold up the others. RGBW strips
+  (`/json/info` `leds.rgbw`) get DDP data type 0x1B with 4 bytes per LED: the white channel takes
+  min(R, G, B), so white shows on the strip's white LEDs. Matrices are just LEDs.
+- The devices are polled every 4 s while a room is open (status); during a calibration the
+  stream check (`live`) covers every device that answered when the room was opened.
+- Calibration of a room with several strips runs over all LEDs at once (phase 2 adds strip
+  boundaries and per-strip recalibration); in the single-strip view calibration is not offered.
+- **Upgrade**: the device of the single-device app becomes the first room ("Room 1"); its map,
+  photo, 3D map and painting keep their files (the room's storage key is the old host).
+
+Rooms are stored in `rooms.json` (`data/RoomRepository`, `rooms/Rooms.kt`; the rules, e.g. one
+room per device and identity by MAC, are pure functions in `RoomsEditor`, unit-tested).
+
+## WLED finder
+
+"Find devices" (start screen, or "Find WLED devices on this Wi-Fi" in a room) scans the current
+Wi-Fi and lists every WLED it finds; only those you **Add** are saved (to the room the finder was
+opened from, or a new one). Each entry has **Blink** to see which strip it is, and shows the room
+it is already in. Sources, all at once:
+
+- **mDNS**: WLED announces `_wled._tcp`; Android's `NsdManager` browses for 8 s and resolves each
+  service (one at a time).
+- **Sweep**: `GET /json/info` on every address of the phone's own /24 (or its subnet, if
+  smaller), nearest addresses first, 48 at a time, 0.7 s connect and 1.5 s overall per address;
+  a device counts if `brand` is "WLED". About 2-8 s for 253 addresses.
+- **Node lists**: `/json/nodes` of every WLED found (other WLEDs it knows by UDP sync) are
+  probed too, so devices outside the /24 can show up.
+
+Devices are identified by their **MAC** (`/json/info` `mac`): the same device under two
+addresses is one entry, and a saved device that got a new IP by DHCP gets its stored address
+updated after a scan. An address can still be typed in by hand. On Android 17+ the local
+network permission is asked first. Logic in `discovery/WledFinder` (unit-tested with a fake
+network), Android parts (NSD, own address) in `discovery/AndroidDiscovery`.
 
 ## Calibration
 
@@ -181,8 +236,8 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   real LED spectra). The demo renders colour while the switch is on; the 3D demo walk does not
   (it falls back to the grayscale frames).
 - Result: `LedMap` with normalized x/y per LED, a confidence and an `estimated` flag, stored as
-  JSON in the app's files (`ledmaps/<host>.json`), with the reference photo as a small
-  grayscale JPEG next to it (`ledmaps/<host>.jpg`).
+  JSON in the app's files (`ledmaps/<room key>.json`), with the reference photo as a small
+  grayscale JPEG next to it (`ledmaps/<room key>.jpg`).
 
 `calibration/sim/VirtualCamera` renders what a camera would see of the simulated strip
 (perspective, textured background with a window and a lamp, LED glow and bloom, noise,
@@ -226,7 +281,8 @@ resets).
   shows their live colours; "Stop" returns to the painting), hands the strip back to WLED,
   switches power, and opens the device & test screen.
 - Every change is streamed over DDP (at most ~60 fps, with keep-alive). The painted state and the
-  screen's settings are saved per device (`paint/<host>.json`) and sent again on the next connect (if anything is lit).
+  screen's settings are saved per room (`paint/<room key>.json`; one strip on its own:
+  `paint/<room key>~<device>.json`) and sent again on the next connect (if anything is lit).
 
 The logic is plain Kotlin in `map/` and unit-tested: `MapGeometry` (nearest LED, LEDs within a
 radius or along a finger move, ranges), `Viewport` (map <-> screen with fit, letterboxing, zoom,
@@ -341,11 +397,14 @@ scripts/publish-apk.sh         build + upload to the "latest" release
 app/src/main/java/de/soerface/ledstrip/
   MainActivity.kt              single activity, hosts Compose
   wled/                        WLED JSON API client, LedFrame/LedOutput, DDP encoder + DdpOutput
-  wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts)
+  wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts, demo room scene)
+  rooms/                       rooms and devices, room-global LED addressing, room maps (pure Kotlin)
+  discovery/                   WLED finder: sweep, mDNS, node lists, MAC de-duplication
   calibration/                 camera calibration: patterns, registration, decoder, LedMap
   calibration/sim/             virtual camera (tests and demo mode)
-  data/                        persisted settings (DataStore), LED maps (JSON files)
-  ui/                          Compose screens, navigation, theme; DeviceViewModel owns the device
+  data/                        rooms (JSON), LED maps and paint (JSON files), old host setting (DataStore)
+  ui/                          Compose screens, navigation, theme; DeviceViewModel owns the open room
+  ui/rooms/                    rooms list, room screen (devices), finder
   ui/test/                     LED test screen and patterns
   ui/calibration/              calibration screen, CameraX capture
   map/                         map painting logic: geometry, viewport, tools, light trail, streaming
