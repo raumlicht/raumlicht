@@ -2,6 +2,7 @@ package de.soerface.ledstrip.rooms
 
 import de.soerface.ledstrip.calibration.LedMap
 import de.soerface.ledstrip.mapping3d.LedMap3D
+import de.soerface.ledstrip.data.SavedView3D
 
 /**
  * Fitting saved room maps (and painted colours) to the room's current devices, and cutting out
@@ -93,4 +94,25 @@ object RoomMaps {
             segments = listOf(addressing.segments[device]),
         )
     }
+
+    /**
+     * The saved 3D views' detections in the order of [current] (devices reordered, removed or
+     * added: a new device simply has none yet), without those of device [drop] (to locate that
+     * strip anew). Null if the saved views can't be related to [current].
+     */
+    fun remapViews(views: List<SavedView3D>, segments: List<MapSegment>?, ledCount: Int, current: RoomAddressing, drop: String? = null): List<SavedView3D>? {
+        val saved = savedAddressing(segments, ledCount, current) ?: return null
+        if (saved.total != ledCount) return null
+        val m = RoomAddressing.remap(saved, current)
+        val toCurrent = IntArray(ledCount) { -1 }
+        for (i in m.indices) if (m[i] >= 0) toCurrent[m[i]] = i
+        val dropped = drop?.let { current.indexOf(it) }?.takeIf { it >= 0 }?.let { current.range(it) }
+        return views.map { v ->
+            v.copy(detections = v.detections.mapNotNull { d ->
+                val i = toCurrent.getOrElse(d.index) { -1 }
+                if (i < 0 || (dropped != null && i in dropped)) null else d.copy(index = i)
+            })
+        }
+    }
 }
+

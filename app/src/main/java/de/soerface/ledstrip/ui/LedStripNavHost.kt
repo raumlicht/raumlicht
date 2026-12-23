@@ -39,11 +39,13 @@ object Routes {
     const val TEST = "test"
     const val CALIBRATE = "calibrate"
     /** The 3D calibration walk (continues the saved 3D map's views, if any). */
-    const val CALIBRATE_3D = "calibrate3d"
+    const val CALIBRATE_3D = "calibrate3d?redo={redo}"
     /** The saved 3D map, read-only. */
     const val MAP_3D = "map3d"
 
     fun room(id: String) = "room/$id"
+    /** The 3D walk; [redo]: a device whose LEDs are located anew (its old detections dropped). */
+    fun calibrate3D(redo: String? = null) = if (redo == null) "calibrate3d" else "calibrate3d?redo=$redo"
     fun finder(roomId: String?) = if (roomId == null) "finder" else "finder?room=$roomId"
     fun identify(roomId: String?, finder: Boolean) = "identify?finder=$finder" + (roomId?.let { "&room=$it" } ?: "")
 }
@@ -73,8 +75,8 @@ fun LedStripNavHost() {
         Unit
     }
     val calibrate = { navController.navigate(Routes.CALIBRATE) }
-    val calibrate3D = { navController.navigate(Routes.CALIBRATE_3D) }
-    val map3D = { navController.navigate(if (state.ledMap3D != null) Routes.MAP_3D else Routes.CALIBRATE_3D) }
+    val calibrate3D = { navController.navigate(Routes.calibrate3D()) }
+    val map3D = { navController.navigate(if (state.ledMap3D != null) Routes.MAP_3D else Routes.calibrate3D()) }
     val roomSetup = { state.session?.roomId?.let { navController.navigate(Routes.room(it)) }; Unit }
 
     NavHost(navController = navController, startDestination = Routes.ROOMS) {
@@ -157,9 +159,13 @@ fun LedStripNavHost() {
                 onRoom = roomSetup,
             )
         }
-        composable(Routes.CALIBRATE_3D) {
+        composable(
+            Routes.CALIBRATE_3D,
+            arguments = listOf(navArgument("redo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+        ) { entry ->
             Calibration3DRoute(
                 deviceViewModel = deviceViewModel,
+                redoDevice = entry.arguments?.getString("redo"),
                 onDone = { navController.popBackStack(Routes.DEVICE, inclusive = false) },
             )
         }
@@ -168,6 +174,7 @@ fun LedStripNavHost() {
                 deviceViewModel = deviceViewModel,
                 onBack = { navController.popBackStack() },
                 onAddViews = calibrate3D,
+                onRedo = { navController.navigate(Routes.calibrate3D(it)) },
             )
         }
         composable(Routes.CALIBRATE) {

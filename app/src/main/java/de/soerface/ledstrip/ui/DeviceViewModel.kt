@@ -551,14 +551,17 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** The saved 3D map with its views (to continue the walk), or null. */
-    suspend fun loadSaved3D(): Saved3D? {
+    suspend fun loadSaved3D(redoDevice: String? = null): Saved3D? {
         val key = roomMapKey() ?: return null
         val addressing = _state.value.session?.addressing ?: return null
         val saved = maps.load3D(key) ?: return null
-        // the views' detections are indexed like the saved map: only usable if nothing moved
+        // the views' detections are indexed like the saved map: as they are if nothing changed,
+        // else moved to the current order (a new strip has none yet; a strip to redo loses its)
         val segs = saved.map.segments
         val same = (segs == null && addressing.size == 1 && saved.map.ledCount == addressing.total) || segs == addressing.segments
-        return if (same) saved else null
+        if (same && redoDevice == null) return saved
+        val views = RoomMaps.remapViews(saved.views, segs, saved.map.ledCount, addressing, redoDevice) ?: return null
+        return saved.copy(views = views)
     }
 
     fun save3D(saved: Saved3D) {

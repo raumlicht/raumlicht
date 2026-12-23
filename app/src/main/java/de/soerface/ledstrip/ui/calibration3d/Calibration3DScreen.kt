@@ -90,7 +90,7 @@ private val Panel = Color(0xFF1A1B1F)
 
 /** The 3D calibration: walk around and capture views, then check and save the 3D map. */
 @Composable
-fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
+fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, redoDevice: String? = null) {
     val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
     val session = deviceState.session
     if (session == null) {
@@ -108,7 +108,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
     val sim = if (session.demo) deviceViewModel.simulatedScene else null
     LaunchedEffect(output) {
         val out = output ?: return@LaunchedEffect
-        vm.setup(out, sim, deviceViewModel.loadSaved3D(), deviceViewModel::linkMonitor, deviceViewModel::streamInfo, session.addressing.breaks.sorted())
+        vm.setup(out, sim, deviceViewModel.loadSaved3D(redoDevice), deviceViewModel::linkMonitor, deviceViewModel::streamInfo, session.addressing.breaks.sorted())
     }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val walk by vm.walkState.collectAsStateWithLifecycle()
@@ -623,7 +623,7 @@ fun Result3DScreen(map: LedMap3D, onBack: () -> Unit, onAddView: () -> Unit, onS
 
 /** The saved 3D map, read-only (from the map screen). */
 @Composable
-fun Map3DRoute(deviceViewModel: DeviceViewModel, onBack: () -> Unit, onAddViews: () -> Unit) {
+fun Map3DRoute(deviceViewModel: DeviceViewModel, onBack: () -> Unit, onAddViews: () -> Unit, onRedo: (String) -> Unit = {}) {
     val state by deviceViewModel.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     val map = state.ledMap3D
@@ -644,6 +644,17 @@ fun Map3DRoute(deviceViewModel: DeviceViewModel, onBack: () -> Unit, onAddViews:
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { deviceViewModel.delete3D(); onBack() }, modifier = Modifier.weight(1f)) { Text("Delete") }
                 Button(onClick = onAddViews, modifier = Modifier.weight(1f)) { Text("Add views") }
+            }
+            val session = state.session
+            if (session != null && session.soloDeviceId == null && session.addressing.size > 1) {
+                // a strip that moved: forget where it was seen and walk again; the others' LEDs link the new views
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Moved a strip?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    for (seg in session.addressing.segments) {
+                        val label = session.devices.firstOrNull { it.deviceId == seg.deviceId }?.label ?: seg.deviceId
+                        OutlinedButton(onClick = { onRedo(seg.deviceId) }) { Text("Redo $label") }
+                    }
+                }
             }
         }
     }
