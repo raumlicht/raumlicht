@@ -3,6 +3,8 @@
 Status: agreed with the owner on 2026-12-23. UX drafts are on the canvas at
 https://claude.ai/artifact/Nj7tTAbNu9QDyegeWggvbC, pages "3D mapping" and
 "3D calibration process".
+Phase 1 (core reconstruction and simulation) is built: see "As built" below, which also
+lists where it deviates from the design.
 
 ## Goal
 
@@ -149,6 +151,188 @@ Steps:
   - gravity noise of ±1° is tolerated;
   - a planar wall gets flagged as flat;
   - wrong views are rejected: an unrelated pose with too few shared LEDs stays pending.
+
+## As built: phase 1 (core reconstruction and simulation)
+
+Package `de.soerface.ledstrip.mapping3d`, plain Kotlin, no new dependencies. Simulation in
+`calibration/sim` (`VirtualLayout3D`, `VirtualCamera3D`). Tests in `app/src/test/.../mapping3d`.
+
+### API for the app integration
+
+- `CameraIntrinsics(width, height, fx, fy, cx, cy, k1, k2, k3, p1, p2)`: in analysis-image
+  pixels, pixel centres at integers (like `DetectedLed`). `project(p)`, `undistort(u, v)`,
+  `ray(u, v)`, `scaled(f)`.
+  - `CameraIntrinsics.fromCamera2(calibration, distortion, preCorrectionArray, activeArray,
+    streamWidth, streamHeight, rotationDegrees, maxSide = 640, cropRegion = null,
+    distortionCorrected = false)`: maps `LENS_INTRINSIC_CALIBRATION` / `LENS_DISTORTION`
+    through the crop region (centre-cropped to the stream aspect), the stream scale, the
+    integer downscale of `GrayImage.fromLumaPlane` and the rotation. `streamWidth/Height` are
+    the ImageProxy's size as delivered (before rotation), `rotationDegrees` its
+    `imageInfo.rotationDegrees`. Unit-tested by rendering a blob into a stream buffer and
+    converting it with the real `GrayImage.fromLumaPlane`: < 0.01 px for 4:3, 16:9, a 2x
+    crop region and all four rotations.
+  - `CameraIntrinsics.fromFocalLength(...)`: fallback from focal length, physical sensor size
+    and pixel array size, no distortion.
+  - `SensorRect(left, top, right, bottom)` stands in for `android.graphics.Rect`.
+- `ViewObservation(id, intrinsics, detections, gravityCam, orientation?, reference?)`, with
+  `ViewObservation.fromCalibration(id, result: CalibrationResult, intrinsics, gravityCam,
+  orientation?)` (drops estimated LEDs). `gravityCam` points **down** in camera coordinates
+  (x right, y down, z forward of the upright analysis image).
+  - `ViewObservation.gravityFromAccelerometer(ax, ay, az, displayRotationDegrees = 0)`: from an
+    averaged accelerometer reading (device coordinates) to `gravityCam`, back camera.
+  - `ViewObservation.cameraOrientation(quaternion, displayRotationDegrees)`: rotation vector
+    to camera-to-world (ENU) rotation; `viewAngleDegrees(a, b)` for the "≥ 15° from every
+    earlier view" auto-capture check. Not used by the geometry.
+- `Reconstructor(ledCount, spacingM = 1/30, config = ReconstructionConfig())`:
+  - `addView(observation): ReconstructionUpdate` (a few ms on the JVM, see timings);
+  - `removeView(id): ReconstructionUpdate?` (rebuilds from the remaining views);
+  - `result(createdAtMillis = 0): LedMap3D`; `viewIds`, `isStarted`.
+  - Not thread-safe; call it from one worker thread.
+- `ReconstructionUpdate`: `viewId`, `leds: List<LedState>` (`index`, `status`, `views`,
+  `seenInPendingView`), `counts: StatusCounts` (`located`, `oneView`, `unseen`, `needy`,
+  `total`), `views: List<ViewInfo>` (`id`, `linked`, `detections`, `sharedKnown`,
+  `reprojectionErrorPx`, `problem: LinkProblem?`), `newlyLinked`, `messages`,
+  `focalScale`, `meanReprojectionErrorPx`, `flatness`, `millis`; helpers `statuses`,
+  `linkedViews`, `pendingViews`, `viewLinked`, `needyLeds` (for the status stream and the
+  "needy in view" counter), `complete`, `isFlat`.
+- `ReconstructionMessage` (each with a UI `text`): `ViewLinked`, `ViewPending(viewId,
+  problem)` ("Couldn't connect this view yet – step back towards your last position."),
+  `PendingViewsLinked(ids)`, `NeedSecondAngle`, `FlatSetup`, `AllLocated`.
+- `LinkProblem`: `NO_GRAVITY`, `TOO_FEW_SHARED`, `NO_CONSISTENT_POSE`.
+- `LedStatus`: `UNSEEN`, `ONE_VIEW`, `LOCATED` (`needsWork`).
+- `LedMap3D` (`@Serializable`): `leds: List<MappedLed3D>` (`index`, `x`, `y`, `z` in metres,
+  `status`, `views`, `errorCm`, `estimated`), `views: List<ViewPose>` (`id`, `position`,
+  camera-to-world `rotation` quaternion, `reprojectionErrorPx`, `detections`), `spacingM`,
+  `focalScale`, `meanReprojectionErrorPx`, `stripLengthRatio`, `flatness`, `isFlat`,
+  counts and `meanErrorCm`. World: y up, origin at the centroid of the located LEDs, z
+  towards the reference camera (the first camera of the initial pair).
+
+Notes for the integration:
+- **Decoder:** decode 3D views with `CalibrationConfig(minFoundFraction ≈ 0.05)`. The 2D
+  default (0.3) rejects views that see less than 30 % of the strip, which is normal in 3D.
+- **Distortion correction:** if the camera applies `DISTORTION_CORRECTION_MODE` (many
+  devices default to FAST), either turn it OFF for the 3D capture via Camera2 interop
+  (preferred: the model then matches the raw frames) or pass `distortionCorrected = true`.
+- **Gravity:** average the accelerometer while the capture holds still; a view without
+  gravity stays pending with `NO_GRAVITY`.
+
+### Algorithm as built, and deviations from the design above
+
+- **Initialization:** for every pair of views with ≥ 12 shared detections, the
+  gravity-aligned relative pose is found by a 1D search over the yaw (2° grid, then finer):
+  for a fixed yaw the coplanarity constraint is linear in the baseline, which is the
+  smallest eigenvector of a 3x3 matrix. Three passes drop outliers by reprojection error
+  (6 px); the baseline sign comes from cheirality. The pair with the best score
+  (inliers × min(1, median ray angle / 15°)) and a median ray angle ≥ 4° starts the
+  reconstruction. *Deviation:* this replaces RANSAC over minimal sets; it is deterministic,
+  needs no minimal solver and was robust in all tests.
+- **No essential-matrix fallback** when gravity is missing: phones always have an
+  accelerometer, so such views stay pending (`NO_GRAVITY`) instead.
+- **Linking (PnP):** gravity-aligned, linear in (cos θ, sin θ, T), RANSAC over 3-point
+  samples, 150 iterations, inliers by reprojection error (6 px). Needs ≥ 12 known LEDs in
+  view, ≥ 8 inliers and ≥ 60 % inliers. Pending views are retried after every link until
+  nothing changes.
+- **Placing points:** LEDs in ≥ 2 linked views with a ray angle ≥ 2° are triangulated
+  (least squares over all rays); LEDs in one linked view start on their ray at the depth of
+  their nearest placed neighbours and are then positioned by the bundle adjustment's strip
+  prior.
+- **Bundle adjustment:** Levenberg–Marquardt. *Deviation:* every view has a full 3-DOF
+  rotation increment plus its centre; roll and pitch are tied to the accelerometer by a
+  prior (σ 1°) on the measured gravity direction rather than separate yaw/roll/pitch
+  parameters. Gauge: the reference view's centre is fixed and its heading held by a stiff
+  prior; scale comes from the spacing residuals (σ 5 % of the spacing). Smoothness: second
+  differences, σ 50 % of the spacing. Huber loss at 2 px. Focal scale prior σ 8 %.
+  After each run, detections more than 6 px off are dropped as outliers and it runs again
+  (at most twice).
+- **Linear algebra:** *no EJML.* The normal equations are an arrowhead matrix: LED points
+  couple only with their strip neighbours (half bandwidth 8), the ≤ 6 × views + 1 camera
+  parameters form a dense border. A hand-written banded Cholesky plus a dense Schur
+  complement solves it without fill-in (~200 lines, no APK size impact).
+- **Status:** as designed (LOCATED: ≥ 2 views, ray angle ≥ 10°, RMS < 2.5 px). An LED seen
+  only in a *pending* view is reported as `ONE_VIEW` with `views = 0` and
+  `seenInPendingView = true` (it was seen, but has no position yet).
+- **Unseen LEDs:** interpolated linearly along the strip between measured neighbours; at
+  the ends extrapolated at most 3 spacings, then held (like the 2D map).
+- **errorCm** is a heuristic: for located LEDs depth × pixel error / focal, scaled by
+  1/sin(ray angle); for one-view and unseen LEDs it grows with the distance in LEDs to the
+  nearest located or measured one.
+- **Before the start** (one view, or no pair with enough angle) `result()` places the first
+  view's LEDs on their rays at the depth that makes the median neighbour distance equal the
+  spacing.
+- **Not built:** a second, disconnected reconstruction from pending views that overlap each
+  other but not the main one. They wait until a linking view arrives.
+
+### Simulation as built
+
+- `VirtualLayout3D.create(shape)`: `TREE` (spiral on a ~1.15 m cone), `HELIX` (on a 13 cm
+  pole), `WAVY_WALL`, `SHELF_CORNER`, `FREEFORM`; LEDs placed with exactly `spacing` between
+  neighbours (straight-line, like a real strip). Visibility: emission angle < 80° and a ray
+  march against the solid core (cone or cylinder).
+- `VirtualCamera3D(layout, pose, intrinsics, config)`: projects with distortion and renders
+  through the existing `VirtualCamera` (it got optional `imagePositions` and per-LED
+  `ledGains` constructor parameters; LEDs dim with their emission angle). `gravity(random,
+  noiseDegrees)`, `orientation(random)`. `CameraPose3D.lookAt/orbit`.
+- Tests render the 23 pattern frames per view and run the real `CalibrationDecoder`
+  (`RunnerTo3DTest` runs the real `CalibrationRunner` against a simulated WLED device and a
+  lagging frame source), then the reconstruction, and compare against the truth after a
+  rigid alignment on the located LEDs (scale is not fitted; it must come out right).
+  The full accuracy table takes ~3 minutes and only runs with `ACCURACY_TABLE=1`.
+
+### Results (JVM, simulated)
+
+| layout | views | condition | linked | located | mean cm | max cm | one-view | one-view mean cm | scale | tilt | focal | length | flatness |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| tree | 6 | render noise 2.5 | 6/6 | 150 | 0.02 | 0.08 | 0 | NaN | +0.00 % | 0.25° | 1.001 | 1.000 | 0.213 |
+| tree | 8 | render noise 2.5 | 8/8 | 150 | 0.01 | 0.07 | 0 | NaN | +0.01 % | 0.16° | 1.000 | 1.000 | 0.213 |
+| tree | 12 | render noise 2.5 | 12/12 | 150 | 0.01 | 0.04 | 0 | NaN | +0.01 % | 0.10° | 1.000 | 1.000 | 0.213 |
+| tree | 6 | render noise 6.0 | 6/6 | 150 | 0.03 | 0.07 | 0 | NaN | +0.01 % | 0.25° | 1.001 | 1.000 | 0.213 |
+| tree | 8 | render noise 6.0 | 8/8 | 150 | 0.02 | 0.08 | 0 | NaN | +0.02 % | 0.16° | 1.001 | 1.000 | 0.213 |
+| tree | 12 | render noise 6.0 | 12/12 | 150 | 0.02 | 0.06 | 0 | NaN | +0.01 % | 0.10° | 1.000 | 1.000 | 0.213 |
+| tree | 8 | + 0.5 px detection noise | 8/8 | 150 | 0.16 | 0.41 | 0 | NaN | +0.14 % | 0.20° | 1.003 | 1.000 | 0.212 |
+| tree | 8 | + 1.0 px detection noise | 8/8 | 149 | 0.41 | 1.05 | 1 | 0.3 | +0.72 % | 0.26° | 1.007 | 0.999 | 0.212 |
+| helix | 6 | render noise 2.5 | 6/6 | 150 | 0.02 | 0.06 | 0 | NaN | +0.06 % | 0.24° | 1.002 | 0.999 | 0.117 |
+| helix | 8 | render noise 2.5 | 8/8 | 150 | 0.02 | 0.06 | 0 | NaN | +0.05 % | 0.16° | 0.999 | 0.999 | 0.117 |
+| helix | 12 | render noise 2.5 | 12/12 | 150 | 0.01 | 0.03 | 0 | NaN | +0.05 % | 0.10° | 1.000 | 0.999 | 0.117 |
+| helix | 8 | + 0.5 px detection noise | 8/8 | 150 | 0.13 | 0.41 | 0 | NaN | +0.10 % | 0.15° | 0.983 | 0.999 | 0.117 |
+| helix | 8 | + 1.0 px detection noise | 8/8 | 150 | 0.28 | 0.89 | 0 | NaN | +0.45 % | 0.18° | 0.966 | 0.999 | 0.117 |
+| wavy_wall | 3 | render noise 2.5 | 3/3 | 150 | 0.16 | 0.31 | 0 | NaN | +0.39 % | 0.08° | 1.000 | 0.999 | 0.008 |
+| wavy_wall | 4 | render noise 2.5 | 4/4 | 150 | 0.17 | 0.30 | 0 | NaN | +0.40 % | 0.06° | 1.000 | 0.999 | 0.008 |
+| wavy_wall | 6 | render noise 2.5 | 6/6 | 150 | 0.17 | 0.30 | 0 | NaN | +0.42 % | 0.12° | 1.000 | 0.999 | 0.008 |
+| wavy_wall | 3 | render noise 6.0 | 3/3 | 150 | 0.16 | 0.31 | 0 | NaN | +0.40 % | 0.08° | 1.000 | 0.999 | 0.008 |
+| wavy_wall | 4 | render noise 6.0 | 4/4 | 150 | 0.17 | 0.30 | 0 | NaN | +0.40 % | 0.06° | 1.000 | 0.999 | 0.008 |
+| wavy_wall | 6 | render noise 6.0 | 6/6 | 150 | 0.17 | 0.31 | 0 | NaN | +0.42 % | 0.12° | 1.000 | 0.999 | 0.008 |
+| wavy_wall | 4 | + 0.5 px detection noise | 4/4 | 150 | 0.29 | 0.56 | 0 | NaN | +0.62 % | 0.12° | 1.003 | 0.999 | 0.008 |
+| wavy_wall | 4 | + 1.0 px detection noise | 4/4 | 150 | 0.53 | 1.10 | 0 | NaN | +1.14 % | 0.19° | 1.005 | 0.999 | 0.009 |
+| shelf_corner | 3 | render noise 2.5 | 3/3 | 150 | 0.03 | 0.18 | 0 | NaN | -0.04 % | 0.08° | 1.000 | 0.999 | 0.102 |
+| shelf_corner | 4 | render noise 2.5 | 4/4 | 150 | 0.02 | 0.14 | 0 | NaN | -0.02 % | 0.06° | 0.999 | 0.999 | 0.102 |
+| shelf_corner | 6 | render noise 2.5 | 6/6 | 150 | 0.01 | 0.10 | 0 | NaN | -0.02 % | 0.11° | 1.000 | 0.999 | 0.102 |
+| shelf_corner | 4 | + 0.5 px detection noise | 4/4 | 150 | 0.14 | 0.35 | 0 | NaN | +0.16 % | 0.03° | 0.998 | 0.999 | 0.102 |
+| shelf_corner | 4 | + 1.0 px detection noise | 4/4 | 150 | 0.33 | 0.78 | 0 | NaN | +0.57 % | 0.03° | 0.997 | 0.999 | 0.102 |
+| freeform | 6 | render noise 2.5 | 2/6 | 25 | 0.12 | 0.20 | 45 | 4.4 | -0.21 % | 0.48° | 1.000 | 1.001 | 0.083 |
+| freeform | 8 | render noise 2.5 | 5/8 | 68 | 0.14 | 0.23 | 32 | 11.1 | +0.48 % | 0.12° | 1.002 | 0.995 | 0.214 |
+| freeform | 12 | render noise 2.5 | 7/12 | 74 | 0.04 | 0.13 | 21 | 1.6 | +0.01 % | 0.19° | 0.991 | 1.000 | 0.210 |
+| freeform | 8 | + 0.5 px detection noise | 5/8 | 68 | 0.17 | 0.50 | 32 | 53.2 | +0.13 % | 0.20° | 1.027 | 0.999 | 0.215 |
+| freeform | 8 | + 1.0 px detection noise | 5/8 | 68 | 0.48 | 1.02 | 32 | 13.2 | +1.24 % | 0.41° | 1.058 | 0.994 | 0.215 |
+
+Other cases (tree, 6 views): mild shake (0.7 px jitter per frame) mean 0.10 / max 0.21 cm;
+gravity noise σ 1° mean 0.03 cm, tilt 0.79°; intrinsics 5 % too short/long: focal scale
+1.046 / 0.958 (true 1.053 / 0.952), mean 0.02 cm; through the CalibrationRunner 0.02 / 0.07 cm.
+Statuses vs. truth: tree 150/150, free-form (12 views) 149/150. Render noise is the
+`VirtualCameraConfig.noise` sigma (2.5 = default); the old, exact noise is used throughout.
+
+Caveat: the rendered LEDs are ideal points, so the decoder finds them to < 0.1 px; real
+detections will be worse (LED package, bloom, rolling shutter, imperfect intrinsics). The
+"det ±" rows add gaussian detection noise to show how accuracy scales with it. The
+free-form curve with 45° steps between views links only partly: neighbouring views share
+too few LEDs. That is the case the guided walk with ~15–30° steps is for. One-view chains far
+from any located LED can sit far off along the line of sight (their depth is ambiguous);
+their `errorCm` says so.
+
+Timings (JVM, desktop CPU): 6 views × 150 LEDs, tree: `addView` 0–16 ms each (the first
+links nothing, the costly ones run a full bundle adjustment), 17–26 ms for all six,
+`result()` ~1 ms, `removeView` (rebuild from 5 views) 12–21 ms. Even 10x slower on a phone
+this stays well under the 300 ms budget. Decoding a view (23 frames, 480x640) takes
+~0.3 s on the JVM and dominates.
 
 ## App integration (second step, after the core is done)
 
