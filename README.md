@@ -17,7 +17,7 @@ for `/json/info` and power only. On Android 17+ the app asks for the local netwo
 ## Calibration
 
 Three steps: **Frame** (fit the strip inside the corner guides; a stability indicator shows if
-the camera is steady), **Capture** (about 23 frames, ~6 s; if the phone moves while a picture is
+the camera is steady), **Capture** (11 frames, about 2 s in the simulation; if the phone moves while a picture is
 taken, the app says "Hold still…" and takes it again; if it keeps shaking, drifts more than about 6° or turns more than 5°, the
 capture stops with a Retry button and says which) and **Check** (the detected LEDs,
 coloured by index from red to violet so you can see the order follows the strip; LEDs that were
@@ -28,12 +28,28 @@ the analysis runs over the captured photo.
 
 How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
 
-- Patterns at a low white level (128): all on, all off, then for each of the
-  ceil(log2(N)) bits of the LED's **Gray code** the pattern and its inverse, then every 4th LED
-  in 4 frames, then all on again. Gray code: neighbouring LEDs differ in one bit, so a pixel that
-  sees two neighbours decodes to one of them, not to some unrelated LED.
-- After each pattern: wait `settleMillis` (250 ms) and take the next camera frame captured after
-  that (covers UDP, WLED and the camera pipeline).
+- Patterns at a low white level (128): all on, all off, then one frame per bit of the LED's
+  **Gray code** (ceil(log2(N)), 8 for 150 LEDs), then all on again: 11 frames. Gray code:
+  neighbouring LEDs differ in one bit, so a pixel that sees two neighbours decodes to one of
+  them. A pixel's bit is decided against all-on and all-off: its levels in the bit frames, with
+  0 (all-off) and all-on as anchors, are split at their largest gap (not simply at half of
+  all-on: a flickering LED or bloom still lands on the right side). The bits are shown fine and
+  coarse alternately (0, 7, 1, 6, 2, 5, 3, 4), so every pattern change shows within ~16 LEDs of
+  any part of the strip (a partly visible strip, a 3D view from the side).
+- Brightness: after all-on and all-off the app measures how many LED pixels clip. Above 15 % it
+  halves the LED level (down to 32) and takes the two again; if they still clip it adds the
+  sparse refinement frames (every 4th LED in 4 frames), above 35 % also each bit's inverse (the
+  "robust" sequence of up to 0.1.47, 23 frames; `CalibrationConfig.robust()`). Measured in the
+  simulation the sparse frames improve the mean error by only ~0.05-0.2 px unless the LEDs bloom,
+  so the fast sequence leaves them out.
+- Timing: after showing a pattern, frames from before `settleMillis` (70 ms) or exposed before the
+  show are skipped; then the first frame whose LED pixels changed (tolerating a few pixels of
+  motion) is taken. If the next frame differs from it, it was exposed while the LEDs switched,
+  and that next one is taken instead. The next pattern is shown as soon as a frame is accepted;
+  registration and checks run while the camera waits for it. A pattern may change none of the
+  visible LEDs (few in view): such a frame is taken after twice the slowest change so far, but
+  not three in a row, and all-off / all-on again must always show (a strip that froze on its
+  last frame looks like that).
 - Camera frames: CameraX ImageAnalysis luma plane, rotated upright, downscaled to ≤ 640 px.
   Exposure is lowered (about -1.5 EV) while framing; focus, exposure and white balance are
   locked for the capture (best effort).
@@ -52,19 +68,24 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   with hysteresis; a worse state must hold 300 ms, a better one shows at once. Without a sensor
   the indicator uses frame-to-frame image registration. During the capture each frame's speed is
   measured by the gyroscope (over its exposure) and by registering it against the next camera
-  frame; above 150 px/s the frame is taken again once the phone has been below 60 px/s for
-  300 ms. Abort if one frame cannot be taken within 3 s (even with steady moments in between),
+  frame (it shows the same LEDs); above 150 px/s the frame is taken again once the phone has
+  been below 60 px/s for 300 ms. With a gyroscope, image motion counts only from a confident
+  match on a frame with background texture: in a dark room the frames show nothing but LEDs on
+  black, and two different LED patterns match each other shifted along the strip (a pattern and
+  its inverse, two sparse phases), which looked like hundreds of px/s ("moved too fast" in the
+  dark, up to 0.1.47). Such estimates are ignored (counted in the Details). Abort if one frame cannot be taken within 3 s (even with steady moments in between),
   if the image drifted more than 8 % (≈ 51 px, 6°) from the first frame, or the phone rolled more
   than 5°. The message and the Details say which check fired, with the measured value and the
   limit; the Details also show the largest drift and roll of every capture. No camera frame for 3 s ends the capture with an error.
 - **Strip drop-outs** (Wi-Fi gaps: WLED leaves realtime mode after 2.5 s without packets and
   plays its own effect): during the capture the app polls WLED's `/json/info` every second
   (`WledLinkMonitor`: `live` false after it was true, or no answer for 3 s, means "not
-  following"), and a frame that never shows its pattern change (or an all-off frame that is not
-  darker than all-on) counts as well. The capture then pauses ("Lost connection to the strip –
-  reconnecting…"), keeps sending, and waits up to 10 s until WLED is live again and the camera
-  sees all-on/all-off (matching the first frames). Then it retakes the affected frames (by the
-  image: that frame; by the device: those of the last 4.5 s) and goes on; otherwise it stops
+  following"), and in the image three bit frames in a row without a change, or an all-off /
+  all-on-again frame that does not show, count as well. The capture then pauses ("Lost
+  connection to the strip – reconnecting…"), keeps sending, and waits up to 10 s until WLED is
+  live again and the camera sees all-on/all-off light the same LED pixels as at the start
+  (drift-compensated, works with only part of the strip in view). Then it retakes the affected
+  frames (by the image: those without a change; by the device: those of the last 4.5 s) and goes on; otherwise it stops
   with "The LED strip stopped responding (Wi-Fi?)…" and Retry. The 3D walk uses the same runner.
   While streaming DDP the app holds a Wi-Fi lock (low-latency mode on Android 10+, else
   high-performance) against phone-side power save.
