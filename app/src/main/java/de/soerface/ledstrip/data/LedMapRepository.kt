@@ -35,7 +35,8 @@ class LedMapRepository(context: Context) {
         }
     }
 
-    suspend fun save(key: String, map: LedMap, photo: GrayImage? = null) = withContext(Dispatchers.IO) {
+    /** Saves [map] with [photo]; without one the old photo is deleted, unless [keepPhoto] (a merged map in the old picture). */
+    suspend fun save(key: String, map: LedMap, photo: GrayImage? = null, keepPhoto: Boolean = false) = withContext(Dispatchers.IO) {
         dir.mkdirs()
         val tmp = File(dir, "${file(key).name}.tmp")
         tmp.writeText(json.encodeToString(LedMap.serializer(), map))
@@ -44,7 +45,7 @@ class LedMapRepository(context: Context) {
             val ptmp = File(dir, "${photoFile(key).name}.tmp")
             ptmp.outputStream().use { photo.toBitmap(PHOTO_MAX_SIDE).compress(Bitmap.CompressFormat.JPEG, 80, it) }
             ptmp.renameTo(photoFile(key))
-        } else {
+        } else if (!keepPhoto) {
             photoFile(key).delete()
         }
     }

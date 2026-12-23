@@ -40,6 +40,23 @@ object RoomMaps {
         )
     }
 
+    /**
+     * [map] in the order of [current], also if it does not cover all LEDs (a strip was added, or
+     * its LED count changed): those are returned estimated at the centre, with covered = false.
+     * Null if the map can't be related to [current] at all, or covers none of it.
+     */
+    fun adaptPartial(map: LedMap, current: RoomAddressing): Pair<LedMap, BooleanArray>? {
+        val saved = savedAddressing(map.segments, map.ledCount, current) ?: return null
+        if (saved.total != map.ledCount) return null
+        val m = RoomAddressing.remap(saved, current)
+        if (m.all { it < 0 }) return null
+        val covered = BooleanArray(m.size) { m[it] >= 0 }
+        val leds = m.mapIndexed { i, from ->
+            if (from >= 0) map.leds[from].copy(index = i) else de.soerface.ledstrip.calibration.MappedLed(i, 0.5f, 0.5f, 0f, true)
+        }
+        return map.copy(ledCount = m.size, leds = leds, segments = current.segments) to covered
+    }
+
     fun adapt(map: LedMap3D, current: RoomAddressing): LedMap3D? {
         val m = mapping(map.segments, map.ledCount, current) ?: return null
         if (m.size == map.ledCount && m.indices.all { m[it] == it }) return map

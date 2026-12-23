@@ -513,7 +513,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** Calibration in the single-strip view is not possible yet (the map belongs to the room). */
     val canCalibrate: Boolean get() = _state.value.session?.soloDeviceId == null
 
-    fun saveMap(map: LedMap, photo: GrayImage? = null) {
+    fun saveMap(map: LedMap, photo: GrayImage? = null, keepPhoto: Boolean = false) {
         val key = roomMapKey() ?: return
         val segments = _state.value.session?.addressing?.segments
         val m = map.copy(segments = segments)
@@ -521,13 +521,26 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         setupPainting(m, paintSession?.painter?.painted())
         viewModelScope.launch {
             try {
-                maps.save(key, m, photo)
+                maps.save(key, m, photo, keepPhoto)
                 val bitmap = maps.loadPhoto(key)
                 _state.update { if (it.ledMap === m) it.copy(mapPhoto = bitmap) else it }
             } catch (e: Exception) {
                 _state.update { it.copy(error = "Could not save the map: ${e.message}") }
             }
         }
+    }
+
+    /**
+     * For recalibrating one strip: the saved room map in the open room's order, also if it lacks
+     * a strip (covered = false there). Null in the single-strip view, with one device, or
+     * without a saved map.
+     */
+    suspend fun recalibrationBase(): Pair<LedMap, BooleanArray>? {
+        val s = _state.value.session ?: return null
+        val key = roomMapKey() ?: return null
+        if (s.addressing.size < 2) return null
+        val saved = maps.load(key) ?: return null
+        return RoomMaps.adaptPartial(saved, s.addressing)
     }
 
     fun deleteMap() {

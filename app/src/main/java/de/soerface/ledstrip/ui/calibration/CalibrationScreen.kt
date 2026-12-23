@@ -35,6 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material3.Button
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -102,6 +104,26 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
         }
     }
     LaunchedEffect(output) { output?.let { vm.showFramingPattern(it) } }
+    LaunchedEffect(session.id) {
+        val base = deviceViewModel.recalibrationBase()
+        val a = session.addressing
+        vm.setRecalibration(
+            base,
+            (0 until a.size).map { d ->
+                val id = a.segments[d].deviceId
+                RecalibrationTarget(
+                    d, session.devices.firstOrNull { it.deviceId == id }?.label ?: "Strip ${d + 1}", a.range(d),
+                    base?.second?.let { c -> a.range(d).all { c[it] } } ?: false,
+                )
+            },
+        )
+    }
+    val save: (de.soerface.ledstrip.calibration.LedMap) -> Unit = { map ->
+        val merged = state.merge?.map
+        if (merged != null && map === merged) deviceViewModel.saveMap(map, keepPhoto = true)
+        else deviceViewModel.saveMap(map, state.result?.reference)
+        onDone()
+    }
     val back = {
         vm.cancel()
         onDone()
@@ -146,7 +168,9 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                 }
             },
             onRetry = vm::retry,
-            onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
+            onSave = save,
+            targets = vm.targets,
+            onOnly = vm::setOnly,
             onShake = demo::shake,
             onColorPatterns = vm::setColorPatterns,
             camera = {
@@ -234,7 +258,9 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                     }
                 },
                 onRetry = vm::retry,
-                onSave = { map -> deviceViewModel.saveMap(map, state.result?.reference); onDone() },
+                onSave = save,
+            targets = vm.targets,
+            onOnly = vm::setOnly,
                 onColorPatterns = vm::setColorPatterns,
                 camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
             )
@@ -306,6 +332,9 @@ fun CalibrationScreen(
     onSave: (de.soerface.ledstrip.calibration.LedMap) -> Unit,
     onShake: (() -> Unit)? = null,
     onColorPatterns: ((Boolean) -> Unit)? = null,
+    /** Strips that can be recalibrated alone (a room with a saved map), else empty. */
+    targets: List<RecalibrationTarget> = emptyList(),
+    onOnly: (Int?) -> Unit = {},
     camera: @Composable () -> Unit,
 ) {
     val view = LocalView.current
@@ -343,7 +372,7 @@ fun CalibrationScreen(
                 }
             }
             when (state.step) {
-                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onColorPatterns)
+                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onColorPatterns, targets, onOnly)
                 CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
                 CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave)
             }
@@ -373,9 +402,42 @@ private fun StepIndicator(step: CalibrationStep) {
 }
 
 @Composable
-private fun FramePanel(state: CalibrationUiState, demo: Boolean, onStart: () -> Unit, onShake: (() -> Unit)?, onColorPatterns: ((Boolean) -> Unit)?) {
+private fun FramePanel(
+    state: CalibrationUiState,
+    demo: Boolean,
+    onStart: () -> Unit,
+    onShake: (() -> Unit)?,
+    onColorPatterns: ((Boolean) -> Unit)?,
+    targets: List<RecalibrationTarget>,
+    onOnly: (Int?) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Fit the whole strip inside the corners.", style = MaterialTheme.typography.titleMedium)
+        val only = targets.firstOrNull { it.device == state.only }
+        if (targets.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = only == null, onClick = { onOnly(null) }, label = { Text("Whole room") })
+                for (t in targets) {
+                    FilterChip(
+                        selected = only == t,
+                        onClick = { onOnly(t.device) },
+                        label = { Text(if (t.inMap) "Only ${t.label}" else "Add ${t.label}") },
+                    )
+                }
+            }
+        }
+        Text(
+            if (only == null) "Fit the whole strip inside the corners."
+            else "Fit ${only.label} and part of another strip inside the corners.",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (only != null) {
+            Text(
+                (if (only.inMap) "Only ${only.label}'s place in the map changes. " else "${only.label} is not in the room's map yet. ") +
+                    "The other strips' LEDs in the picture place it in the map; the more of them, the better.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
             if (demo) "Demo mode: a virtual camera looks at the simulated strip. Long-press the stability indicator to shake it."
             else "Prop the phone up or hold it still. A dim room works best.",
@@ -479,6 +541,34 @@ private fun AnalysingView(reference: GrayImage) {
 private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (de.soerface.ledstrip.calibration.LedMap) -> Unit) {
     val result = state.result ?: return
     val map = result.map
+    val merge = state.merge
+    if (merge != null && map != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val merged = merge.map
+            if (merged != null) {
+                Text("Strip placed into the room's map", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${merge.targetFound} of its LEDs were found; ${merge.inliers} LEDs of the other strips placed it " +
+                        "(they agree to %.1f px).".format(merge.rmsPx) +
+                        if (merge.model == de.soerface.ledstrip.calibration.MapMerge.Model.SIMILARITY) " With so few of them the placement is approximate; more of the other strips in view make it exact." else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text("Could not place the strip", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                Text(merge.failure ?: "", style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Retry") }
+                if (merged != null) Button(onClick = { onSave(merged) }, modifier = Modifier.weight(1f)) { Text("Save") }
+            }
+            if (map.foundCount > 0) {
+                TextButton(onClick = { onSave(map) }) { Text("Save this picture as the whole room's map instead") }
+            }
+            state.details?.let { DetailsToggle(it) }
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (map != null) {
             Text("${map.foundCount} of ${map.ledCount} LEDs found", style = MaterialTheme.typography.titleMedium)

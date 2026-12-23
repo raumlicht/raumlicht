@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.soerface.ledstrip.calibration.CalibrationConfig
+import de.soerface.ledstrip.calibration.LedMap
+import de.soerface.ledstrip.calibration.MapMerge
 import de.soerface.ledstrip.calibration.CalibrationResult
 import de.soerface.ledstrip.calibration.CalibrationRunner
 import de.soerface.ledstrip.calibration.FrameSource
@@ -59,7 +61,14 @@ data class CalibrationUiState(
     val motionNote: String? = null,
     /** Experimental: colour patterns (3 bits per frame, fewer frames). */
     val colorPatterns: Boolean = false,
+    /** Calibrating only this strip (index in the room), placed into the saved map; null: the whole room. */
+    val only: Int? = null,
+    /** With [only]: the new capture merged into the saved map. */
+    val merge: MapMerge.Result? = null,
 )
+
+/** A strip of the room, for recalibrating only it. */
+data class RecalibrationTarget(val device: Int, val label: String, val range: IntRange, val inMap: Boolean)
 
 /** The three-step calibration flow: frame the strip, capture the patterns, check and save. */
 class CalibrationViewModel(application: Application) : AndroidViewModel(application) {
@@ -78,9 +87,28 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         colorPatterns = _state.value.colorPatterns,
         stripBreaks = stripBreaks,
         waitForSlowestDevice = stripBreaks.isNotEmpty(),
+        // one strip of a room: the others need not all be in the picture
+        minFoundFraction = if (_state.value.only != null) 0.05f else baseConfig.minFoundFraction,
     )
 
     fun setColorPatterns(on: Boolean) = _state.update { it.copy(colorPatterns = on) }
+
+    /** The saved room map (in the room's order) and which LEDs it covers: makes [targets] possible. */
+    var base: Pair<LedMap, BooleanArray>? = null
+        private set
+    var targets: List<RecalibrationTarget> = emptyList()
+        private set
+
+    fun setRecalibration(base: Pair<LedMap, BooleanArray>?, targets: List<RecalibrationTarget>) {
+        this.base = base
+        this.targets = if (base == null) emptyList() else targets
+        // a strip the map lacks is what is most likely to be calibrated
+        if (_state.value.only == null && _state.value.step == CalibrationStep.FRAME) {
+            this.targets.firstOrNull { !it.inMap }?.let { t -> _state.update { it.copy(only = t.device) } }
+        }
+    }
+
+    fun setOnly(device: Int?) = _state.update { it.copy(only = device) }
     val motionConfig = MotionConfig()
     private val indicator = StabilityIndicator(motionConfig)
 
@@ -165,8 +193,16 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                         val decodeStart = System.nanoTime()
                         val result = withContext(Dispatchers.Default) { runner.decode(outcome, System.currentTimeMillis()) }
                         val decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
+                        val target = _state.value.only?.let { d -> targets.firstOrNull { it.device == d } }
+                        val b = base
+                        val merge = if (target != null && b != null && result.map != null && result.map.ledCount == b.first.ledCount) {
+                            withContext(Dispatchers.Default) { MapMerge.merge(b.first, b.second, result.map, target.range) }
+                        } else null
+                        val mergeLine = merge?.let { m ->
+                            "\nMerge into the room map: ${m.model ?: "failed"}, ${m.inliers}/${m.anchors} anchor LEDs, rms %.1f px".format(m.rmsPx)
+                        } ?: ""
                         _state.update {
-                            it.copy(step = CalibrationStep.CHECK, result = result, error = null, analysing = false, details = "$details\nAnalysis $decodeMs ms")
+                            it.copy(step = CalibrationStep.CHECK, result = result, merge = merge, error = null, analysing = false, details = "$details\nAnalysis $decodeMs ms$mergeLine")
                         }
                     }
                 }
@@ -201,7 +237,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     fun retry() {
         job?.cancel()
         indicator.reset()
-        _state.value = CalibrationUiState(colorPatterns = _state.value.colorPatterns)
+        _state.value = CalibrationUiState(colorPatterns = _state.value.colorPatterns, only = _state.value.only)
         output?.let { showFramingPattern(it) }
     }
 
