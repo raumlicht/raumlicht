@@ -45,7 +45,7 @@ object DemoScene3D {
 
     /**
      * A 3D map of [layout] as a walk in front of it would give it, without the walk: views every
-     * 30° from -60° to +60° around the front (+z), 2.2 m beyond the scene's radius, at 1.4 m.
+     * 30° from -60° to +60° around the front (+z), the first straight in front, 2.2 m beyond the scene's radius, at 1.4 m.
      * LEDs seen from two views at least 10° apart are LOCATED (a few mm of noise), from one view
      * ONE_VIEW, from none UNSEEN (estimated: hollow in the views). Metres, origin at the centroid.
      */
@@ -53,7 +53,7 @@ object DemoScene3D {
         val random = Random(seed)
         val c = layout.centroid
         val radiusCm = layout.positions.maxOf { (it - c).norm }
-        val eyes = listOf(-60.0, -30.0, 0.0, 30.0, 60.0).map { az ->
+        val eyes = listOf(0.0, -30.0, 30.0, -60.0, 60.0).map { az ->
             val a = Math.toRadians(az)
             val d = radiusCm + 220.0
             Vec3(c.x + d * kotlin.math.sin(a), 140.0, c.z + d * cos(a))
