@@ -1,8 +1,10 @@
 package de.soerface.ledstrip.calibration
 
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** A translation between two frames, in pixels, and how well the frames matched (NCC, -1..1). */
@@ -27,8 +29,14 @@ object Registration {
     /**
      * Returns the shift (dx, dy) such that `moving(x + dx, y + dy) ≈ reference(x, y)`, i.e.
      * `moving.shifted(dx, dy)` is aligned with [reference]. Searches up to [maxShift] pixels.
+     *
+     * [prior]: where the shift is expected (e.g. the previous frame's). If the frames match
+     * nearly as well there ([AMBIGUITY] in NCC) as at the global best, the best match near the
+     * prior wins. Without background texture (a dark room) the LEDs are the only content, and a
+     * pattern of LEDs along a strip also matches itself shifted by an LED spacing or two: such a
+     * far, barely better match must not count as motion.
      */
-    fun estimate(reference: GrayImage, moving: GrayImage, maxShift: Int): Shift {
+    fun estimate(reference: GrayImage, moving: GrayImage, maxShift: Int, prior: Shift? = null): Shift {
         require(reference.width == moving.width && reference.height == moving.height)
         // pyramid: level 0 = lightly blurred full resolution
         val levels = ArrayList<Pair<GrayImage, GrayImage>>()
@@ -66,10 +74,49 @@ object Registration {
             }
         }
         val (ref, mov) = levels[0]
-        val c = ncc(ref, mov, bx, by)
-        val fx = parabola(ncc(ref, mov, bx - 1, by), c, ncc(ref, mov, bx + 1, by))
-        val fy = parabola(ncc(ref, mov, bx, by - 1), c, ncc(ref, mov, bx, by + 1))
-        return Shift(bx + fx, by + fy, c)
+        val global = subPixel(ref, mov, bx, by)
+        if (prior == null) return global
+        val px = prior.dx.roundToInt().coerceIn(-maxShift, maxShift)
+        val py = prior.dy.roundToInt().coerceIn(-maxShift, maxShift)
+        if (abs(px - bx) <= 1 && abs(py - by) <= 1) return global
+        val (lx, ly) = climb(ref, mov, px, py, LOCAL_STEPS)
+        if (abs(lx - bx) <= 1 && abs(ly - by) <= 1) return global
+        val local = subPixel(ref, mov, lx, ly)
+        return if (local.score >= global.score - AMBIGUITY) local else global
+    }
+
+    /** Integer shift (x, y) refined by a parabola fit; the score is the NCC at (x, y). */
+    private fun subPixel(ref: GrayImage, mov: GrayImage, x: Int, y: Int): Shift {
+        val c = ncc(ref, mov, x, y)
+        val fx = parabola(ncc(ref, mov, x - 1, y), c, ncc(ref, mov, x + 1, y))
+        val fy = parabola(ncc(ref, mov, x, y - 1), c, ncc(ref, mov, x, y + 1))
+        return Shift(x + fx, y + fy, c)
+    }
+
+    /** Hill-climbs the NCC from (x, y) over 3x3 neighbourhoods, at most [steps] moves. */
+    private fun climb(ref: GrayImage, mov: GrayImage, x0: Int, y0: Int, steps: Int): Pair<Int, Int> {
+        var x = x0
+        var y = y0
+        var cur = ncc(ref, mov, x, y)
+        repeat(steps) {
+            var bx = x
+            var by = y
+            var best = cur
+            for (dy in -1..1) for (dx in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                val s = ncc(ref, mov, x + dx, y + dy)
+                if (s > best) {
+                    best = s
+                    bx = x + dx
+                    by = y + dy
+                }
+            }
+            if (bx == x && by == y) return x to y
+            x = bx
+            y = by
+            cur = best
+        }
+        return x to y
     }
 
     private fun parabola(l: Float, c: Float, r: Float): Float {
@@ -114,6 +161,10 @@ object Registration {
         if (va <= 1e-9 || vb <= 1e-9) return 0f
         return (cov / sqrt(va * vb)).toFloat()
     }
+
+    /** A match near the prior at most this much (NCC) worse than the global best wins. */
+    const val AMBIGUITY = 0.05f
+    private const val LOCAL_STEPS = 6
 }
 
 /**
@@ -138,7 +189,8 @@ class StabilityMeter(private val maxShift: Int = 24, private val minScore: Float
         if (prev == null || prev.width != small.width || prev.height != small.height) return speed
         val dt = (timestampNanos - prevTime) / 1e9f
         if (dt <= 0f || dt > 0.5f) return speed
-        val s = Registration.estimate(prev, small, max(2, (maxShift / factor).toInt()))
+        // prior zero: on a dark frame of LEDs only, a far match that is barely better is no motion
+        val s = Registration.estimate(prev, small, max(2, (maxShift / factor).toInt()), Shift.ZERO)
         if (s.score < minScore) return speed
         val v = s.magnitude * factor / dt
         speed += (v - speed) * min(1f, dt / 0.12f)
