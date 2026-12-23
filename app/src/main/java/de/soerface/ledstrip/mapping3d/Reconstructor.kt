@@ -432,7 +432,8 @@ class Reconstructor(
             val wb = shared.map { lev.tMul(ray(v, it)) }
             val rp = Geometry3D.relativePose(shared, wa, wb, { i, x, theta, c ->
                 max(reprojectionError(u, i, u.c + x, u.r, u.c), reprojectionError(v, i, u.c + x, lev * Mat3.rotY(theta), u.c + c))
-            }, config.inlierPx) ?: continue
+            }, config.inlierPx)
+            if (rp == null) continue
             if (rp.inliers.size < config.minInliers || rp.inliers.size < config.minInlierFraction * shared.size || rp.medianParallax < minPar) continue
             val dists = rp.points.keys.filter { it + 1 in rp.points }.map { (rp.points.getValue(it) - rp.points.getValue(it + 1)).norm }.sorted()
             if (dists.size < 3) continue

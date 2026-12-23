@@ -83,42 +83,82 @@ internal object Geometry3D {
         inlierPx: Double,
     ): RelativePose? {
         if (ids.size < 6) return null
+        fun cost(t: Double, use: List<Int>): Pair<Double, Vec3> {
+            val r = Mat3.rotY(-t)
+            val m = DoubleArray(9)
+            for (k in use) {
+                val v = wa[k] cross (r * vb[k])
+                m[0] += v.x * v.x; m[1] += v.x * v.y; m[2] += v.x * v.z
+                m[4] += v.y * v.y; m[5] += v.y * v.z; m[8] += v.z * v.z
+            }
+            m[3] = m[1]; m[6] = m[2]; m[7] = m[5]
+            return smallestEigen(m)
+        }
+        // coarse grid over the yaw; a small, distant object has broad false minima (forward
+        // motion), so every local minimum is refined and the one with the most inliers wins
+        val all = ids.indices.toList()
+        val grid = DoubleArray(180) { cost(it * 2 * PI / 180, all).first }
+        val minima = (0 until 180).filter { s -> grid[s] <= grid[(s + 179) % 180] && grid[s] <= grid[(s + 1) % 180] }
+            .sortedBy { grid[it] }.take(6)
+        var best: Pair<RelativePose, Double>? = null
+        for (s in minima) {
+            val cand = refineRelative(ids, wa, vb, project, inlierPx, s * 2 * PI / 180, ::cost) ?: continue
+            val b = best
+            if (b == null || cand.first.inliers.size > b.first.inliers.size ||
+                (cand.first.inliers.size == b.first.inliers.size && cand.second < b.second)
+            ) best = cand
+        }
+        return best?.first
+    }
+
+    /** Refines a relative pose from the yaw [theta0]; returns it with its summed inlier reprojection error. */
+    private fun refineRelative(
+        ids: List<Int>,
+        wa: List<Vec3>,
+        vb: List<Vec3>,
+        project: (Int, Vec3, Double, Vec3) -> Double,
+        inlierPx: Double,
+        theta0: Double,
+        cost: (Double, List<Int>) -> Pair<Double, Vec3>,
+    ): Pair<RelativePose, Double>? {
         var use = ids.indices.toList()
-        var theta = 0.0
+        var theta = theta0
         var center = Vec3.ZERO
+        var errSum = 0.0
+        fun oriented(t: Double, c: Vec3): Vec3 =
+            listOf(c, -c).maxBy { cc -> use.count { k -> positiveDepths(wa[k], Mat3.rotY(-t) * vb[k], cc) } }
+        // summed reprojection error (robust, capped at 3 × inlierPx) of the triangulated points
+        fun reprojection(t: Double, c: Vec3): Double = use.sumOf { k ->
+            val x = triangulate(listOf(Vec3.ZERO, c), listOf(wa[k], (Mat3.rotY(-t) * vb[k]).normalized()))
+            if (x == null) 3 * inlierPx else minOf(3 * inlierPx, project(ids[k], x, t, c))
+        }
         repeat(3) { pass ->
-            fun cost(t: Double): Pair<Double, Vec3> {
-                val r = Mat3.rotY(-t)
-                val m = DoubleArray(9)
-                for (k in use) {
-                    val v = wa[k] cross (r * vb[k])
-                    m[0] += v.x * v.x; m[1] += v.x * v.y; m[2] += v.x * v.z
-                    m[4] += v.y * v.y; m[5] += v.y * v.z; m[8] += v.z * v.z
-                }
-                m[3] = m[1]; m[6] = m[2]; m[7] = m[5]
-                return smallestEigen(m)
-            }
-            if (pass == 0) {
-                var best = Double.MAX_VALUE
-                for (s in 0 until 180) {
-                    val t = s * 2 * PI / 180
-                    val c = cost(t).first
-                    if (c < best) { best = c; theta = t }
-                }
-            }
             var best = Double.MAX_VALUE
             val from = theta
             for (s in -60..60) {
                 val t = from + s * Math.toRadians(if (pass == 0) 2.0 / 60 else 0.5 / 60)
-                val (c, v) = cost(t)
+                val (c, v) = cost(t, use)
                 if (c < best) { best = c; theta = t; center = v }
             }
-            // sign of C by cheirality, then reprojection inliers
-            val sign = listOf(center, -center).maxBy { c -> use.count { k -> positiveDepths(wa[k], Mat3.rotY(-theta) * vb[k], c) } }
-            center = sign
+            center = oriented(theta, center)
+            // the algebraic cost is flat along the rotation/translation ambiguity of a compact
+            // object: settle the yaw by the reprojection error around its minimum
+            if (pass > 0) {
+                var bestErr = reprojection(theta, center)
+                val from2 = theta
+                for (s in -20..20) {
+                    val t = from2 + s * Math.toRadians(0.1)
+                    val c = oriented(t, cost(t, use).second)
+                    val e = reprojection(t, c)
+                    if (e < bestErr) { bestErr = e; theta = t; center = c }
+                }
+            }
+            errSum = 0.0
             val inl = ids.indices.filter { k ->
                 val x = triangulate(listOf(Vec3.ZERO, center), listOf(wa[k], (Mat3.rotY(-theta) * vb[k]).normalized())) ?: return@filter false
-                positiveDepths(wa[k], Mat3.rotY(-theta) * vb[k], center) && project(ids[k], x, theta, center) < inlierPx
+                if (!positiveDepths(wa[k], Mat3.rotY(-theta) * vb[k], center)) return@filter false
+                val e = project(ids[k], x, theta, center)
+                if (e < inlierPx) { errSum += e; true } else false
             }
             if (inl.size < 6) return null
             use = inl
@@ -133,7 +173,7 @@ internal object Geometry3D {
         }
         parallaxes.sort()
         val med = if (parallaxes.isEmpty()) 0.0 else parallaxes[parallaxes.size / 2]
-        return RelativePose(theta, center, use.map { ids[it] }, points, med)
+        return RelativePose(theta, center, use.map { ids[it] }, points, med) to errSum
     }
 
     private fun positiveDepths(da: Vec3, db: Vec3, c: Vec3): Boolean {
