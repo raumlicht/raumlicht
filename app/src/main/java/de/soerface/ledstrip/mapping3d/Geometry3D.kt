@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
@@ -212,6 +213,58 @@ internal object Geometry3D {
         val t = leastSquares(rows2, rhs2, 3) ?: return null
         val center = -(ry.tMul(Vec3(t[0], t[1], t[2])))
         return theta to center
+    }
+
+    class YawSimilarity(val yaw: Double, val scale: Double, val translation: Vec3, val inliers: Int, val rms: Double) {
+        fun apply(a: Vec3): Vec3 = Mat3.rotY(yaw) * a * scale + translation
+    }
+
+    /**
+     * Gravity-aligned similarity b ≈ s Ry(yaw) a + t between two y-up point sets (closed form),
+     * refitted on the pairs closer than max([tolerance], 2.5 × median residual), then
+     * [tolerance]. Null if fewer than 3 pairs.
+     */
+    fun yawSimilarity(a: List<Vec3>, b: List<Vec3>, tolerance: Double): YawSimilarity? {
+        if (a.size < 3) return null
+        fun fit(use: List<Int>): YawSimilarity? {
+            if (use.size < 3) return null
+            val ma = use.fold(Vec3.ZERO) { acc, k -> acc + a[k] } / use.size.toDouble()
+            val mb = use.fold(Vec3.ZERO) { acc, k -> acc + b[k] } / use.size.toDouble()
+            var dot = 0.0
+            var cross = 0.0
+            var norm = 0.0
+            for (k in use) {
+                val p = a[k] - ma
+                val q = b[k] - mb
+                dot += q.x * p.x + q.z * p.z
+                cross += q.x * p.z - q.z * p.x
+                norm += p dot p
+            }
+            if (norm < 1e-12) return null
+            val yaw = atan2(cross, dot)
+            val r = Mat3.rotY(yaw)
+            var proj = 0.0
+            for (k in use) proj += (b[k] - mb) dot (r * (a[k] - ma))
+            val scale = proj / norm
+            val t = mb - r * ma * scale
+            val res = use.map { k -> (r * a[k] * scale + t - b[k]).norm }
+            return YawSimilarity(yaw, scale, t, use.size, rms(res))
+        }
+        var use = a.indices.toList()
+        var best: YawSimilarity? = null
+        for (round in 0 until 4) {
+            val f = fit(use) ?: return best
+            val res = a.indices.map { (f.apply(a[it]) - b[it]).norm }
+            val med = res.sorted()[res.size / 2]
+            val tol = if (round < 2) max(tolerance, 2.5 * med) else tolerance
+            val next = a.indices.filter { res[it] < tol }
+            best = f
+            if (next == use) break
+            use = next
+        }
+        val f = fit(use) ?: return null
+        val inl = a.indices.count { (f.apply(a[it]) - b[it]).norm < tolerance }
+        return YawSimilarity(f.yaw, f.scale, f.translation, inl, f.rms)
     }
 
     fun rms(values: List<Double>): Double = if (values.isEmpty()) 0.0 else sqrt(values.sumOf { it * it } / values.size)

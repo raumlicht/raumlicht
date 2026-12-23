@@ -1,5 +1,6 @@
 package de.soerface.ledstrip.mapping3d
 
+import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -11,22 +12,36 @@ data class ReconstructionConfig(
     /** Shared detections two views need to start the reconstruction. */
     val minSharedToInit: Int = 12,
     /** Median triangulation angle (degrees) the first pair needs. */
-    val minInitParallaxDegrees: Double = 4.0,
-    /** Known (triangulated) LEDs a view must see to be linked ("can link" check). */
-    val minKnownToLink: Int = 12,
+    val minInitParallaxDegrees: Double = 8.0,
+    /** Known (triangulated) LEDs a view must see to be linked by PnP. */
+    val minKnownToLink: Int = 7,
     /** PnP inliers a view needs, absolute and as a fraction of the known LEDs it sees. */
-    val minInliers: Int = 8,
+    val minInliers: Int = 6,
+    /** The PnP inliers must span at least this many LED spacings (not a short, straight piece). */
+    val minLinkExtentSpacings: Double = 5.0,
+    /** Shared detections with a single linked view to link by the relative pose to it. */
+    val minSharedToLinkRelative: Int = 10,
+    /** Triangulated LEDs a pending cluster must share with the model to be merged. */
+    val minSharedToMerge: Int = 6,
     val minInlierFraction: Double = 0.6,
     /** Reprojection error (px) below which a detection counts as an inlier when linking. */
     val inlierPx: Double = 6.0,
-    /** After bundle adjustment, detections further off than this (px) are dropped as outliers. */
+    /** After bundle adjustment, detections further off than this (px, and [outlierSigmas]) are dropped as outliers. */
     val outlierPx: Double = 6.0,
     /** Minimum angle between rays (degrees) to triangulate an LED. */
     val minTriangulationDegrees: Double = 2.0,
-    /** LOCATED: at least this angle (degrees) between its rays ... */
-    val locatedAngleDegrees: Double = 10.0,
-    /** ... and an RMS reprojection error below this (px). */
-    val locatedMaxErrorPx: Double = 2.5,
+    /**
+     * LOCATED: in at least two linked views, consistent, and its estimated position uncertainty
+     * (1 σ along the worst direction, from the rays and each view's residual scale) is at most
+     * this, in cm. Replaces round 1's hard "≥ 10° and RMS < 2.5 px" (docs/3d-mapping.md).
+     */
+    val locatedMaxUncertaintyCm: Double = 2.0,
+    /** A detection further off than this many residual σ of its view (and [outlierPx]) is an outlier. */
+    val outlierSigmas: Double = 4.0,
+    /** Per-view residual scale (px per axis) is at least this (perfect detections do not exist). */
+    val minResidualSigmaPx: Double = 0.5,
+    /** Below this ray angle (degrees) an imprecise LED is reported as "needs a wider angle". */
+    val wideAngleDegrees: Double = 15.0,
     /** Unseen LEDs at the strip ends are extrapolated at most this many spacings, then held. */
     val maxExtrapolated: Int = 3,
     val bundle: BundleConfig = BundleConfig(),
@@ -44,6 +59,31 @@ enum class LinkProblem {
     NO_CONSISTENT_POSE,
 }
 
+/** Why an LED is not (yet) [LedStatus.LOCATED]. */
+@Serializable
+enum class LedIssue {
+    /** Located. */
+    NONE,
+
+    /** In no view at all. */
+    NOT_SEEN,
+
+    /** Only in views that are not connected to the model yet. */
+    ONLY_IN_UNLINKED_VIEW,
+
+    /** In one connected view: its depth is unknown. */
+    NEEDS_SECOND_VIEW,
+
+    /** In two or more views, but from too similar directions to fix the depth. */
+    NEEDS_WIDER_ANGLE,
+
+    /** Its detections in different views do not agree (reflection, overlap, a wrong decode). */
+    INCONSISTENT,
+
+    /** Wide enough angle, but its detections are too noisy (blur, far away) for the target accuracy. */
+    IMPRECISE,
+}
+
 data class LedState(
     val index: Int,
     val status: LedStatus,
@@ -51,6 +91,17 @@ data class LedState(
     val views: Int,
     /** Detected in a view that is still pending. */
     val seenInPendingView: Boolean,
+    /** Largest angle between its rays from the linked views, degrees (0 with fewer than 2). */
+    val rayAngleDegrees: Double = 0.0,
+    /** RMS reprojection error of its detections in the linked views, px (NaN if none). */
+    val reprojectionErrorPx: Double = Double.NaN,
+    /**
+     * Estimated position uncertainty (1 σ along its worst direction), cm, from its rays: the
+     * triangulation geometry, the number of views and each view's residual scale. Infinite with
+     * fewer than two views.
+     */
+    val uncertaintyCm: Double = Double.POSITIVE_INFINITY,
+    val issue: LedIssue = if (status == LedStatus.LOCATED) LedIssue.NONE else LedIssue.NOT_SEEN,
 )
 
 data class StatusCounts(val located: Int, val oneView: Int, val unseen: Int) {
@@ -156,6 +207,8 @@ class Reconstructor(
         var problem: LinkProblem? = null
         var sharedKnown: Int? = null
         var rms: Double? = null
+        /** Robust residual scale of its detections, px per axis. */
+        var sigma: Double = 1.0
 
         fun uses(i: Int) = linked && i in det && i !in outliers
     }
@@ -310,6 +363,11 @@ class Reconstructor(
 
     // --- linking ----------------------------------------------------------------------------
 
+    /**
+     * Links pending views until nothing changes: each by PnP against the triangulated LEDs, else
+     * by its relative pose to any linked view it shares enough LEDs with; then pending views
+     * that overlap each other are reconstructed as a cluster and merged in ([mergeCluster]).
+     */
     private fun linkPending() {
         var progress = true
         while (progress) {
@@ -322,34 +380,159 @@ class Reconstructor(
                     adjust()
                 }
             }
+            if (!progress && clustersEnabled && mergeCluster()) progress = true
         }
     }
 
     private fun tryLink(v: View): Boolean {
         val ids = v.det.keys.filter { known(it) }.sorted()
         v.sharedKnown = ids.size
-        if (ids.size < config.minKnownToLink) {
-            v.problem = LinkProblem.TOO_FEW_SHARED
-            return false
-        }
+        if (ids.size >= config.minKnownToLink && linkByPnP(v, ids)) return true
+        val partners = linkedViews().map { u -> u to v.det.keys.filter { it in u.det && it !in u.outliers }.sorted() }
+            .filter { it.second.size >= config.minSharedToLinkRelative }
+            .sortedByDescending { it.second.size }
+        if (linkByRelativePose(v, partners)) return true
+        v.problem = if (ids.size < config.minKnownToLink && partners.isEmpty()) LinkProblem.TOO_FEW_SHARED else LinkProblem.NO_CONSISTENT_POSE
+        return false
+    }
+
+    /** Gravity-aligned PnP against the triangulated LEDs [ids] that [v] sees. */
+    private fun linkByPnP(v: View, ids: List<Int>): Boolean {
         val lev = v.levelling!!
         val pts = ids.map { points[it]!! }
         val rays = ids.map { lev.tMul(ray(v, it)) }
         val pose = Geometry3D.absolutePose(ids, pts, rays, { k, x, theta, c ->
             reprojectionError(v, ids[k], x, lev * Mat3.rotY(theta), c)
         }, config.inlierPx)
-        if (pose == null || pose.inliers.size < config.minInliers || pose.inliers.size < config.minInlierFraction * ids.size) {
-            v.problem = LinkProblem.NO_CONSISTENT_POSE
+        val inl = pose?.inliers?.map { ids[it] }.orEmpty()
+        if (pose == null || inl.size < config.minInliers || inl.size < config.minInlierFraction * ids.size || extent(inl.map { points[it]!! }) < config.minLinkExtentSpacings * spacingM) {
             return false
         }
         v.r = lev * Mat3.rotY(pose.theta)
         v.c = pose.center
-        val inl = pose.inliers.map { ids[it] }.toSet()
+        val inSet = inl.toSet()
         v.outliers.clear()
-        for (i in ids) if (i !in inl) v.outliers += i
+        for (i in ids) if (i !in inSet) v.outliers += i
         v.linked = true
         v.problem = null
         return true
+    }
+
+    /**
+     * Links [v] through any single linked view it shares enough detections with, even if those
+     * LEDs are only one-view so far: the gravity-aligned relative pose (as for the first pair),
+     * the baseline's length from the strip spacing of the triangulated shared LEDs. Checked
+     * against the triangulated LEDs [v] sees, if any.
+     */
+    private fun linkByRelativePose(v: View, candidates: List<Pair<View, List<Int>>>): Boolean {
+        val lev = v.levelling ?: return false
+        val minPar = Math.toRadians(config.minInitParallaxDegrees)
+        for ((u, shared) in candidates.take(3)) {
+            val wa = shared.map { u.r.tMul(ray(u, it)) }
+            val wb = shared.map { lev.tMul(ray(v, it)) }
+            val rp = Geometry3D.relativePose(shared, wa, wb, { i, x, theta, c ->
+                max(reprojectionError(u, i, u.c + x, u.r, u.c), reprojectionError(v, i, u.c + x, lev * Mat3.rotY(theta), u.c + c))
+            }, config.inlierPx) ?: continue
+            if (rp.inliers.size < config.minInliers || rp.inliers.size < config.minInlierFraction * shared.size || rp.medianParallax < minPar) continue
+            val dists = rp.points.keys.filter { it + 1 in rp.points }.map { (rp.points.getValue(it) - rp.points.getValue(it + 1)).norm }.sorted()
+            if (dists.size < 3) continue
+            val scale = spacingM / dists[dists.size / 2]
+            val r = lev * Mat3.rotY(rp.theta)
+            val c = u.c + rp.center * scale
+            // must agree with what is already triangulated
+            val known = v.det.keys.filter { known(it) }
+            if (known.size >= 3) {
+                val errs = known.map { reprojectionError(v, it, points[it]!!, r, c) }.sorted()
+                if (errs[errs.size / 2] > config.inlierPx) continue
+            }
+            v.r = r
+            v.c = c
+            val inSet = rp.inliers.toSet()
+            v.outliers.clear()
+            for (i in shared) if (i !in inSet) v.outliers += i
+            v.linked = true
+            v.problem = null
+            return true
+        }
+        return false
+    }
+
+    /** Largest distance between any two of [pts]. */
+    private fun extent(pts: List<Vec3>): Double {
+        var best = 0.0
+        for (a in pts.indices) for (b in a + 1 until pts.size) best = max(best, (pts[a] - pts[b]).norm)
+        return best
+    }
+
+    // --- pending clusters -------------------------------------------------------------------
+
+    /** Sub-reconstructions don't look for clusters themselves. */
+    private var clustersEnabled = true
+
+    /** Pending views and model state of the last cluster attempt (it is not repeated unchanged). */
+    private var clusterKey: Any? = null
+
+    /**
+     * Pending views that overlap each other but not the model are reconstructed on their own
+     * (a sub-model with its own first pair). As soon as it shares enough triangulated LEDs with
+     * the model, it is merged by a gravity-aligned similarity (yaw, translation and a scale
+     * that the strip spacing already fixes in both, so it is nearly rigid) and its views are
+     * linked. If the sub-model has more views than the model itself (a weak first pair, e.g.
+     * from two views at almost the same spot), the reconstruction starts over from the
+     * sub-model's views and keeps whichever links more views.
+     */
+    private fun mergeCluster(): Boolean {
+        val pend = views.filter { !it.linked && it.levelling != null }
+        if (pend.size < 2) return false
+        val key = pend.map { it.obs.id } to linkedViews().map { it.obs.id }
+        if (key == clusterKey) return false
+        clusterKey = key
+        val sub = Reconstructor(ledCount, spacingM, config).also { it.clustersEnabled = false }
+        for (v in pend) sub.addView(v.obs)
+        if (!sub.initialized) return false
+        val subLinked = sub.views.filter { it.linked }
+        if (subLinked.size < 2) return false
+        val shared = (0 until ledCount).filter { known(it) && sub.known(it) }
+        if (shared.size >= config.minSharedToMerge) {
+            val t = Geometry3D.yawSimilarity(shared.map { sub.points[it]!! }, shared.map { points[it]!! }, max(3 * spacingM, 0.03))
+            if (t != null && t.inliers >= config.minSharedToMerge && t.inliers >= config.minInlierFraction * shared.size && abs(t.scale - 1) < 0.2) {
+                val ry = Mat3.rotY(t.yaw)
+                for (sv in subLinked) {
+                    val v = views.first { it.obs.id == sv.obs.id }
+                    v.r = sv.r * ry.transposed()
+                    v.c = ry * sv.c * t.scale + t.translation
+                    v.outliers.clear()
+                    v.outliers += sv.outliers
+                    v.linked = true
+                    v.problem = null
+                }
+                placePoints()
+                adjust()
+                return true
+            }
+        }
+        if (subLinked.size > linkedViews().size) {
+            // start over from the cluster's views first; keep it if it links more
+            val order = subLinked.map { it.obs } + views.map { it.obs }.filter { o -> subLinked.none { it.obs.id == o.id } }
+            val alt = Reconstructor(ledCount, spacingM, config).also { it.clustersEnabled = false }
+            for (o in order) alt.addView(o)
+            if (alt.views.count { it.linked } > linkedViews().size) {
+                adopt(alt, views.map { it.obs.id })
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Takes over [other]'s state, keeping the view order [order]. */
+    private fun adopt(other: Reconstructor, order: List<Int>) {
+        views.clear()
+        views += order.map { id -> other.views.first { it.obs.id == id } }
+        for (i in 0 until ledCount) { points[i] = other.points[i]; triangulated[i] = other.triangulated[i] }
+        initialized = other.initialized
+        refHeading = other.refHeading
+        reference = other.reference?.let { r -> views.first { it.obs.id == r.obs.id } }
+        focal = other.focal
     }
 
     /** Triangulates LEDs seen in two or more linked views, puts one-view LEDs on their ray. */
@@ -412,14 +595,11 @@ class Reconstructor(
             if (n == 0) { points[i] = null; triangulated[i] = false }
             if (n < 2) triangulated[i] = false
         }
-        for (v in linkedViews()) {
-            val errs = v.det.keys.filter { v.uses(it) && points[it] != null }.map { reprojectionError(v, it, points[it]!!) }
-            v.rms = Geometry3D.rms(errs)
-        }
+        updateResidualScales()
         lastBundleMillis += (System.nanoTime() - t0) / 1e6
     }
 
-    /** One bundle adjustment; returns the number of new outlier detections. */
+    /** One bundle adjustment; returns how many detections changed their outlier state. */
     private fun runBundle(iterations: Int): Int {
         val linked = linkedViews()
         val ref = reference ?: return 0
@@ -441,14 +621,46 @@ class Reconstructor(
         focal = res.focal
         for ((k, v) in linked.withIndex()) { v.r = cams[k].r; v.c = cams[k].c }
         for ((k, i) in leds.withIndex()) points[i] = pts[k]
-        // outliers: far off, or behind the camera
-        var added = 0
-        for (v in linked) for (i in v.det.keys) {
-            if (!v.uses(i)) continue
-            val x = points[i] ?: continue
-            if (reprojectionError(v, i, x) > config.outlierPx) { v.outliers += i; added++ }
+        // outliers: far off for their view's residual scale (or behind the camera); decided
+        // afresh every round, so a detection that fits after the adjustment counts again
+        updateResidualScales()
+        var changed = 0
+        for (v in linked) {
+            val limit = max(config.outlierPx, config.outlierSigmas * v.sigma)
+            for (i in v.det.keys) {
+                val x = points[i] ?: continue
+                val out = reprojectionError(v, i, x) > limit
+                if (out != (i in v.outliers)) {
+                    if (out) v.outliers += i else v.outliers -= i
+                    changed++
+                }
+            }
         }
-        return added
+        return changed
+    }
+
+    /**
+     * Each linked view's robust residual scale (px per axis): the median reprojection error of
+     * its detections of LEDs in ≥ 2 views / 1.1774 (median of a 2D gaussian error), corrected
+     * for the degrees of freedom the fit absorbed, at least
+     * [ReconstructionConfig.minResidualSigmaPx]. A slightly blurred view gets a larger scale, so
+     * its detections count with less weight instead of not at all.
+     */
+    private fun updateResidualScales() {
+        val linked = linkedViews()
+        val n = IntArray(ledCount) { i -> if (points[i] == null) 0 else linked.count { it.uses(i) } }
+        // degrees of freedom: each LED in k ≥ 2 views has 2k coordinates and 3 parameters
+        var coords = 0
+        var params = 4 * linked.size
+        for (k in n) if (k >= 2) { coords += 2 * k; params += 3 }
+        val dofFactor = if (coords > params) sqrt(coords.toDouble() / (coords - params)).coerceIn(1.0, 1.5) else 1.5
+        for (v in linked) {
+            val used = v.det.keys.filter { v.uses(it) && points[it] != null }
+            v.rms = Geometry3D.rms(used.map { reprojectionError(v, it, points[it]!!) })
+            val errs = used.filter { n[it] >= 2 }.map { reprojectionError(v, it, points[it]!!) }.sorted()
+            v.sigma = if (errs.size < 3) max(config.minResidualSigmaPx, 1.0)
+            else max(config.minResidualSigmaPx, errs[errs.size / 2] / MEDIAN_2D * dofFactor)
+        }
     }
 
     // --- status and result ------------------------------------------------------------------
@@ -456,19 +668,73 @@ class Reconstructor(
     private fun ledStates(): List<LedState> {
         val linked = linkedViews()
         val pending = views.filter { !it.linked }
-        val minAngle = Math.toRadians(config.locatedAngleDegrees)
-        return (0 until ledCount).map { i ->
-            val obs = linked.filter { it.uses(i) }
-            val inPending = pending.any { i in it.det }
-            val status = when {
-                obs.isEmpty() || points[i] == null -> if (inPending) LedStatus.ONE_VIEW else LedStatus.UNSEEN
-                obs.size >= 2 && triangulated[i] &&
-                    Geometry3D.parallax(points[i]!!, obs.map { it.c }) >= minAngle &&
-                    Geometry3D.rms(obs.map { reprojectionError(it, i, points[i]!!) }) < config.locatedMaxErrorPx -> LedStatus.LOCATED
-                else -> LedStatus.ONE_VIEW
+        return (0 until ledCount).map { i -> ledState(i, linked, pending.any { i in it.det }) }
+    }
+
+    private fun ledState(i: Int, linked: List<View>, inPending: Boolean): LedState {
+        val x = points[i]
+        val obs = linked.filter { it.uses(i) }
+        val dropped = linked.any { i in it.det && i in it.outliers }
+        if (obs.isEmpty() || x == null) {
+            val issue = when {
+                inPending -> LedIssue.ONLY_IN_UNLINKED_VIEW
+                dropped -> LedIssue.INCONSISTENT
+                else -> LedIssue.NOT_SEEN
             }
-            LedState(i, status, obs.size, inPending)
+            return LedState(i, if (inPending || dropped) LedStatus.ONE_VIEW else LedStatus.UNSEEN, 0, inPending, issue = issue)
         }
+        val rmsPx = Geometry3D.rms(obs.map { reprojectionError(it, i, x) })
+        val angle = Math.toDegrees(Geometry3D.parallax(x, obs.map { it.c }))
+        if (obs.size < 2) {
+            return LedState(i, LedStatus.ONE_VIEW, 1, inPending, 0.0, rmsPx, Double.POSITIVE_INFINITY,
+                if (dropped) LedIssue.INCONSISTENT else LedIssue.NEEDS_SECOND_VIEW)
+        }
+        if (!triangulated[i]) {
+            return LedState(i, LedStatus.ONE_VIEW, obs.size, inPending, angle, rmsPx, Double.POSITIVE_INFINITY, LedIssue.NEEDS_WIDER_ANGLE)
+        }
+        val (unc, chi) = uncertainty(i, x, obs)
+        val consistent = chi <= INCONSISTENT_CHI2
+        val located = consistent && unc <= config.locatedMaxUncertaintyCm
+        val issue = when {
+            located -> LedIssue.NONE
+            !consistent -> LedIssue.INCONSISTENT
+            angle < config.wideAngleDegrees -> LedIssue.NEEDS_WIDER_ANGLE
+            else -> LedIssue.IMPRECISE
+        }
+        return LedState(i, if (located) LedStatus.LOCATED else LedStatus.ONE_VIEW, obs.size, inPending, angle, rmsPx, unc, issue)
+    }
+
+    /**
+     * Position uncertainty of LED [i] at [x] from its rays (cm, 1 σ along the worst direction)
+     * and its normalized residual χ² (≈ 1 if its detections agree as well as the views' residual
+     * scales predict). Each view constrains the point perpendicular to its ray with
+     * σ = distance × σ_view / f; the information matrices add up, the covariance is the
+     * inverse, inflated by χ² if that is above 1.
+     */
+    private fun uncertainty(i: Int, x: Vec3, obs: List<View>): Pair<Double, Double> {
+        val info = DoubleArray(9)
+        var chi = 0.0
+        for (v in obs) {
+            val toX = x - v.c
+            val dist = toX.norm
+            val d = toX / dist
+            val f = v.obs.intrinsics.fx * focal
+            val sp = dist * v.sigma / f
+            val w = 1 / (sp * sp)
+            for (a in 0..2) for (b in 0..2) info[a * 3 + b] += w * ((if (a == b) 1.0 else 0.0) - d[a] * d[b])
+            val e = reprojectionError(v, i, x) / v.sigma
+            chi += e * e
+        }
+        val chiN = chi / max(1, 2 * obs.size - 3)
+        for (a in 0..2) info[a * 4] += 1e-2 // σ 10 m: keeps it invertible
+        val cov = DoubleArray(9)
+        for (c in 0..2) {
+            val col = DoubleArray(3).also { it[c] = 1.0 }
+            if (!choleskySolve(info.copyOf(), col, 3)) return Double.POSITIVE_INFINITY to chiN
+            for (r in 0..2) cov[r * 3 + c] = col[r]
+        }
+        val maxEig = -smallestEigen(DoubleArray(9) { -cov[it] }).first
+        return 100 * sqrt(max(0.0, maxEig) * max(1.0, chiN)) to chiN
     }
 
     private fun viewInfos() = views.map { v ->
@@ -505,26 +771,20 @@ class Reconstructor(
         val locatedPts = (0 until ledCount).filter { states[it].status == LedStatus.LOCATED }.mapNotNull { pos[it] }
         val anchor = locatedPts.ifEmpty { pos.filterNotNull() }
         val origin = if (anchor.isEmpty()) Vec3.ZERO else anchor.fold(Vec3.ZERO) { a, b -> a + b } / anchor.size.toDouble()
-        val minAngle = Math.toRadians(config.locatedAngleDegrees)
         val leds = (0 until ledCount).map { i ->
             val p = (pos[i] ?: Vec3.ZERO) - origin
             val st = states[i]
             val err = when {
                 !measured[i] -> spacingM * 100 * (1 + distanceToMeasured(measured, i))
-                st.status == LedStatus.LOCATED -> {
-                    val obs = linked.filter { it.uses(i) }
-                    val x = points[i]!!
-                    val depth = obs.map { (it.r * (x - it.c)).z }.average()
-                    val f = obs.first().obs.intrinsics.fx * focal
-                    val px = max(0.5, Geometry3D.rms(obs.map { reprojectionError(it, i, x) }))
-                    val angle = max(minAngle, Geometry3D.parallax(x, obs.map { it.c }))
-                    100 * depth * px / f * sqrt(1 + 1 / (sin(angle) * sin(angle))) / sqrt(obs.size / 2.0)
-                }
+                st.uncertaintyCm.isFinite() && st.status == LedStatus.LOCATED -> st.uncertaintyCm
                 // depth along the ray comes from the strip prior: good next to located LEDs, poor
                 // for chains far from any (they can tilt along the line of sight)
                 else -> spacingM * 100 * min(1.5 + distanceToLocated(states, i), 30.0)
             }
-            MappedLed3D(i, p.x, p.y, p.z, st.status, st.views, err, !measured[i])
+            MappedLed3D(
+                i, p.x, p.y, p.z, st.status, st.views, err, !measured[i],
+                rayAngleDegrees = st.rayAngleDegrees, reprojectionErrorPx = st.reprojectionErrorPx, issue = st.issue,
+            )
         }
         val pairs = (0 until ledCount - 1).filter { states[it].status == LedStatus.LOCATED && states[it + 1].status == LedStatus.LOCATED }
         val ratio = if (pairs.isEmpty()) Double.NaN else pairs.sumOf { (pos[it]!! - pos[it + 1]!!).norm } / (pairs.size * spacingM)
@@ -591,6 +851,12 @@ class Reconstructor(
     }
 
     companion object {
+        /** Median of |e| for a 2D gaussian error with σ = 1 per axis (√(2 ln 2)). */
+        private const val MEDIAN_2D = 1.1774
+
+        /** Normalized χ² above which an LED's views count as inconsistent. */
+        internal const val INCONSISTENT_CHI2 = 9.0
+
         /** RMS distance from the best-fit plane divided by the extent along the main axis. */
         internal fun planeFit(pts: List<Vec3>): Double {
             if (pts.size < 4) return Double.NaN

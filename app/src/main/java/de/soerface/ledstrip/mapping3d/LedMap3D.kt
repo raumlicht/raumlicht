@@ -71,13 +71,19 @@ data class MappedLed3D(
     /** Linked views the LED was detected in (after outlier removal). */
     val views: Int,
     /**
-     * Rough position error estimate, in cm (a heuristic, not a covariance): located LEDs from
-     * their depth, pixel error and ray angle; one-view and unseen LEDs grow with their distance
+     * Position error estimate, in cm: for located LEDs the uncertainty from their rays (1 σ along
+     * the worst direction); one-view and unseen LEDs a heuristic that grows with their distance
      * (in LEDs) to the nearest located or measured one.
      */
     val errorCm: Double,
     /** True if the position is not measured but interpolated along the strip ([LedStatus.UNSEEN]). */
     val estimated: Boolean,
+    /** Largest angle between its rays from the linked views, degrees. */
+    val rayAngleDegrees: Double = 0.0,
+    /** RMS reprojection error of its detections, px (NaN if it was not measured). */
+    val reprojectionErrorPx: Double = Double.NaN,
+    /** Why it is not located ([LedIssue.NONE] if it is). */
+    val issue: LedIssue = LedIssue.NONE,
 ) {
     val position: Vec3 get() = Vec3(x, y, z)
 }
