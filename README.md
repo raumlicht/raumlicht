@@ -127,6 +127,59 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   prior (LEDs with nearby indices must be near each other relative to the median spacing).
   The every-4th-LED frames then refine each position from its isolated glow (fixes bloom between
   neighbours) and find LEDs the decoding missed; the rest are interpolated along the strip.
+- **Experimental: colour patterns** (switch "Experimental: colour patterns (faster)" on the
+  Frame step and in the 3D walk; off by default). Three code bits per frame, one in each of the
+  LEDs' red, green and blue channels: all on (white), all off, the three primaries (every LED
+  red, green, blue), then ceil(bits / 3) colour frames (3 for 150 LEDs): 8 frames instead of 11,
+  no all-on again. The camera delivers colour frames only then (YUV_420_888 converted to RGB at
+  the analysis resolution, no per-pixel allocations), and exposure is lowered to -2 EV and
+  locked with the white balance. Decoding per pixel: the RGB minus all-off is unmixed with the
+  inverse of the crosstalk matrix (how the camera's R, G, B respond to the LED's red, green,
+  blue, measured from the primaries on the LED pixels) and divided by the unmixed white of
+  all-on there, which cancels white-balance tints and LEDs of slightly different colour; a
+  channel is set above one half, with margin |2 share - 1|; channels the white barely shows are
+  undecided and the pixel does not vote; the neighbour checks are those of the grayscale path.
+  After the last colour frame the runner checks the LED core pixels: if more than 25 % have an
+  undecided channel it adds the 8 grayscale bit frames (16 in all) and those are decoded. A
+  frame exposed while the LEDs switched is also caught by its colours (else it unmixes into
+  wrong channels). Details: "Colour patterns" (undecided pixels, margins, fallback) and
+  "Colour decoding" (mode, frames, crosstalk matrix, minimum channel margins). The simulation
+  renders colour with overlapping filters, green most sensitive, per-LED colour variation and
+  chromatic bloom (`ColorCameraConfig`); `ColorCaptureTest`, through the whole runner:
+
+  | condition | mode | found % (min) | mean err px | max err px | wrong | frames | time s | gray fallback |
+  |---|---|---|---|---|---|---|---|---|
+  | noise 8 | fast gray | 100.0 (100.0) | 0.10 | 0.55 | 0 | 11.0 | 1.8 |  |
+  | noise 8 | colour | 100.0 (100.0) | 0.15 | 0.55 | 0 | 10.0 | 1.7 | 1/4 |
+  | bloom | fast gray | 100.0 (100.0) | 0.18 | 1.00 | 0 | 11.8 | 2.1 |  |
+  | bloom | colour | 100.0 (100.0) | 0.30 | 1.45 | 0 | 12.8 | 2.3 | 2/4 |
+  | bright room | fast gray | 100.0 (100.0) | 0.10 | 0.41 | 0 | 11.0 | 1.8 |  |
+  | bright room | colour | 100.0 (100.0) | 0.18 | 0.56 | 0 | 10.0 | 1.7 | 1/4 |
+  | dark room | fast gray | 100.0 (100.0) | 0.10 | 0.54 | 0 | 11.0 | 1.8 |  |
+  | dark room | colour | 100.0 (100.0) | 0.18 | 1.17 | 0 | 10.0 | 1.7 | 1/4 |
+  | shake + drift | fast gray | 100.0 (100.0) | 0.09 | 0.76 | 0 | 11.0 | 1.8 |  |
+  | shake + drift | colour | 100.0 (100.0) | 0.14 | 0.78 | 0 | 10.0 | 1.7 | 1/4 |
+  | occlusion | fast gray | 100.0 (100.0) | 0.09 | 0.61 | 0 | 11.0 | 1.8 |  |
+  | occlusion | colour | 100.0 (100.0) | 0.13 | 0.62 | 0 | 10.0 | 1.7 | 1/4 |
+  | LED lag 60-250 ms | fast gray | 100.0 (100.0) | 0.13 | 0.59 | 0 | 11.0 | 3.3 |  |
+  | LED lag 60-250 ms | colour | 99.8 (99.3) | 0.18 | 0.98 | 0 | 10.0 | 3.0 | 1/4 |
+  | flickering LEDs | fast gray | 98.7 (98.7) | 0.09 | 0.86 | 0 | 11.0 | 1.8 |  |
+  | flickering LEDs | colour | 98.8 (98.0) | 0.13 | 0.86 | 0 | 10.0 | 1.7 | 1/4 |
+  | warm room light | fast gray | 100.0 (100.0) | 0.12 | 0.68 | 0 | 11.0 | 1.8 |  |
+  | warm room light | colour | 100.0 (100.0) | 0.17 | 1.30 | 0 | 10.0 | 1.7 | 1/4 |
+  | coloured background | fast gray | 100.0 (100.0) | 0.11 | 0.64 | 0 | 11.0 | 1.8 |  |
+  | coloured background | colour | 100.0 (100.0) | 0.15 | 0.61 | 0 | 10.0 | 1.7 | 1/4 |
+  | white balance off | fast gray | 100.0 (100.0) | 0.10 | 0.58 | 0 | 11.0 | 1.8 |  |
+  | white balance off | colour | 100.0 (100.0) | 0.16 | 0.57 | 0 | 10.0 | 1.7 | 1/4 |
+  | LED colours vary 20 % | fast gray | 100.0 (100.0) | 0.10 | 0.62 | 0 | 11.0 | 1.8 |  |
+  | LED colours vary 20 % | colour | 100.0 (100.0) | 0.15 | 0.64 | 0 | 10.0 | 1.7 | 1/4 |
+
+  The fallback is always the dense S-curve (LEDs 3.8 px apart: neighbours' colours blend, about
+  half the LED pixels undecided), once also the blooming freeform layout; there the capture
+  takes 16 frames. Elsewhere colour takes 8 frames (~1.4 s) instead of 11 (~1.8 s), with a
+  slightly larger error (0.15 against 0.10 px). Untested on real phones so far (chroma noise,
+  real LED spectra). The demo renders colour while the switch is on; the 3D demo walk does not
+  (it falls back to the grayscale frames).
 - Result: `LedMap` with normalized x/y per LED, a confidence and an `estimated` flag, stored as
   JSON in the app's files (`ledmaps/<host>.json`), with the reference photo as a small
   grayscale JPEG next to it (`ledmaps/<host>.jpg`).
