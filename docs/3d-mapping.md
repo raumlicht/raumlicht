@@ -501,3 +501,66 @@ include some green LEDs in the picture."
   capped at the number of needy LEDs. The chip row no longer overlaps.
 - Details shows per view how many LEDs lie far from their strip neighbours
   (`misfitIndices`): a clean view has 0; a view with wrong bits has several.
+
+## Several strips (rooms)
+
+A room's strips are one reconstruction over the room-global LED index (the devices one after
+the other, `rooms/RoomAddressing`). Nothing in the reconstruction needs to see all strips at
+once: a view links if it shares enough located LEDs with the model (PnP) or detections with
+one linked view (relative pose), so walking from strip to strip with two of them in the
+picture for a few views chains them into one model.
+
+What changes with several strips (`StripBreaks`, the indices where a strip begins):
+
+- Consecutive indices across a boundary are not neighbours: no spacing or smoothness prior
+  between them in the bundle adjustment, no interpolation or extrapolation across them, no
+  scale from such pairs, no neighbour depth; the crowding and misfit checks don't compare the
+  last LED of one strip with the first of the next.
+- A strip none of whose LEDs is placed yet gets its first depth from its own LED spacing in the
+  view (as the first view of a walk), not from the median depth of the other strips. Without
+  this, a strip 2 m further away started 2 m off and pulled the bundle's focal length to 0.3-0.5
+  (wrong links, then nothing located).
+- The walk's captures wait for the slowest device, as in 2D (`CalibrationConfig.waitForSlowestDevice`).
+- The demo room with two strips walks around a tree and a helix side by side.
+
+`MultiStrip3DTest`: three strips in a row 1.5 m apart (a tree of 100 LEDs, a helix of 60, a
+wavy wall of 60), a realistic walk (`RealisticWalkSim`: focal off by 4 %, unmodelled
+distortion, 1-2 px noise, 65° emission): around each strip, and between neighbours three views
+from further back with both in the picture. No view shows all three strips; the first and the
+last are never in one view.
+
+| strip boundaries | seed | linked views | located | mean err cm | mean err per strip cm | centre distance err A-B / A-C / B-C % | scale |
+|---|---|---|---|---|---|---|---|
+| no | 1 | 24/24 | 154/220 | 2.19 | 0.49 / 0.46 / 0.40 | 0.6 / 1.0 / 1.6 | +1.05% |
+| no | 2 | 11/24 | 47/220 | 6.06 | 2.63 / - / - | 23.5 / - / - | +5.36% |
+| no | 3 | 24/24 | 161/220 | 1.89 | 0.55 / 0.47 / 0.31 | 1.5 / 1.2 / 1.0 | +1.20% |
+| yes | 1 | 24/24 | 157/220 | 1.58 | 0.46 / 0.47 / 0.39 | 0.6 / 1.1 / 1.5 | +1.12% |
+| yes | 2 | 24/24 | 158/220 | 3.55 | 0.47 / 0.48 / 0.51 | 1.0 / 1.8 / 1.8 | +1.72% |
+| yes | 3 | 24/24 | 162/220 | 1.83 | 0.54 / 0.53 / 0.31 | 1.4 / 1.2 / 1.1 | +1.20% |
+
+Each strip on its own is as exact as a single strip (0.3-0.5 cm); over the room the scale error
+of the whole map (1-2 %) dominates, so strips 3 m apart are a few cm off. ("Located" is about
+70 %: the walk only covers the front of the room.)
+
+### Redo one strip
+
+"Redo <strip>" (3D map screen) loads the saved views without that strip's detections
+(`RoomMaps.remapViews`, which also follows reordered, removed and added devices) and continues
+the walk. The other strips keep the old views; new views of the moved strip with a neighbour in
+the picture link it in. Simulated (strip moved by 40 cm; error of its LEDs with the map aligned
+on the other strips only):
+
+| moved | seed | new views | strip err cm | others err cm | complete new walk, strip err cm |
+|---|---|---|---|---|---|
+| wall (end of the row) | 1 | 9 | 3.7 | 1.3 | 4.0 |
+| wall | 2 | 9 | 24.5 | 1.0 | 7.6 |
+| wall | 3 | 9 | 5.0 | 0.9 | 10.5 |
+| helix (the only link between the others) | 1 | 12 | 6.4 | 3.9 | 5.7 |
+| helix | 2 | 12 | 14.1 | 16.3 | 2.4 |
+| helix | 3 | 12 | 10.5 | 1.3 | 8.6 |
+
+Measured this way even a complete walk places the end strip of this row 4-11 cm off (it hangs
+on the small helix, and the map's scale error adds up over 3 m). Redo is about as good when the
+other strips stay connected among themselves; if the moved strip was the only connection
+between the others (the helix here), their old views fall apart into two groups that only the
+new views join again, and a complete new walk is better.

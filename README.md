@@ -33,15 +33,33 @@ and says which one is missing ("Reconnect" tries again).
 - **LED addressing**: the room's LEDs are numbered over its devices in list order (first strip
   0..n-1, then the second ...; `rooms/RoomAddressing`). The map, the 3D map and the painting store
   which devices they were made for, so reordering or removing a device keeps them; a new device
-  (or one whose LED count changed) needs a new calibration of the room.
+  (or one whose LED count changed) is calibrated on its own into the existing map (see below).
 - **Output**: one DDP stream per device (`wled/RoomOutput`), each with its own keep-alive and
   sequence numbers, so an unreachable device does not hold up the others. RGBW strips
   (`/json/info` `leds.rgbw`) get DDP data type 0x1B with 4 bytes per LED: the white channel takes
   min(R, G, B), so white shows on the strip's white LEDs. Matrices are just LEDs.
 - The devices are polled every 4 s while a room is open (status); during a calibration the
   stream check (`live`) covers every device that answered when the room was opened.
-- Calibration of a room with several strips runs over all LEDs at once (phase 2 adds strip
-  boundaries and per-strip recalibration); in the single-strip view calibration is not offered.
+- **Calibration of a room** runs over all LEDs at once: one Gray-code sequence over the room's
+  LED index, all strips in the picture. The decoder knows where each strip begins (no strip
+  prior across a boundary: a hidden strip end is not pulled towards the next strip), and every
+  frame is taken only once the **slowest device** has switched (each device has its own Wi-Fi
+  path; the capture measures the spread, see "Devices: largest switch time spread" in Details).
+  Simulated with three strips and Wi-Fi lags of 20-180 ms: 100 % of the LEDs found, none wrong,
+  4.8 s (without waiting: 45 %, 21 wrong).
+- **One strip again** (it moved, or it was added): the calibration screen offers "Whole room"
+  or "Only <strip>" / "Add <strip>" when the room has a saved map. The whole room is captured
+  as usual, and the other strips' LEDs that both pictures have place the new picture into the
+  saved map (`calibration/MapMerge`: robust homography; a similarity with fewer than 10 such
+  LEDs, then only approximate); only that strip's positions change. Keep part of another strip
+  in the picture. If those LEDs don't agree (another strip moved too), it says so and offers to
+  save the picture as the whole room's map instead.
+- **Which strip is where?** (room screen, and in the finder): every device blinks a code of its
+  own at the same time (all its LEDs at once: all-on, all-off, then ceil(log2(n + 1)) Gray-code
+  frames, 4-6 frames for up to 7 devices, 2-3 s), captured like a calibration. The picture marks
+  each device that was in view; per device "Rename" / "Open alone" (room) or "Add" (finder).
+  Devices out of view are listed as not seen. (`calibration/DeviceIdentifier`.)
+- In the single-strip view calibration is not offered.
 - **Upgrade**: the device of the single-device app becomes the first room ("Room 1"); its map,
   photo, 3D map and painting keep their files (the room's storage key is the old host).
 
@@ -260,6 +278,12 @@ The camera keeps running; the next spot can be chosen while the view is analysed
 everything is located (or "Finish anyway"), check the 3D model (drag to orbit, pinch to zoom)
 and save. In demo mode a virtual camera walks around a simulated tree: drag around the ring
 under the preview. Details: `docs/3d-mapping.md`, "As built: phase 2a".
+
+**Several strips** (a room): the walk covers the whole room with one map; a view need not show
+all strips, it only has to share LEDs with views before it, so walk from one strip to the next
+with both in the picture for a few views. If a strip moved, "Redo <strip>" on the 3D map screen
+forgets where it was seen and continues the walk: capture it from a few angles, with a
+neighbouring strip in view. See `docs/3d-mapping.md`, "Several strips".
 
 ## Map screen
 
