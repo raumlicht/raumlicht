@@ -19,6 +19,7 @@ import de.soerface.ledstrip.mapping3d.Mat3
 import de.soerface.ledstrip.mapping3d.Quaternion
 import de.soerface.ledstrip.mapping3d.ReconstructionMessage
 import de.soerface.ledstrip.mapping3d.ReconstructionUpdate
+import de.soerface.ledstrip.mapping3d.misfitIndices
 import de.soerface.ledstrip.mapping3d.Reconstructor
 import de.soerface.ledstrip.mapping3d.StatusCounts
 import de.soerface.ledstrip.mapping3d.Vec3
@@ -238,6 +239,7 @@ class WalkSession(
         loops = null
         captureJob?.cancel()
         captureJob = null
+        capturing = false
         if (_state.value.busy) _state.update { it.copy(phase = WalkPhase.WALK) }
         autoCapture.reset()
         startStatusStream()
@@ -331,17 +333,27 @@ class WalkSession(
 
     // ---- loops ----
 
+    /**
+     * Streams the per-LED statuses. Never while a capture shows its patterns ([capturing]): a
+     * status frame between two patterns would be decoded as part of them (wrong LED indices).
+     */
     private fun startStatusStream() {
-        if (statusJob?.isActive == true) return
+        if (capturing || statusJob?.isActive == true) return
         statusJob = scope.launch {
             val period = 1000L / config.statusFps.coerceAtLeast(1)
-            while (isActive) {
+            while (isActive && !capturing) {
                 val t = clock() / 1_000_000
                 output.show(StatusAnimation.frame(ledCount, _state.value.statuses, t))
                 delay(period)
             }
         }
     }
+
+    /** The patterns of a capture own the output: the status stream must not run. */
+    @Volatile private var capturing = false
+
+    /** Test hook: called when a view starts being analysed. */
+    internal var onAnalysing: (() -> Unit)? = null
 
     private suspend fun stopStatusStream() {
         statusJob?.cancelAndJoin()
@@ -367,7 +379,9 @@ class WalkSession(
                 counter.mode = if (s.statuses == null) NeedyLedCounter.Mode.BRIGHT else NeedyLedCounter.Mode.VARYING
                 counter.add(frame.image, frame.timestampNanos)
             }
-            _state.update { it.copy(needyInView = n) }
+            // never more than there are LEDs that need work
+            val cap = s.statuses?.count { it.needsWork } ?: ledCount
+            _state.update { it.copy(needyInView = n.coerceAtMost(cap)) }
         }
     }
 
@@ -436,10 +450,19 @@ class WalkSession(
 
     // ---- capture ----
 
+    /** Captures a view; then the one queued meanwhile ("Capture now" while analysing), if any. */
     private suspend fun runCapture() {
+        do {
+            captureOnce()
+            val again = queuedCapture
+            queuedCapture = false
+        } while (again)
+    }
+
+    private suspend fun captureOnce() {
         if (_state.value.busy) return
         _state.update { it.copy(phase = WalkPhase.CAPTURING, error = null, message = null, holdStill = false, captureFrame = 0, captureQueued = false) }
-        queuedCapture = false
+        capturing = true
         stopStatusStream()
         var attempt = 0
         while (true) {
@@ -506,6 +529,8 @@ class WalkSession(
 
     private suspend fun analyse(runner: CalibrationRunner, outcome: CaptureOutcome.Completed, orientation: Mat3?, start: Long, end: Long) {
         _state.update { it.copy(phase = WalkPhase.ANALYSING, holdStill = false, stripLost = false) }
+        onAnalysing?.invoke()
+        capturing = false
         startStatusStream()
         val gravity = sensors.gravityCam(start - config.gravityLeadMillis * 1_000_000, end)
         try {
@@ -531,7 +556,9 @@ class WalkSession(
             applyUpdate(update, showMessages = true)
             refreshGuide()
             movedSinceCapture = false
-            finishCapture(error = null, details = details(runner, decodeMs, update) + "\nView ${id + 1}: ${obs.detections.size} LEDs found" +
+            val misfits = misfitIndices(obs.detections)
+            finishCapture(error = null, details = details(runner, decodeMs, update) + "\nView ${id + 1}: ${obs.detections.size} LEDs found, " +
+                "$misfits far from their strip neighbours (likely decoded wrong)" +
                 (if (gravity == null) ", no gravity" else "") + (if (orientation == null) ", no rotation sensor" else ""))
         } catch (e: CancellationException) {
             throw e
@@ -541,14 +568,11 @@ class WalkSession(
     }
 
     private fun finishCapture(error: String?, details: String?) {
+        capturing = false
         resetCounter = true
         autoCapture.reset()
         _state.update { it.copy(phase = WalkPhase.WALK, error = error, details = details, holdStill = false, stripLost = false, captureQueued = false) }
         startStatusStream()
-        if (queuedCapture) {
-            queuedCapture = false
-            captureNow()
-        }
     }
 
     private fun applyUpdate(u: ReconstructionUpdate, showMessages: Boolean) {

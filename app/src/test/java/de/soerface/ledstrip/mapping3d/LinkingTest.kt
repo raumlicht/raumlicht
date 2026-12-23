@@ -178,4 +178,21 @@ class LinkingTest {
         val t = view(0, pose(0.0), 0..138)
         assertTrue("tree crowded ${crowdedFraction(t.detections)}", crowdedFraction(t.detections) < 0.1)
     }
+
+    /** A view with a few corrupted indices: the Details line counts them, a clean view has none. */
+    @Test
+    fun misdecodedIndicesStandOutFromTheirStripNeighbours() {
+        val clean = List(100) { i -> Detection(i, 100.0 + 6.0 * i + 2 * Math.sin(i * 0.3), 300.0 + 40 * Math.sin(i * 0.1)) }
+        assertEquals(0, misfitIndices(clean))
+        // swap a bit in 7 indices: the detection keeps its place, the index moves far along the strip
+        val rnd = Random(1)
+        val wrong = rnd.ints(0, 100).distinct().limit(7).toArray().toSet()
+        // (the decoder keeps one detection per index: here the corrupted one)
+        val taken = wrong.map { it xor 32 }.toSet()
+        val corrupted = clean.filter { it.index !in taken || it.index in wrong }.map { d -> if (d.index in wrong) d.copy(index = d.index xor 32) else d }
+            .groupBy { it.index }.values.map { it.first() }
+        val n = misfitIndices(corrupted)
+        println("misfits $n of ${wrong.size} corrupted")
+        assertTrue("$n", n >= 5)
+    }
 }

@@ -1,6 +1,15 @@
 package de.soerface.ledstrip.ui.calibration3d
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.text.font.FontFamily
+import de.soerface.ledstrip.mapping3d.LedIssue
+import de.soerface.ledstrip.mapping3d.issueSummary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -198,12 +207,69 @@ fun Map3DStats(map: LedMap3D) {
                 color = if (ok) sub else MaterialTheme.colorScheme.error,
             )
         }
+        val summary = issueSummary(map.leds.map { it.issue })
+        if (summary.isNotEmpty()) {
+            Text(summary.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Amber)
+        }
+        LedDiagnostics(map)
         if (map.isFlat && map.locatedCount >= 6) {
             Text(
                 "Your strip is flat – the 2D map is all you need.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Amber,
             )
+        }
+    }
+}
+
+/** Why an LED is not located, in a few words. */
+fun issueText(issue: LedIssue): String = when (issue) {
+    LedIssue.NONE -> "located"
+    LedIssue.NOT_SEEN -> "not seen"
+    LedIssue.ONLY_IN_UNLINKED_VIEW -> "only in unconnected views"
+    LedIssue.NEEDS_SECOND_VIEW -> "needs a second view"
+    LedIssue.NEEDS_WIDER_ANGLE -> "needs a wider angle"
+    LedIssue.INCONSISTENT -> "views disagree"
+    LedIssue.IMPRECISE -> "blurry or far away"
+}
+
+/** One line per LED: views, widest angle between them, reprojection error, uncertainty, issue. */
+fun ledDiagnostics(map: LedMap3D): String = buildString {
+    appendLine("LED  views  angle   px     ±cm   ")
+    for (l in map.leds) {
+        append("%3d  %5d  %4.0f°  %5s  %5s  %s".format(
+            l.index,
+            l.views,
+            l.rayAngleDegrees,
+            if (l.reprojectionErrorPx.isNaN()) "–" else "%.1f".format(l.reprojectionErrorPx),
+            if (l.errorCm.isNaN() || l.errorCm.isInfinite() || l.status == LedStatus.UNSEEN) "–" else "%.1f".format(l.errorCm),
+            if (l.status == LedStatus.LOCATED) "" else issueText(l.issue),
+        ))
+        appendLine()
+    }
+}
+
+/** A collapsed per-LED table (for finding out why LEDs stay amber). */
+@Composable
+private fun LedDiagnostics(map: LedMap3D) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        Text(
+            if (open) "Hide per-LED details" else "Per-LED details",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clickable { open = !open }.padding(vertical = 2.dp),
+        )
+        if (open) {
+            val text = remember(map) { ledDiagnostics(map) }
+            SelectionContainer {
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()),
+                )
+            }
         }
     }
 }

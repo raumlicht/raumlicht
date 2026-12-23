@@ -67,6 +67,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import de.soerface.ledstrip.calibration.Stability
 import de.soerface.ledstrip.calibration.sim.VirtualWalk
 import de.soerface.ledstrip.calibration3d.AutoPhase
+import de.soerface.ledstrip.calibration3d.GuidanceArrow
+import de.soerface.ledstrip.calibration3d.WalkHint
 import de.soerface.ledstrip.calibration3d.WalkPhase
 import de.soerface.ledstrip.calibration3d.WalkState
 import de.soerface.ledstrip.mapping3d.LedMap3D
@@ -265,8 +267,15 @@ fun Walk3DScreen(
                 Switch(checked = state.autoEnabled, onCheckedChange = onAuto)
                 Text("Auto-capture", style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onAuto(!state.autoEnabled) })
                 Spacer(Modifier.weight(1f))
-                Button(onClick = onCapture, enabled = !state.busy) {
-                    Text(if (state.started) "Capture now" else "Capture first view")
+                Button(onClick = onCapture, enabled = state.canCapture && !state.captureQueued) {
+                    Text(
+                        when {
+                            !state.started -> "Capture first view"
+                            state.captureQueued -> "Next view queued"
+                            state.phase == WalkPhase.ANALYSING -> "Capture next"
+                            else -> "Capture now"
+                        },
+                    )
                 }
             }
             ViewList(state, onRemove, onRetry)
@@ -279,19 +288,22 @@ fun Walk3DScreen(
 @Composable
 private fun PreviewOverlay(state: WalkState) {
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.align(Alignment.TopStart).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val n = state.needyInView
+        // one row, so the two chips can never run into each other
+        Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val n = state.needyInView
+                Chip(
+                    if (!state.started) "$n LEDs in view" else "$n to do in view",
+                    active = state.started && n > 0,
+                )
+                StabilityDot(state.stability)
+            }
+            Spacer(Modifier.weight(1f))
             Chip(
-                if (!state.started) "$n LEDs in view" else "$n need work in view",
-                active = state.started && n > 0,
+                if (state.viewCount == 0) "No views yet" else "${state.viewCount} view${if (state.viewCount == 1) "" else "s"}",
+                active = false,
             )
-            StabilityDot(state.stability)
         }
-        Chip(
-            if (state.viewCount == 0) "No views yet" else "${state.viewCount} view${if (state.viewCount == 1) "" else "s"}",
-            active = false,
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-        )
         val auto = state.auto
         if (state.phase == WalkPhase.WALK && (auto.phase == AutoPhase.COUNTDOWN || auto.phase == AutoPhase.FIRE)) {
             CountdownRing(auto.progress, Modifier.align(Alignment.Center).size(96.dp))
@@ -392,7 +404,31 @@ private fun StatusBar(state: WalkState) {
 @Composable
 private fun HintPanel(state: WalkState, ui: Calibration3DUi) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.heightIn(min = 56.dp)) {
-        Text(state.hintText, style = MaterialTheme.typography.bodyMedium)
+        val g = state.guidance
+        if (g != null && state.hint == WalkHint.GUIDE && g.text.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                arrowGlyph(g.arrow)?.let { glyph ->
+                    Text(
+                        glyph,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Amber,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(g.text, style = MaterialTheme.typography.bodyLarge)
+                    g.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+        } else {
+            Text(state.hintText, style = MaterialTheme.typography.bodyMedium)
+            g?.detail?.takeIf { state.started && !state.complete }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (state.heavyOverlap) {
+            Text("This shape overlaps itself a lot – the 2D map may work better.", style = MaterialTheme.typography.bodySmall, color = Amber)
+        }
         val error = state.error
         if (error != null) {
             Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
@@ -408,6 +444,23 @@ private fun HintPanel(state: WalkState, ui: Calibration3DUi) {
         }
         state.details?.let { DetailsToggle(it) }
     }
+}
+
+/** A big arrow for the guidance (plain text glyphs, no icon library needed). */
+private fun arrowGlyph(a: GuidanceArrow): String? = when (a) {
+    GuidanceArrow.WALK_LEFT -> "↶"
+    GuidanceArrow.WALK_RIGHT -> "↷"
+    GuidanceArrow.HIGHER -> "⇡"
+    GuidanceArrow.LOWER -> "⇣"
+    GuidanceArrow.CLOSER -> "⇧"
+    GuidanceArrow.BACK -> "⇩"
+    GuidanceArrow.AIM_LEFT -> "←"
+    GuidanceArrow.AIM_RIGHT -> "→"
+    GuidanceArrow.AIM_UP -> "↑"
+    GuidanceArrow.AIM_DOWN -> "↓"
+    GuidanceArrow.HOLD -> "●"
+    GuidanceArrow.RECONNECT -> "↺"
+    GuidanceArrow.NONE -> null
 }
 
 /** The views so far (linked or pending); the last one can be removed or retaken. */

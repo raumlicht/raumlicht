@@ -20,8 +20,10 @@ data class NeedyCounterConfig(
     /** ... and by this fraction of its own value (a compact spot, not a large bright area). */
     val compactFraction: Float = 0.4f,
     val ringRadius: Int = 3,
-    /** Peaks closer than this (px, downscaled) to a stronger one are the same LED. */
-    val mergeRadius: Float = 1.6f,
+    /** Peaks closer than this (px, downscaled) to a stronger one are the same LED (glow halos). */
+    val mergeRadius: Float = 2.2f,
+    /** A needy LED is this bright (luma) at least once in the window. */
+    val minPeak: Float = 60f,
 )
 
 /**
@@ -134,9 +136,19 @@ class NeedyLedCounter(private val config: NeedyCounterConfig = NeedyCounterConfi
             if (!(v > value[k - w - 1] && v > value[k - w] && v > value[k - w + 1] && v > value[k - 1] &&
                     v >= value[k + 1] && v >= value[k + w - 1] && v >= value[k + w] && v >= value[k + w + 1])
             ) continue
-            var ringSum = 0f
-            for ((dx, dy) in ring) ringSum += value[k + dy * w + dx]
-            val contrast = v - ringSum / ring.size
+            // against the third-brightest ring pixel (an edge crosses the ring twice, a glowing
+            // strip neighbour once more), in the range and, while varying, in the max image too:
+            // camera shake makes every edge of a bright area "vary", but such areas are not
+            // small bright spots
+            val rv = FloatArray(ring.size) { i -> value[k + ring[i].second * w + ring[i].first] }
+            rv.sortDescending()
+            val contrast = v - rv[2]
+            if (hi[k] < config.minPeak) continue
+            if (mode == Mode.VARYING) {
+                val rh = FloatArray(ring.size) { i -> hi[k + ring[i].second * w + ring[i].first] }
+                rh.sortDescending()
+                if (hi[k] - rh[2] < config.compactFraction * hi[k]) continue
+            }
             if (contrast < config.minContrast || contrast < config.compactFraction * v) continue
             peaks += Peak(x, y, v)
         }

@@ -92,4 +92,33 @@ class NeedyLedCounterTest {
         for (t in 1080L..2200L step 80) counter.add(cam.camera.render(StatusAnimation.frame(layout.size, located, t)).image, t * 1_000_000)
         assertTrue("counted ${counter.count}", counter.count == 0)
     }
+
+    /**
+     * A hand-held phone shakes a little (under the "moving" threshold): every edge of a busy
+     * scene varies over the window. Round 1 counted hundreds of such "LEDs" (617 on a 139-LED
+     * strip); edges and textures must not count.
+     */
+    @Test
+    fun shakingTexturedSceneIsNotCounted() {
+        val w = 480
+        val h = 640
+        val rnd = java.util.Random(4)
+        // blocky texture with hard edges, bright and dark
+        val cells = Array(h / 8 + 4) { FloatArray(w / 8 + 4) { if (rnd.nextBoolean()) 200f else 20f } }
+        val counter = NeedyLedCounter()
+        counter.mode = NeedyLedCounter.Mode.VARYING
+        var n = 0
+        for (k in 0 until 14) {
+            val dx = rnd.nextInt(5) - 2
+            val dy = rnd.nextInt(5) - 2
+            val img = de.soerface.ledstrip.calibration.GrayImage(w, h, FloatArray(w * h) { p ->
+                val x = p % w + dx + 16
+                val y = p / w + dy + 16
+                cells[y / 8][x / 8] + (rnd.nextGaussian() * 3).toFloat()
+            })
+            n = counter.add(img, k * 80_000_000L)
+        }
+        println("shaking texture: counted $n")
+        assertTrue("counted $n", n <= 5)
+    }
 }

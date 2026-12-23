@@ -159,6 +159,24 @@ fun crowdedFraction(detections: List<Detection>, factor: Double = 0.5): Double {
     return crowded.toDouble() / detections.size
 }
 
+/**
+ * LEDs whose decoded index does not fit the strip: the strip's neighbours of an LED are always
+ * close to it in the picture (one spacing), so an LED none of whose detected neighbours (index
+ * ±1, ±2) lies within [factor] median neighbour steps was most likely decoded wrong (a missed or
+ * corrupted bit). Only LEDs with at least one detected neighbour count.
+ */
+fun misfitIndices(detections: List<Detection>, factor: Double = 4.0): Int {
+    if (detections.size < 5) return 0
+    val byIndex = detections.associateBy { it.index }
+    val steps = detections.mapNotNull { d -> byIndex[d.index + 1]?.let { kotlin.math.hypot(it.x - d.x, it.y - d.y) } }.sorted()
+    if (steps.size < 3) return 0
+    val limit = factor * steps[steps.size / 2] + 3.0
+    return detections.count { d ->
+        val near = listOf(-2, -1, 1, 2).mapNotNull { byIndex[d.index + it] }
+        near.isNotEmpty() && near.none { o -> kotlin.math.hypot(o.x - d.x, o.y - d.y) <= limit * abs(o.index - d.index) }
+    }
+}
+
 sealed interface ReconstructionMessage {
     /** Short UI text. */
     val text: String

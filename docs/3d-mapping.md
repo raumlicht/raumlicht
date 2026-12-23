@@ -422,3 +422,82 @@ Plain Kotlin in `calibration3d` (JVM-tested), Android glue in `ui/calibration3d`
   WLED device, virtual camera, real runner and decoder) auto-captures at 0°, 40°, …, all
   views link, all 150 LEDs end LOCATED after 8 views (mean 0.01 cm), it does not capture
   twice at one spot, 10° is too close and 30° is enough.
+
+## As built: round 2 (stuck amber LEDs, linking, guidance)
+
+Owner test with a real 139-LED strip (builds 0.1.44 and 0.1.47): many LEDs stayed amber
+(ONE_VIEW) after a dozen views, auto-captured views often did not connect, and the walk gave
+no clear direction.
+
+### Root cause of "stuck amber"
+
+A study on a realistic simulation (`RealisticWalkSim`, `StuckAmberStudyTest`, opt-in with
+`SIM_STUDY=1`): true intrinsics differ from the assumed ones (focal +4 %, k1 +0.03), 1–3 px
+detection noise per view, hand-held steps of 10–25°, height and aim changes, roll, 5 % misses.
+
+- The old LOCATED rule (ray angle ≥ 15° and RMS reprojection error < 2.5 px) cut on an error
+  that does not shrink with more views: with 2 px noise per axis the 2D error is about σ√2, so
+  LEDs failed the RMS cut however often they were seen. Back-and-forth arc (2–3 px noise), 4→24
+  views: the old rule located 27→10 / 35→15 / 36→22 LEDs (3 seeds, fewer with more views); the
+  new rule 40→72 of about 85 LEDs seen twice. With 1–2 px noise both are about equal (78 / 76).
+- A realistic walk of 14 views with 2–3 px blur: old rule 32 / 41 / 71 located, new rule
+  98 / 104 / 105. The RMS cut was the reason for 42 of 60 non-located LEDs.
+- A weak first pair (small step, noisy) left every later view pending ("linked 2/14" in one
+  of three seeds): now the first pair needs 8° parallax, and a pending cluster that is larger
+  than the model replaces it (see below).
+
+### New LOCATED criterion
+
+Per LED the position uncertainty in cm: the information Σ (I − d dᵀ)/σ⊥² over its rays (σ⊥ =
+distance · σ_view / f), inverted; the largest axis, inflated by the normalised χ² if that is
+above 1. LOCATED = uncertainty ≤ `locatedMaxUncertaintyCm` (2 cm) and consistent (χ²/dof ≤ 9).
+σ_view is per view, robust: median 2D residual / 1.1774 (with a dof factor), at least 0.5 px.
+Outliers are re-decided after every bundle round, per view at max(6 px, 4 σ_view). In the
+simulation the true error / estimated uncertainty is 0.5–1.0, and the largest true error of a
+located LED fell from 7.6 cm to 3.6 cm.
+
+Each LED now carries `issue` (NOT_SEEN, ONLY_IN_UNLINKED_VIEW, NEEDS_SECOND_VIEW,
+NEEDS_WIDER_ANGLE, INCONSISTENT, IMPRECISE), `rayAngleDegrees` and `reprojectionErrorPx`;
+the result screen shows a summary ("12 LEDs need a wider angle · 3 have inconsistent views")
+and a per-LED table, the walk Details the same summary.
+
+### Every capture counts; linking
+
+- Manual captures are always taken (also during the analysis: queued). The 15° rule only
+  gates auto-capture. A view at the same spot adds observations, no angle.
+- A capture stopped by shaking restarts by itself (twice) once the phone is steady; a frame
+  waits up to 6 s for a steady moment; a view that decodes 3 % of the LEDs is used.
+- A new view links by PnP from ≥ 7 known LEDs (6 inliers, spread over ≥ 5 spacings), else by
+  relative pose to the linked views it shares ≥ 10 LEDs with (scale from the strip spacing,
+  checked against the known LEDs). `relativePose` now refines every local minimum of its yaw
+  grid (it converged to a false "forward motion" minimum on compact LED sets).
+- Pending views are reconstructed as a cluster of their own; if it shares ≥ 6 located LEDs
+  with the model, it is merged by a gravity-aligned similarity (yaw, scale, shift); if it is
+  larger than the model, the model is rebuilt from the cluster first.
+- Heavy overlap (a view where ≥ 20 % of the LEDs are closer than half a step to an LED at
+  least 3 indices away, or many inconsistent LEDs): "This shape overlaps itself a lot – the 2D
+  map may work better."
+
+### Guidance (`WalkGuidance`)
+
+The phone's position is estimated from the last linked view, turned by the change of the
+rotation-vector heading since then. Candidate spots every 10° around the strip at three
+heights (within 40° of some view) are scored by how many needy LEDs they would help (wide
+enough angle to the views that saw them, facing outward, not missed before from there),
+minus a travel cost. One directive: walk (a little) left/right, higher/lower, step back or
+closer, aim at LEDs in the picture, or hold still, with an arrow and one sentence; below it
+"n LEDs still need a second angle". A view that did not connect: "Couldn't connect this view –
+include some green LEDs in the picture."
+
+### Test round 0.1.47 (Pixel 8a)
+
+- The status animation could reach the strip during a capture only through `start()` (screen
+  re-created) or `pause()`; it is now blocked for the whole capture (`capturing` flag), and
+  `WalkSessionTest.noStatusFrameReachesTheStripDuringACapture` fails if any non-pattern frame
+  reaches the output between a capture's first and last pattern.
+- The "need work in view" counter counted shaking edges of the room (617 on 139 LEDs): a peak
+  now has to stand out against all but two pixels of its ring, in the brightness range and in
+  the brightest frame, be bright at least once, and peaks within 2.2 px merge; the count is
+  capped at the number of needy LEDs. The chip row no longer overlaps.
+- Details shows per view how many LEDs lie far from their strip neighbours
+  (`misfitIndices`): a clean view has 0; a view with wrong bits has several.

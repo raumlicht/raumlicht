@@ -19,6 +19,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import de.soerface.ledstrip.calibration.CalibrationPatterns
+import de.soerface.ledstrip.wled.LedFrame
+import de.soerface.ledstrip.wled.LedOutput
 
 /**
  * The demo mode's whole 3D walk on the JVM: a simulated WLED device shows the status colours,
@@ -30,16 +33,26 @@ import org.junit.Test
 class WalkSessionTest {
     private class Rig(val session: WalkSession, val walk: VirtualWalk, val device: SimulatedWledDevice, val layout: VirtualLayout3D)
 
-    private fun TestScope.rig(ledCount: Int = 150): Rig {
+    /** Records every frame shown, with the walk phase at that moment. */
+    private class Recording(val inner: LedOutput) : LedOutput by inner {
+        var phase: () -> WalkPhase = { WalkPhase.WALK }
+        val shown = ArrayList<Pair<LedFrame, WalkPhase>>()
+        override suspend fun show(frame: LedFrame) {
+            synchronized(shown) { shown += frame to phase() }
+            inner.show(frame)
+        }
+    }
+
+    private fun TestScope.rig(ledCount: Int = 150, distanceCm: Double = 200.0, wrap: (LedOutput) -> LedOutput = { it }): Rig {
         val device = SimulatedWledDevice(VirtualLayout.create(ledCount = ledCount), backgroundScope, SimulatedWledDevice.Transport.DIRECT)
         val clock = { testScheduler.currentTime * 1_000_000 }
         val history = LedHistory(device.leds.value, clock)
         backgroundScope.launch(Dispatchers.Unconfined) { device.leds.collect { history.record(it) } }
         val layout = VirtualLayout3D.create(Layout3DShape.TREE, ledCount)
-        val walk = VirtualWalk(layout, history, clock, cameraConfig = VirtualCameraConfig(noise = 3f, fastNoise = true))
+        val walk = VirtualWalk(layout, history, clock, cameraConfig = VirtualCameraConfig(noise = 3f, fastNoise = true), distanceCm = distanceCm)
         backgroundScope.launch { walk.feedSensors() }
         val dispatcher = coroutineContext[CoroutineDispatcher]!!
-        val session = WalkSession(ledCount, device.openOutput(ledCount), walk, walk, backgroundScope, clock = clock, work = dispatcher, reconstruction = dispatcher)
+        val session = WalkSession(ledCount, wrap(device.openOutput(ledCount)), walk, walk, backgroundScope, clock = clock, work = dispatcher, reconstruction = dispatcher)
         return Rig(session, walk, device, layout)
     }
 
@@ -126,5 +139,84 @@ class WalkSessionTest {
         advanceUntil(1_000) { s.state.value.viewCount == 1 }
         assertEquals(1, s.state.value.viewCount)
         s.stop()
+    }
+
+    /**
+     * During a capture only calibration patterns may reach the strip: a status frame (red blink,
+     * amber pulse) between two patterns would be decoded as a pattern and scramble the LED
+     * indices. Captures while walking, also with a manual capture right after an auto one.
+     */
+    @Test
+    fun noStatusFrameReachesTheStripDuringACapture() = runTest {
+        var rec: Recording? = null
+        val r = rig(wrap = { o -> Recording(o).also { rec = it } })
+        val s = r.session
+        rec!!.phase = { s.state.value.phase }
+        // a manual "Capture now" while the second (auto-captured) view is analysed: queued, then taken
+        var queued = false
+        s.onAnalysing = { if (!queued && s.state.value.viewCount == 1) { s.captureNow(); queued = s.state.value.captureQueued } }
+        s.start()
+        var views = 0
+        for ((k, az) in listOf(0.0, 35.0, 70.0).withIndex()) {
+            r.walk.walkTo(az)
+            if (k == 1) views++ // plus the queued manual capture
+            views++
+            assertTrue("k=$k queued=$queued ${s.state.value.copy(statuses = null)}", advanceUntil(60_000) { s.state.value.viewCount == views && s.state.value.phase == WalkPhase.WALK })
+        }
+        s.stop()
+        assertTrue("capture was not queued", queued)
+        val cfg = s.config.decoder
+        val patterns = CalibrationPatterns(150, cfg.ledLevel, cfg.refineEvery).let { p -> p.steps.map { p.frame(it) }.toSet() }
+        val shown = synchronized(rec!!.shown) { rec!!.shown.toList() }
+        // within each capture: from its first pattern to its last, nothing else
+        var inCapture = false
+        var lastPattern = -1
+        var firstPattern = -1
+        val bad = ArrayList<Int>()
+        fun check() {
+            if (firstPattern >= 0) for (i in firstPattern..lastPattern) if (shown[i].first !in patterns) bad += i
+            firstPattern = -1
+        }
+        for ((i, e) in shown.withIndex()) {
+            if (e.second == WalkPhase.CAPTURING) {
+                inCapture = true
+                if (e.first in patterns) {
+                    if (firstPattern < 0) firstPattern = i
+                    lastPattern = i
+                }
+            } else if (inCapture) {
+                inCapture = false
+                check()
+            }
+        }
+        check()
+        val captures = shown.count { it.first in patterns }
+        println("frames shown ${shown.size}, pattern frames $captures, foreign frames during captures ${bad.size}")
+        assertTrue("$captures", captures >= 4 * 23)
+        assertTrue("foreign frames at ${bad.take(10)}", bad.isEmpty())
+    }
+
+    /**
+     * Close up, only part of the strip is in the picture (as often in the 3D walk), and the strip
+     * drops out of realtime mode for 3 s during the capture: the capture must wait for it and
+     * resume, not stop with "the camera does not see the strip respond".
+     */
+    @Test
+    fun partOfTheStripInViewSurvivesADropout() = runTest {
+        val r = rig(distanceCm = 80.0)
+        val s = r.session
+        s.start()
+        r.walk.walkTo(0.0)
+        assertTrue(advanceUntil(20_000) { s.state.value.phase == WalkPhase.CAPTURING && s.state.value.captureFrame >= 4 })
+        val visible = s.state.value.captureTotal
+        r.device.dropRealtime = true
+        advanceUntil(3_000) { false }
+        r.device.dropRealtime = false
+        val ok = advanceUntil(60_000) { s.state.value.viewCount == 1 || s.state.value.error != null }
+        val st = s.state.value
+        println("close-up dropout: views ${st.viewCount}, error ${st.error}, LEDs ${st.views.firstOrNull()?.detections} ($visible frames)\n${st.details}")
+        s.stop()
+        assertTrue(ok)
+        assertEquals(st.error, 1, st.viewCount)
     }
 }
