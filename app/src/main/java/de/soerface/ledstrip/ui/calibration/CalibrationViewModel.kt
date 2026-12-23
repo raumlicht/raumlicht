@@ -15,6 +15,7 @@ import de.soerface.ledstrip.calibration.Stability
 import de.soerface.ledstrip.calibration.StabilityIndicator
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.LedOutput
+import de.soerface.ledstrip.wled.WledLinkMonitor
 import de.soerface.ledstrip.wled.rgb
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +47,10 @@ data class CalibrationUiState(
     val reference: GrayImage? = null,
     /** All frames captured, now decoding. */
     val analysing: Boolean = false,
-    /** The capture was stopped because the camera moved too much. */
+    /** The capture was stopped (the camera moved too much, or the strip stopped responding). */
     val aborted: String? = null,
+    /** The strip stopped following the stream during the capture: paused, reconnecting. */
+    val stripLost: Boolean = false,
     val result: CalibrationResult? = null,
     val error: String? = null,
     /** Diagnostics of the last capture (timings, sensors), shown under "Details". */
@@ -106,15 +109,21 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         onCaptured: () -> Unit = {},
         finish: () -> Unit = {},
         diagnostics: () -> String = { "" },
+        /** Polls the device during the capture (WLED `live`), null: judge by the image only. */
+        link: WledLinkMonitor? = null,
+        /** DDP send statistics for the details. */
+        streamInfo: () -> String? = { null },
     ) {
         if (job?.isActive == true) return
         output = out
-        val runner = CalibrationRunner(out, source, config, motion = motion, motionConfig = motionConfig)
+        val runner = CalibrationRunner(out, source, config, motion = motion, motionConfig = motionConfig, link = link)
+        runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
         _state.update {
             CalibrationUiState(step = CalibrationStep.CAPTURE, totalFrames = runner.totalFrames, stability = it.stability, speed = it.speed)
         }
         deviceInfo = ""
         job = viewModelScope.launch {
+            val linkJob = link?.let { l -> launch { l.run() } }
             try {
                 // show the first pattern's brightness before locking the exposure
                 out.show(runner.patterns.frame(runner.patterns.steps.first()))
@@ -122,19 +131,21 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                 delay(300)
                 val outcome = withContext(Dispatchers.Default) {
                     runner.capture { p ->
-                        _state.update { it.copy(frame = p.frame, totalFrames = p.total, retakes = p.retakes, holdStill = p.holdStill) }
+                        _state.update { it.copy(frame = p.frame, totalFrames = p.total, retakes = p.retakes, holdStill = p.holdStill, stripLost = p.stripLost) }
                         if (motion?.available != true) p.imageSpeed?.let { updateStability(it) }
                     }
                 }
                 deviceInfo = withContext(Dispatchers.Default) { describeDevice() }
                 when (outcome) {
                     is CaptureOutcome.Aborted -> {
-                        _state.update { it.copy(aborted = outcome.message, holdStill = false, details = details(runner, diagnostics)) }
+                        linkJob?.cancel()
+                        _state.update { it.copy(aborted = outcome.message, holdStill = false, stripLost = false, details = details(runner, diagnostics)) }
                         showFramingFrame(out)
                     }
                     is CaptureOutcome.Completed -> {
+                        linkJob?.cancel()
                         val details = details(runner, diagnostics)
-                        _state.update { it.copy(captured = true, analysing = true, holdStill = false, reference = outcome.reference, details = details) }
+                        _state.update { it.copy(captured = true, stripLost = false, analysing = true, holdStill = false, reference = outcome.reference, details = details) }
                         onCaptured()
                         showFramingFrame(out)
                         val decodeStart = System.nanoTime()
@@ -153,6 +164,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                     it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false, details = details(runner, diagnostics))
                 }
             } finally {
+                linkJob?.cancel()
                 finish()
             }
         }

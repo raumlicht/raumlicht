@@ -27,6 +27,7 @@ import de.soerface.ledstrip.mapping3d.ViewObservation
 import de.soerface.ledstrip.ui.calibration.CameraCapture
 import de.soerface.ledstrip.ui.calibration.MotionSensor
 import de.soerface.ledstrip.wled.LedOutput
+import de.soerface.ledstrip.wled.WledLinkMonitor
 import de.soerface.ledstrip.wled.sim.SimulatedWledDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -100,7 +101,19 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
     private var sensorsStarted = false
 
     /** Starts the walk once per screen (later calls are ignored), continuing [saved] views if given. */
-    fun setup(out: LedOutput, sim: SimulatedWledDevice?, saved: Saved3D?) {
+    /** Creates a monitor of whether the device follows the stream, per capture. */
+    private var linkFactory: () -> WledLinkMonitor? = { null }
+    private var streamInfo: () -> String? = { null }
+
+    fun setup(
+        out: LedOutput,
+        sim: SimulatedWledDevice?,
+        saved: Saved3D?,
+        linkFactory: () -> WledLinkMonitor? = { null },
+        streamInfo: () -> String? = { null },
+    ) {
+        this.linkFactory = linkFactory
+        this.streamInfo = streamInfo
         _session.value?.let { s ->
             // the screen came back (e.g. rotated): resume where it was
             if (_ui.value.screen == Screen3D.WALK) s.start() else s.pause()
@@ -136,8 +149,9 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
     private fun startSession(restore: List<ViewObservation>) {
         val out = output ?: return
         val w = walk
-        val session = if (w != null) WalkSession(ledCount, out, w, w, viewModelScope)
-        else WalkSession(ledCount, out, PhoneCamera(), PhoneSensors(), viewModelScope)
+        val link = linkFactory()
+        val session = if (w != null) WalkSession(ledCount, out, w, w, viewModelScope, link = link, streamInfo = streamInfo)
+        else WalkSession(ledCount, out, PhoneCamera(), PhoneSensors(), viewModelScope, link = link, streamInfo = streamInfo)
         _session.value = session
         _ui.update { it.copy(screen = Screen3D.WALK, result = null, restored = restore.size) }
         viewModelScope.launch {

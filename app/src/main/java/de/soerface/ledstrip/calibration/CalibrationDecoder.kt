@@ -42,6 +42,15 @@ data class CalibrationConfig(
     val refineEvery: Int = CalibrationPatterns.DEFAULT_REFINE_EVERY,
     /** Fail if fewer than this fraction of the LEDs were detected. */
     val minFoundFraction: Float = 0.3f,
+    /** The strip stopped following the stream: wait this long for it to respond again. */
+    val stripRecoverMillis: Long = 10_000,
+    /**
+     * When the device (not the image) says it stopped following, retake the frames of this many
+     * seconds before (WLED's realtime timeout 2.5 s plus the 1 s poll and a margin).
+     */
+    val stripRollbackMillis: Long = 4_500,
+    /** Abort after this many drop-outs in one capture. */
+    val maxStripRecoveries: Int = 4,
 )
 
 enum class FailureReason { MOTION, NOT_ENOUGH_LEDS }

@@ -57,6 +57,17 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   if the image drifted more than 8 % (≈ 51 px, 6°) from the first frame, or the phone rolled more
   than 5°. The message and the Details say which check fired, with the measured value and the
   limit; the Details also show the largest drift and roll of every capture. No camera frame for 3 s ends the capture with an error.
+- **Strip drop-outs** (Wi-Fi gaps: WLED leaves realtime mode after 2.5 s without packets and
+  plays its own effect): during the capture the app polls WLED's `/json/info` every second
+  (`WledLinkMonitor`: `live` false after it was true, or no answer for 3 s, means "not
+  following"), and a frame that never shows its pattern change (or an all-off frame that is not
+  darker than all-on) counts as well. The capture then pauses ("Lost connection to the strip –
+  reconnecting…"), keeps sending, and waits up to 10 s until WLED is live again and the camera
+  sees all-on/all-off (matching the first frames). Then it retakes the affected frames (by the
+  image: that frame; by the device: those of the last 4.5 s) and goes on; otherwise it stops
+  with "The LED strip stopped responding (Wi-Fi?)…" and Retry. The 3D walk uses the same runner.
+  While streaming DDP the app holds a Wi-Fi lock (low-latency mode on Android 10+, else
+  high-performance) against phone-side power save.
 - Timestamps: camera frames carry their arrival time and, where the camera's
   `SENSOR_INFO_TIMESTAMP_SOURCE` allows it, the start of their exposure, both on the
   `System.nanoTime` base (REALTIME sensor timestamps are moved from the `elapsedRealtimeNanos`
@@ -64,7 +75,8 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   its exposure.
 - **Details** (Check step, and when the capture stops): where the time went per frame (wait
   after showing the pattern, extra stale-frame wait, re-takes, processing), re-takes by gyro or
-  image, the gyro speed while steady, the camera's timestamp source, frame interval and pipeline
+  image, strip drop-outs (count, pause time, frames retaken), DDP frames and send errors, WLED
+  polls, the gyro speed while steady, the camera's timestamp source, frame interval and pipeline
   lag (or, in demo mode, the virtual camera's render time), the motion sensor and the analysis time.
 - Decoding: per pixel, D = on - off and the sign of pattern - inverse for each bit (ambient
   light cancels). Pixels that are bright and decided in every bit (margin ≥ 0.3 of D) vote for

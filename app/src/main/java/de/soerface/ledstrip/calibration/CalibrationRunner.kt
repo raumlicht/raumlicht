@@ -1,6 +1,8 @@
 package de.soerface.ledstrip.calibration
 
+import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.LedOutput
+import de.soerface.ledstrip.wled.StripLink
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -51,9 +53,11 @@ data class CaptureProgress(
     val holdStill: Boolean = false,
     /** Image-based camera speed around the last frame (px/s), null if it could not be measured. */
     val imageSpeed: Float? = null,
+    /** The strip stopped following the stream: paused, waiting for it to respond again. */
+    val stripLost: Boolean = false,
 )
 
-enum class MotionAbort { SHAKING, DRIFT, ROTATION }
+enum class CaptureAbort { SHAKING, DRIFT, ROTATION, STRIP_NOT_RESPONDING }
 
 sealed interface CaptureOutcome {
     /** Every pattern was captured steadily. */
@@ -70,7 +74,7 @@ sealed interface CaptureOutcome {
      * The camera moved too much; nothing useful can be decoded. [detail]: which check fired, with
      * the measured value and the limit (also in [CaptureTimings.summary]).
      */
-    class Aborted(val reason: MotionAbort, val message: String, val frame: Int, val retakes: Int, val detail: String = "") : CaptureOutcome {
+    class Aborted(val reason: CaptureAbort, val message: String, val frame: Int, val retakes: Int, val detail: String = "") : CaptureOutcome {
         override fun toString() = "Aborted($reason at frame $frame, $detail)"
     }
 }
@@ -95,6 +99,8 @@ class CalibrationRunner(
     private val clock: () -> Long = System::nanoTime,
     private val motion: MotionProbe? = null,
     private val motionConfig: MotionConfig = MotionConfig(),
+    /** Whether the device itself says it follows the stream (WLED's `live`); null: image only. */
+    private val link: StripLink? = null,
 ) {
     val patterns = CalibrationPatterns(output.ledCount, config.ledLevel, config.refineEvery)
     val totalFrames: Int get() = patterns.steps.size
@@ -108,9 +114,14 @@ class CalibrationRunner(
 
     private fun ms(fromNanos: Long, toNanos: Long): Double = (toNanos - fromNanos) / 1e6
 
+    /** Everything the capture keeps per accepted frame, indexed by step (for roll-backs). */
+    private class Accepted(val raw: GrayImage, val image: GrayImage, val time: Long, val shift: Shift?, val roll: Float)
+
+    private enum class LossCause { IMAGE, DEVICE }
+
     suspend fun capture(onProgress: (CaptureProgress) -> Unit = {}): CaptureOutcome {
-        val result = LinkedHashMap<PatternStep, GrayImage>()
-        val shifts = HashMap<PatternStep, Shift>()
+        val steps = patterns.steps
+        val accepted = arrayOfNulls<Accepted>(steps.size)
         var reference: GrayImage? = null
         var referenceTime = 0L
         var previous: GrayImage? = null
@@ -122,18 +133,32 @@ class CalibrationRunner(
         // speeds that made the last attempt shaky (for the abort message)
         var shakeGyro: Float? = null
         var shakeImage: Float? = null
-        fun abort(reason: MotionAbort, k: Int, detail: String): CaptureOutcome.Aborted {
+        var recoveries = 0
+        fun abort(reason: CaptureAbort, k: Int, detail: String, message: String = "$detail ${reasonHint(reason)}"): CaptureOutcome.Aborted {
             timings.stopped = "Stopped at frame ${k + 1}/$totalFrames: $detail"
-            return CaptureOutcome.Aborted(reason, "$detail ${reasonHint(reason)}", k, retakes, detail)
+            return CaptureOutcome.Aborted(reason, message, k, retakes, detail)
         }
         fun shakingAbort(k: Int) = abort(
-            MotionAbort.SHAKING, k,
+            CaptureAbort.SHAKING, k,
             "The phone kept shaking: frame ${k + 1} could not be taken steadily within %.0f s (%s; re-take above %.0f px/s).".format(
                 motionConfig.maxRetakeMillis / 1000.0, describeSpeeds(shakeGyro, shakeImage), motionConfig.retakeSpeed,
             ),
         )
+        /** Forgets the frames from step [from] on and restores the state after step from - 1. */
+        fun rollBack(from: Int) {
+            for (j in from until steps.size) accepted[j] = null
+            if (from == 0) reference = null
+            if (from <= 1) ledMask = null
+            val last = (from - 1).takeIf { it >= 0 }?.let { accepted[it] }
+            lastShift = last?.shift
+            lastRoll = last?.roll ?: 0f
+        }
         onProgress(CaptureProgress(0, totalFrames, null))
-        patterns.steps.forEachIndexed { k, step ->
+        var k = 0
+        // the step whose stale frame was already retaken once after the strip proved to respond
+        var staleRetried = -1
+        steps@ while (k < steps.size) {
+            val step = steps[k]
             var firstFailure: Long? = null
             val stepStart = clock()
             while (true) {
@@ -162,6 +187,53 @@ class CalibrationRunner(
                     frame = frameAfter(frame.timestampNanos + 1)
                 }
                 val staleDone = clock()
+
+                // Is the strip still following? (a) the image never showed the new pattern (or
+                // all-on minus all-off collapsed), (b) the device left realtime mode or stopped
+                // answering. Never keep such a frame: pause, wait for the strip, retake.
+                val cause = when {
+                    link?.following() == false -> LossCause.DEVICE
+                    !changed && k > 0 && staleRetried != k -> LossCause.IMAGE
+                    else -> null
+                }
+                if (cause != null) {
+                    if (cause == LossCause.IMAGE) timings.staleTimeouts++
+                    val lostAt = clock()
+                    recoveries++
+                    if (recoveries > config.maxStripRecoveries) {
+                        return abort(CaptureAbort.STRIP_NOT_RESPONDING, k, "The strip dropped out $recoveries times.", STRIP_NOT_RESPONDING)
+                    }
+                    onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, false, null, stripLost = true))
+                    val probe = recoverStrip(step, accepted)
+                    val pausedMs = ms(lostAt, clock())
+                    timings.addDropout(pausedMs)
+                    if (probe == null) {
+                        val linkDown = link?.following() == false
+                        val detail = "The strip did not respond for %.0f s (%s).".format(
+                            pausedMs / 1000.0,
+                            if (linkDown) link!!.describe() else "the camera saw no pattern change",
+                        )
+                        return abort(CaptureAbort.STRIP_NOT_RESPONDING, k, detail, if (linkDown || link == null) STRIP_NOT_RESPONDING else STRIP_NOT_SEEN)
+                    }
+                    // retake what may have been taken blindly: by the image, only this frame
+                    // (the earlier ones showed their change); by the device, everything since
+                    // the strip may have stopped following
+                    val from = if (cause == LossCause.IMAGE) {
+                        staleRetried = k
+                        k
+                    } else {
+                        val since = lostAt - config.stripRollbackMillis * 1_000_000
+                        (0 until k).firstOrNull { accepted[it]!!.time >= since } ?: k
+                    }
+                    timings.framesRetakenAfterDropout += k - from + 1
+                    rollBack(from)
+                    // the probe's last frame is what the strip shows now: the next pattern must differ from it
+                    previous = probe
+                    k = from
+                    onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, false, null, stripLost = false))
+                    continue@steps
+                }
+
                 // the next camera frame shows the same pattern: how far did the image move?
                 val next = frameAfter(frame.timestampNanos + 1)
                 val imageSpeed = imageSpeed(frame, next)
@@ -186,7 +258,7 @@ class CalibrationRunner(
                         timings.noteRoll(abs(roll))
                         if (abs(roll) > motionConfig.maxRollDegrees) {
                             return abort(
-                                MotionAbort.ROTATION, k,
+                                CaptureAbort.ROTATION, k,
                                 "The phone turned around the lens axis by %.1f° since the first frame (limit %.0f°).".format(abs(roll), motionConfig.maxRollDegrees),
                             )
                         }
@@ -212,14 +284,13 @@ class CalibrationRunner(
                         }
                     }
                     if (ref != null) driftAbort(shift, image, referenceTime, time)?.let { detail ->
-                        return abort(MotionAbort.DRIFT, k, detail)
+                        return abort(CaptureAbort.DRIFT, k, detail)
                     }
                     if (ref == null) {
                         reference = image
                         referenceTime = time
                     }
-                    result[step] = image
-                    shifts[step] = shift ?: Shift(0f, 0f, 0f)
+                    accepted[k] = Accepted(raw, image, time, shift, appliedRoll)
                     if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image) }
                     previous = raw
                     lastShift = shift?.takeIf { it.score >= config.minRegistrationScore } ?: lastShift
@@ -250,8 +321,71 @@ class CalibrationRunner(
                 }
                 onProgress(CaptureProgress(k, totalFrames, lastShift, retakes, false, null))
             }
+            k++
         }
-        return CaptureOutcome.Completed(result, retakes, shifts)
+        val captures = LinkedHashMap<PatternStep, GrayImage>()
+        val shifts = HashMap<PatternStep, Shift>()
+        steps.forEachIndexed { i, st ->
+            val a = accepted[i]!!
+            captures[st] = a.image
+            shifts[st] = a.shift ?: Shift(0f, 0f, 0f)
+        }
+        return CaptureOutcome.Completed(captures, retakes, shifts)
+    }
+
+    /**
+     * The strip stopped following: keeps sending, waits for the device to be live again (if
+     * [link] can tell) and checks with the camera that it shows all-on and all-off again (and,
+     * once known, the same LEDs as in the first frames). Returns the last probe frame (what the
+     * strip shows now), or null after [CalibrationConfig.stripRecoverMillis].
+     */
+    private suspend fun recoverStrip(step: PatternStep, accepted: Array<Accepted?>): GrayImage? {
+        val deadline = clock() + config.stripRecoverMillis * 1_000_000
+        val on = patterns.frame(PatternStep.AllOn)
+        val off = patterns.frame(PatternStep.AllOff)
+        // end on the opposite of the pattern that comes next, so its change can be seen
+        val nextIsAllOn = step == PatternStep.AllOn || step == PatternStep.AllOnAgain
+        val refD = accepted[0]?.let { a0 -> accepted[1]?.let { a1 -> a0.image - a1.image } }
+        while (clock() < deadline) {
+            if (link?.following() == false) {
+                // keep the stream going so WLED can pick it up again as soon as packets arrive
+                output.show(patterns.frame(step))
+                delay(RESEND_MILLIS)
+                continue
+            }
+            val first = if (nextIsAllOn) on else off
+            val second = if (nextIsAllOn) off else on
+            val a = showAndTake(first) ?: continue
+            val shownAt = clock()
+            output.show(second)
+            delay(config.settleMillis)
+            var b = frameAfter(shownAt + config.settleMillis * 1_000_000)
+            val until = b.timestampNanos + config.settleExtensionMillis * 1_000_000
+            while (true) {
+                val (onImg, offImg) = if (nextIsAllOn) a.image to b.image else b.image to a.image
+                if (stripResponds(onImg, offImg, refD)) return b.image
+                if (b.timestampNanos >= until || clock() >= deadline) break
+                b = frameAfter(b.timestampNanos + 1)
+            }
+        }
+        return null
+    }
+
+    private suspend fun showAndTake(frame: LedFrame): CameraFrame? {
+        val shownAt = clock()
+        output.show(frame)
+        delay(config.settleMillis)
+        return frameAfter(shownAt + config.settleMillis * 1_000_000)
+    }
+
+    /**
+     * All-on minus all-off shows LEDs, and (if the first frames are known) the same LEDs as then:
+     * a strip playing its own effect does not pass, nor does one that stays dark.
+     */
+    private fun stripResponds(on: GrayImage, off: GrayImage, refD: GrayImage?): Boolean {
+        LedMask.of(on, off) ?: return false
+        if (refD == null || refD.width != on.width || refD.height != on.height) return true
+        return register(refD, on - off).score >= PROBE_MIN_SCORE
     }
 
     /** When the frame was taken: its exposure start if known, else its arrival. */
@@ -291,9 +425,10 @@ class CalibrationRunner(
         listOfNotNull(gyro?.let { "gyro %.0f px/s".format(it) }, image?.let { "image %.0f px/s".format(it) })
             .ifEmpty { listOf("speed not measured") }.joinToString(", ")
 
-    private fun reasonHint(reason: MotionAbort): String = when (reason) {
-        MotionAbort.SHAKING -> "Prop the phone up or hold it steadier, then try again."
-        MotionAbort.DRIFT, MotionAbort.ROTATION -> "Keep the phone pointed the same way during the capture (or prop it up), then try again."
+    private fun reasonHint(reason: CaptureAbort): String = when (reason) {
+        CaptureAbort.SHAKING -> "Prop the phone up or hold it steadier, then try again."
+        CaptureAbort.DRIFT, CaptureAbort.ROTATION -> "Keep the phone pointed the same way during the capture (or prop it up), then try again."
+        CaptureAbort.STRIP_NOT_RESPONDING -> ""
     }
 
     /**
@@ -409,7 +544,15 @@ class CalibrationRunner(
         decode(outcome.captures, createdAtMillis, outcome.shifts)
 
     companion object {
+        const val STRIP_NOT_RESPONDING =
+            "The LED strip stopped responding (Wi-Fi?). Check that it is powered and on the same network, then retry."
+        const val STRIP_NOT_SEEN =
+            "The camera does not see the LED strip respond, although it is connected. Check that the strip is in view and lit, then retry."
         private const val IMAGE_SPEED_MIN_SCORE = 0.4f
+        /** The probe's all-on minus all-off must match the capture's at least this well (NCC). */
+        private const val PROBE_MIN_SCORE = 0.4f
+        /** While the device is not live: re-send the current pattern this often. */
+        private const val RESEND_MILLIS = 250L
         /** Longest wait for a single camera frame. */
         const val FRAME_TIMEOUT_MILLIS = 3_000L
         /** Gyro window starts this long before the exposure (sensor/camera clock jitter). */

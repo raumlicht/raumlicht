@@ -106,7 +106,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
     val sim = if (session.demo) deviceViewModel.simulatedDevice else null
     LaunchedEffect(output) {
         val out = output ?: return@LaunchedEffect
-        vm.setup(out, sim, deviceViewModel.loadSaved3D())
+        vm.setup(out, sim, deviceViewModel.loadSaved3D(), deviceViewModel::linkMonitor, deviceViewModel::streamInfo)
     }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val walk by vm.walkState.collectAsStateWithLifecycle()
@@ -301,8 +301,12 @@ private fun PreviewOverlay(state: WalkState) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CountdownRing(if (state.captureTotal == 0) 0f else state.captureFrame.toFloat() / state.captureTotal, Modifier.size(72.dp), color = Color.White)
                     Text(
-                        if (state.holdStill) "Hold still…" else "Capturing ${state.captureFrame}/${state.captureTotal}",
-                        color = if (state.holdStill) UnseenRed else Color.White,
+                        when {
+                            state.stripLost -> "Lost connection to the strip – reconnecting…"
+                            state.holdStill -> "Hold still…"
+                            else -> "Capturing ${state.captureFrame}/${state.captureTotal}"
+                        },
+                        color = if (state.holdStill || state.stripLost) UnseenRed else Color.White,
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }

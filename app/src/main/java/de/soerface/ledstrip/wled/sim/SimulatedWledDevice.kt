@@ -5,6 +5,7 @@ import de.soerface.ledstrip.wled.DdpOutput
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.LedOutput
 import de.soerface.ledstrip.wled.WledDevice
+import de.soerface.ledstrip.wled.WledException
 import de.soerface.ledstrip.wled.WledInfo
 import de.soerface.ledstrip.wled.WledState
 import de.soerface.ledstrip.wled.rgb
@@ -27,7 +28,9 @@ import kotlinx.coroutines.launch
  * - `/json/info` and power on/off (see [info], [setOn]),
  * - realtime frames (DDP) are displayed even when the device is off, and override its own effect,
  * - after [realtimeTimeoutMillis] without a frame it falls back to its own state: a solid orange
- *   (WLED's default color) at half brightness when on, dark when off.
+ *   (WLED's default color) at half brightness when on, dark when off; `live` in its info tells
+ *   which,
+ * - outages can be simulated: [dropRealtime] (frames get lost), [unreachable] (no HTTP either).
  *
  * With [Transport.UDP] (default) [openOutput] returns a real [DdpOutput] that streams over
  * loopback UDP into a [DdpUdpReceiver], so the demo mode exercises the same code path as real
@@ -76,7 +79,16 @@ class SimulatedWledDevice(
         product = "Simulator",
     )
 
-    override suspend fun info(): WledInfo = info
+    /** Realtime packets are lost (Wi-Fi trouble): frames are not displayed. */
+    @Volatile var dropRealtime: Boolean = false
+    /** The device does not answer HTTP either. */
+    @Volatile var unreachable: Boolean = false
+
+    override suspend fun info(): WledInfo {
+        if (unreachable) throw WledException("Cannot reach the demo device (simulated outage)")
+        val live = _inRealtime.value
+        return info.copy(live = live, lm = if (live) "DDP" else "", lip = if (live) "127.0.0.1" else "")
+    }
     override suspend fun state(): WledState = WledState(on = _on.value, bri = BRIGHTNESS)
 
     override suspend fun setOn(on: Boolean): WledState {
@@ -87,6 +99,7 @@ class SimulatedWledDevice(
 
     /** Displays a realtime frame, as if it arrived over the network. */
     fun receiveFrame(frame: LedFrame) {
+        if (dropRealtime) return
         synchronized(lock) {
             realtimeFrame = if (frame.size == ledCount) frame else LedFrame(ledCount) { if (it < frame.size) frame[it] else 0 }
             _framesReceived.update { it + 1 }

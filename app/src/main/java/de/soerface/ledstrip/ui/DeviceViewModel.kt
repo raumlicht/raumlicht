@@ -23,11 +23,14 @@ import de.soerface.ledstrip.map.StrokeSize
 import de.soerface.ledstrip.data.SettingsRepository
 import de.soerface.ledstrip.ui.test.TestPattern
 import de.soerface.ledstrip.ui.test.TestPatterns
+import de.soerface.ledstrip.wled.DdpOutput
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.LedOutput
 import de.soerface.ledstrip.wled.RealWledDevice
 import de.soerface.ledstrip.wled.WledDevice
 import de.soerface.ledstrip.wled.WledInfo
+import de.soerface.ledstrip.wled.WledLinkMonitor
+import de.soerface.ledstrip.wled.WifiStreamLock
 import de.soerface.ledstrip.wled.sim.SimulatedWledDevice
 import de.soerface.ledstrip.wled.sim.VirtualLayout
 import kotlinx.coroutines.CoroutineScope
@@ -190,7 +193,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (host.isEmpty()) return
         open(demo = false, mapKey = host) {
             settings.setHost(host)
-            RealWledDevice(host)
+            RealWledDevice(host, WifiStreamLock(getApplication()))
         }
     }
 
@@ -250,6 +253,15 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null, ledMap3D = null) }
         _effects.value = EffectsUiState()
     }
+
+    /**
+     * A monitor of whether the connected device follows our stream (polls `/json/info` while
+     * its [WledLinkMonitor.run] runs), null when not connected.
+     */
+    fun linkMonitor(): WledLinkMonitor? = device?.let { d -> WledLinkMonitor({ d.info() }) }
+
+    /** DDP send statistics of the current output (for the calibration details), null if none. */
+    fun streamInfo(): String? = (output as? DdpOutput)?.describe()
 
     /** The simulated device in demo mode (for the virtual camera), else null. */
     val simulatedDevice: SimulatedWledDevice? get() = device as? SimulatedWledDevice

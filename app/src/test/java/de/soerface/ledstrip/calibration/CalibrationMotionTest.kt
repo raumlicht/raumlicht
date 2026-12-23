@@ -107,7 +107,7 @@ class CalibrationMotionTest {
         val run = calibrate { tremor(it) + shaking(it, 1.5, 12.0) }
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
-        assertEquals(MotionAbort.SHAKING, (outcome as CaptureOutcome.Aborted).reason)
+        assertEquals(CaptureAbort.SHAKING, (outcome as CaptureOutcome.Aborted).reason)
         println("strong shaking: aborted at frame ${outcome.frame} after ${outcome.retakes} retakes: ${outcome.message}")
         assertTrue(outcome.message, outcome.message.contains("kept shaking") && outcome.message.contains("re-take above 150 px/s"))
     }
@@ -142,7 +142,7 @@ class CalibrationMotionTest {
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
         outcome as CaptureOutcome.Aborted
-        assertEquals(MotionAbort.DRIFT, outcome.reason)
+        assertEquals(CaptureAbort.DRIFT, outcome.reason)
         assertEquals(0, outcome.retakes)
         println("pan: ${outcome.message}")
         assertTrue(outcome.message, outcome.message.contains("drifted") && outcome.message.contains("limit 51 px"))
@@ -166,7 +166,7 @@ class CalibrationMotionTest {
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
         outcome as CaptureOutcome.Aborted
-        assertEquals(MotionAbort.ROTATION, outcome.reason)
+        assertEquals(CaptureAbort.ROTATION, outcome.reason)
         assertTrue(outcome.message, outcome.message.contains("limit 5°"))
     }
 
@@ -175,7 +175,7 @@ class CalibrationMotionTest {
         val run = calibrate(gyro = false) { tremor(it) + shaking(it, 1.5, 12.0) }
         val outcome = run.outcome
         assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
-        assertEquals(MotionAbort.SHAKING, (outcome as CaptureOutcome.Aborted).reason)
+        assertEquals(CaptureAbort.SHAKING, (outcome as CaptureOutcome.Aborted).reason)
     }
 
     @Test

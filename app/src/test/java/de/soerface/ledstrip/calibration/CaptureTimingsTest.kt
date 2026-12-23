@@ -95,7 +95,7 @@ class CaptureTimingsTest {
         val start = currentTime
         val outcome = capture(s.runner).getOrThrow()
         assertTrue(outcome is CaptureOutcome.Aborted)
-        assertEquals(MotionAbort.SHAKING, (outcome as CaptureOutcome.Aborted).reason)
+        assertEquals(CaptureAbort.SHAKING, (outcome as CaptureOutcome.Aborted).reason)
         assertTrue("took ${currentTime - start} ms", currentTime - start < 6_000)
         assertTrue(s.runner.timings.retakesByGyro > 0)
     }

@@ -26,8 +26,11 @@ interface WledDevice {
     fun close() {}
 }
 
-/** A real WLED device on the network: JSON API over HTTP, LEDs over DDP (UDP 4048). */
-class RealWledDevice(host: String) : WledDevice {
+/**
+ * A real WLED device on the network: JSON API over HTTP, LEDs over DDP (UDP 4048). [streamLock]
+ * is held while the output streams (a Wi-Fi lock, so phone-side power save causes no gaps).
+ */
+class RealWledDevice(host: String, private val streamLock: StreamLock? = null) : WledDevice {
     private val client = WledClient(host)
 
     override val label: String = client.baseUrl.host
@@ -36,5 +39,5 @@ class RealWledDevice(host: String) : WledDevice {
     override suspend fun state(): WledState = client.state()
     override suspend fun setOn(on: Boolean): WledState = client.setOn(on)
 
-    override fun openOutput(ledCount: Int): LedOutput = DdpOutput.udp(client.baseUrl.host, ledCount)
+    override fun openOutput(ledCount: Int): LedOutput = DdpOutput.udp(client.baseUrl.host, ledCount, streamLock = streamLock)
 }

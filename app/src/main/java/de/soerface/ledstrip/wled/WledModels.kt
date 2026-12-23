@@ -14,6 +14,12 @@ data class WledInfo(
     val ip: String = "",
     val brand: String = "",
     val product: String = "",
+    /** True while WLED receives realtime data (DDP, E1.31, ...) and shows it. */
+    val live: Boolean = false,
+    /** Realtime mode in words, e.g. "DDP" (empty when not live). */
+    val lm: String = "",
+    /** IP address the realtime data comes from. */
+    val lip: String = "",
 ) {
     @Serializable
     data class Leds(

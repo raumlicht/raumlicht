@@ -1,0 +1,145 @@
+package de.soerface.ledstrip.calibration
+
+import de.soerface.ledstrip.calibration.CalibrationTestSupport.accuracy
+import de.soerface.ledstrip.calibration.CalibrationTestSupport.camera
+import de.soerface.ledstrip.calibration.sim.LedHistory
+import de.soerface.ledstrip.calibration.sim.VirtualCameraConfig
+import de.soerface.ledstrip.calibration.sim.VirtualFrameSource
+import de.soerface.ledstrip.wled.WledLinkMonitor
+import de.soerface.ledstrip.wled.sim.LayoutShape
+import de.soerface.ledstrip.wled.sim.SimulatedWledDevice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The strip stops following the stream mid-capture (lost UDP packets: WLED leaves realtime mode
+ * after its 2.5 s timeout and plays its own effect). The capture must pause, wait for the strip
+ * and retake what it took blindly, or stop with a clear message; never decode garbage.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class StripDropoutTest {
+    private class Run(
+        val outcome: CaptureOutcome,
+        val result: CalibrationResult?,
+        val progress: List<CaptureProgress>,
+        val runner: CalibrationRunner,
+        val endMillis: Long,
+    )
+
+    /**
+     * Calibrates while realtime packets are lost from [dropFrom] for [dropFor] ms (forever if
+     * null). [unreachable]: HTTP fails during the outage, too. [withLink]: poll WLED's `live`.
+     */
+    private fun TestScope.calibrate(
+        dropFrom: Long,
+        dropFor: Long?,
+        withLink: Boolean = true,
+        unreachable: Boolean = false,
+        dropRealtime: Boolean = true,
+    ): Run {
+        val cam = camera(LayoutShape.SPIRAL, VirtualCameraConfig(noise = 3f))
+        val device = SimulatedWledDevice(cam.layout, backgroundScope, SimulatedWledDevice.Transport.DIRECT)
+        val clock = { currentTime * 1_000_000 }
+        val history = LedHistory(device.leds.value, clock)
+        backgroundScope.launch(Dispatchers.Unconfined) { device.leds.collect { history.record(it) } }
+        val source = VirtualFrameSource(cam, history, clock, fps = 30, latencyMillis = 80)
+        val link = if (withLink) WledLinkMonitor({ device.info() }, clock) else null
+        link?.let { l -> backgroundScope.launch { l.run() } }
+        backgroundScope.launch {
+            delay(dropFrom)
+            device.dropRealtime = dropRealtime
+            device.unreachable = unreachable
+            if (dropFor != null) {
+                delay(dropFor)
+                device.dropRealtime = false
+                device.unreachable = false
+            }
+        }
+        val output = device.openOutput(150)
+        val runner = CalibrationRunner(output, source, CalibrationConfig(), clock, link = link)
+        runner.timings.linkInfo = { link?.summary() ?: "" }
+        val progress = ArrayList<CaptureProgress>()
+        var run: Run? = null
+        backgroundScope.launch {
+            // like the app: the framing pattern was streaming before the capture
+            output.show(runner.patterns.frame(PatternStep.AllOn))
+            delay(1_500)
+            val outcome = runner.capture { progress += it }
+            run = Run(outcome, (outcome as? CaptureOutcome.Completed)?.let { runner.decode(it) }, progress, runner, currentTime)
+        }
+        testScheduler.advanceUntilIdle()
+        while (run == null) {
+            testScheduler.advanceTimeBy(100)
+            testScheduler.runCurrent()
+        }
+        return run!!
+    }
+
+    private fun assertRecovered(run: Run, label: String) {
+        println("$label:\n${run.runner.timings.summary()}")
+        assertTrue("$label: ${run.outcome}", run.outcome is CaptureOutcome.Completed)
+        assertTrue("paused", run.progress.any { it.stripLost })
+        assertTrue("resumed", !run.progress.last().stripLost)
+        assertTrue(run.runner.timings.dropouts >= 1)
+        val result = run.result!!
+        assertTrue(result.failure?.message, result.success)
+        val acc = accuracy(result, camera(LayoutShape.SPIRAL), 0f to 0f)
+        println("$label: $acc")
+        assertTrue(acc.foundFraction > 0.95f)
+        assertEquals(0, acc.wrongFound)
+    }
+
+    @Test
+    fun threeSecondDropoutPausesAndRecovers() = runTest {
+        assertRecovered(calibrate(dropFrom = 4_000, dropFor = 3_000), "3 s drop-out, WLED polled")
+    }
+
+    @Test
+    fun dropoutIsSeenInTheImageWithoutPolling() = runTest {
+        assertRecovered(calibrate(dropFrom = 4_000, dropFor = 3_000, withLink = false), "3 s drop-out, image only")
+    }
+
+    @Test
+    fun wifiOutageWithHttpRecovers() = runTest {
+        assertRecovered(calibrate(dropFrom = 4_000, dropFor = 5_000, unreachable = true), "5 s Wi-Fi outage")
+    }
+
+    @Test
+    fun deviceSignalRetakesTheFramesSinceTheDropout() = runTest {
+        // HTTP fails for 4 s, the image looks fine: the device signal alone pauses the capture,
+        // and every frame of the last seconds is taken again
+        val run = calibrate(dropFrom = 3_000, dropFor = 4_000, unreachable = true, dropRealtime = false)
+        assertRecovered(run, "HTTP outage")
+        assertTrue(run.runner.timings.framesRetakenAfterDropout > 3)
+    }
+
+    @Test
+    fun stripThatNeverRecoversAborts() = runTest {
+        val run = calibrate(dropFrom = 4_000, dropFor = null)
+        val outcome = run.outcome
+        assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
+        outcome as CaptureOutcome.Aborted
+        assertEquals(CaptureAbort.STRIP_NOT_RESPONDING, outcome.reason)
+        assertEquals(CalibrationRunner.STRIP_NOT_RESPONDING, outcome.message)
+        println("never recovers: ${outcome.detail}\n${run.runner.timings.summary()}")
+        // ~10 s of waiting, not forever
+        assertTrue("took ${run.endMillis} ms", run.endMillis < 4_000 + 5_000 + 12_000)
+    }
+
+    @Test
+    fun stripThatNeverRecoversAbortsWithoutPolling() = runTest {
+        val run = calibrate(dropFrom = 4_000, dropFor = null, withLink = false)
+        val outcome = run.outcome
+        assertTrue("$outcome", outcome is CaptureOutcome.Aborted)
+        assertEquals(CaptureAbort.STRIP_NOT_RESPONDING, (outcome as CaptureOutcome.Aborted).reason)
+        assertEquals(CalibrationRunner.STRIP_NOT_RESPONDING, outcome.message)
+    }
+}

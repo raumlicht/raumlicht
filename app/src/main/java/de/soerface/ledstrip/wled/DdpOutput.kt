@@ -18,6 +18,12 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 
+/** Something held while LED frames are streamed (on Android: a Wi-Fi lock against power save). */
+interface StreamLock {
+    fun acquire()
+    fun release()
+}
+
 /** Sends one UDP datagram. Blocking; called from the output's streaming coroutine. */
 fun interface PacketSender : Closeable {
     @Throws(IOException::class)
@@ -57,6 +63,8 @@ class DdpOutput(
     scope: CoroutineScope,
     private val keepAliveMillis: Long = 1_000,
     private val minFrameIntervalMillis: Long = 16, // ~60 fps
+    /** Held while streaming (between the first [show] and [release]/[close]), e.g. a Wi-Fi lock. */
+    private val streamLock: StreamLock? = null,
 ) : LedOutput {
     private val _lastFrame = MutableStateFlow(LedFrame.black(ledCount))
     override val lastFrame: StateFlow<LedFrame> = _lastFrame.asStateFlow()
@@ -73,6 +81,28 @@ class DdpOutput(
     /** Number of frames sent so far (including keep-alive repeats). */
     @Volatile var framesSent: Long = 0
         private set
+
+    /** Frames that could not be sent (e.g. no network), and the last such error. */
+    @Volatile var sendErrors: Long = 0
+        private set
+    @Volatile var lastSendError: String? = null
+        private set
+
+    private val lockMutex = Any()
+    private var lockHeld = false
+
+    private fun setStreaming(on: Boolean) {
+        val l = streamLock ?: return
+        synchronized(lockMutex) {
+            if (on == lockHeld) return
+            lockHeld = on
+            runCatching { if (on) l.acquire() else l.release() }
+        }
+    }
+
+    /** DDP statistics for the calibration details. */
+    fun describe(): String =
+        "DDP frames sent $framesSent, send errors $sendErrors" + (lastSendError?.let { " (last: $it)" } ?: "")
 
     private val job: Job = scope.launch {
         try {
@@ -94,31 +124,36 @@ class DdpOutput(
             framesSent++
             if (_lastError.value != null) _lastError.value = null
         } catch (e: IOException) {
-            _lastError.value = e.message ?: e.toString()
+            sendErrors++
+            lastSendError = e.message ?: e.toString()
+            _lastError.value = lastSendError
         }
     }
 
     override suspend fun show(frame: LedFrame) {
         require(frame.size == ledCount) { "frame has ${frame.size} LEDs, output has $ledCount" }
         current = frame
+        setStreaming(true)
         _lastFrame.value = frame
         changed.trySend(Unit)
     }
 
     override fun release() {
         current = null
+        setStreaming(false)
     }
 
     override fun close() {
         current = null
+        setStreaming(false)
         job.cancel()
     }
 
     companion object {
         /** A [DdpOutput] sending to [host]:[port] with its own IO coroutine scope. */
-        fun udp(host: String, ledCount: Int, port: Int = Ddp.PORT): DdpOutput {
+        fun udp(host: String, ledCount: Int, port: Int = Ddp.PORT, streamLock: StreamLock? = null): DdpOutput {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            return DdpOutput(ledCount, UdpPacketSender(host, port), scope)
+            return DdpOutput(ledCount, UdpPacketSender(host, port), scope, streamLock = streamLock)
         }
     }
 }

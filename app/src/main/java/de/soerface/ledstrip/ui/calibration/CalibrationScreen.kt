@@ -129,7 +129,10 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             onStart = {
                 output?.let {
                     demo.resetDiagnostics()
-                    vm.start(it, demo.source, demo.monitor, diagnostics = demo::diagnostics)
+                    vm.start(
+                        it, demo.source, demo.monitor, diagnostics = demo::diagnostics,
+                        link = deviceViewModel.linkMonitor(), streamInfo = deviceViewModel::streamInfo,
+                    )
                 }
             },
             onRetry = vm::retry,
@@ -210,6 +213,8 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                                     monitor.pxPerRad * (Math.PI / 180).toFloat(),
                                 )
                             },
+                            link = deviceViewModel.linkMonitor(),
+                            streamInfo = deviceViewModel::streamInfo,
                         )
                     }
                 },
@@ -415,7 +420,14 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
             modifier = Modifier.fillMaxWidth(),
             color = Amber,
         )
-        if (state.holdStill) {
+        if (state.stripLost) {
+            Text("Lost connection to the strip – reconnecting…", style = MaterialTheme.typography.titleMedium, color = MovingRed)
+            Text(
+                "The strip stopped showing the patterns. Keep the phone where it is; the affected pictures are taken again once it responds.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (state.holdStill) {
             Text("Hold still…", style = MaterialTheme.typography.titleMedium, color = MovingRed)
             Text(
                 "The camera moved while taking a picture. It is taken again once the phone is steady.",

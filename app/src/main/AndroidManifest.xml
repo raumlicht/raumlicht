@@ -6,6 +6,8 @@
     <!-- Android 17 (API 37) local network protection: needed for HTTP and UDP to the LAN. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Wi-Fi lock while streaming DDP (no power-save gaps) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature
         android:name="android.hardware.camera"

@@ -2,6 +2,7 @@ package de.soerface.ledstrip.calibration3d
 
 import de.soerface.ledstrip.calibration.CalibrationConfig
 import de.soerface.ledstrip.calibration.CalibrationRunner
+import de.soerface.ledstrip.wled.WledLinkMonitor
 import de.soerface.ledstrip.calibration.CameraFrame
 import de.soerface.ledstrip.calibration.CaptureOutcome
 import de.soerface.ledstrip.calibration.FrameSource
@@ -126,6 +127,8 @@ data class WalkState(
     val captureFrame: Int = 0,
     val captureTotal: Int = 0,
     val holdStill: Boolean = false,
+    /** During a capture: the strip stopped following the stream, waiting for it. */
+    val stripLost: Boolean = false,
     /** The last capture was stopped (motion) or found too few LEDs. */
     val error: String? = null,
     val details: String? = null,
@@ -162,6 +165,10 @@ class WalkSession(
     private val work: CoroutineDispatcher = Dispatchers.Default,
     /** The reconstruction (not thread-safe: must be one thread). */
     private val reconstruction: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    /** Whether the device follows the stream (polled while capturing), null: by the image only. */
+    private val link: WledLinkMonitor? = null,
+    /** DDP send statistics for the details. */
+    private val streamInfo: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(WalkState())
     val state: StateFlow<WalkState> = _state.asStateFlow()
@@ -405,23 +412,28 @@ class WalkSession(
         stopStatusStream()
         val orientation = sensors.orientation()
         val start = clock()
-        val runner = CalibrationRunner(output, camera, config.decoder, clock, sensors.motion.takeIf { it.available }, config.motion)
+        val runner = CalibrationRunner(output, camera, config.decoder, clock, sensors.motion.takeIf { it.available }, config.motion, link)
+        runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
         _state.update { it.copy(captureTotal = runner.totalFrames) }
+        val linkJob = link?.let { l -> scope.launch { l.run() } }
         val outcome = try {
             output.show(runner.patterns.frame(runner.patterns.steps.first()))
             camera.lock()
             delay(300)
             withContext(work) {
-                runner.capture { p -> _state.update { it.copy(captureFrame = p.frame, captureTotal = p.total, holdStill = p.holdStill) } }
+                runner.capture { p -> _state.update { it.copy(captureFrame = p.frame, captureTotal = p.total, holdStill = p.holdStill, stripLost = p.stripLost) } }
             }
         } catch (e: CancellationException) {
+            linkJob?.cancel()
             camera.unlock()
             throw e
         } catch (e: Exception) {
+            linkJob?.cancel()
             camera.unlock()
             finishCapture(error = e.message ?: e.toString(), details = details(runner, null, null))
             return
         }
+        linkJob?.cancel()
         camera.unlock()
         val end = clock()
         when (outcome) {
@@ -431,7 +443,7 @@ class WalkSession(
             }
             is CaptureOutcome.Completed -> Unit
         }
-        _state.update { it.copy(phase = WalkPhase.ANALYSING, holdStill = false) }
+        _state.update { it.copy(phase = WalkPhase.ANALYSING, holdStill = false, stripLost = false) }
         startStatusStream()
         val gravity = sensors.gravityCam(start - config.gravityLeadMillis * 1_000_000, end)
         try {
@@ -467,7 +479,7 @@ class WalkSession(
     private fun finishCapture(error: String?, details: String?) {
         resetCounter = true
         autoCapture.reset()
-        _state.update { it.copy(phase = WalkPhase.WALK, error = error, details = details, holdStill = false) }
+        _state.update { it.copy(phase = WalkPhase.WALK, error = error, details = details, holdStill = false, stripLost = false) }
         startStatusStream()
     }
 
