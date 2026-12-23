@@ -21,9 +21,9 @@ data class EffectParams(
     /** Origin of the radial effects, in effect space (see [EffectSpace]). */
     val originX: Float = 0.5f,
     val originY: Float = 0.5f,
-    /** Direction of the 3D effects (Rise: up or down, Spin: [Direction3D.DOWN] clockwise seen from above, Wave: any). */
+    /** Direction of Spin: [Direction3D.DOWN] clockwise seen from above, else counter-clockwise. */
     val direction3D: Direction3D = Direction3D.UP,
-    /** Origin of the 3D effects (Sphere's centre, Spin's axis), in normalized 3D effect space (see [EffectSpace]). */
+    /** Origin in 3D (Ripple's and Breathe's centre, Spin's axis), in normalized 3D effect space (see [EffectSpace]); used with a 3D map. */
     val origin3X: Float = 0.5f,
     val origin3Y: Float = 0.5f,
     val origin3Z: Float = 0.5f,
@@ -41,6 +41,21 @@ data class EffectParams(
     /** Path: scales every point's width, 0..1 (see [PathEffect.widthScale]; 0.5 = 1x). */
     val width: Float = 0.5f,
     val pathMode: PathMode = PathMode.LOOP,
+    /**
+     * Sweep: how many bands are in the room at once. 1 (or less): a single band crosses the
+     * shape, then the next one starts; more: a wave train with a wavelength of 1/[waves] effect
+     * units (so about this many crests along the longer side), moving at [SweepEffect.TRAIN_SPEED].
+     */
+    val waves: Float = 1f,
+    /** Sweep: true = one colour ([color]); false = the [palette] (one colour per band, or along the train). */
+    val solid: Boolean = true,
+    /** Sweep with a single band: the glow it leaves behind, 0 (none) .. 1 (four band widths long). */
+    val trail: Float = 0f,
+    /**
+     * Live modulations (for a later "react to music"): each scales one parameter per frame from a
+     * live input (see [Modulation]). Empty: the parameters are used as they are.
+     */
+    val modulations: List<Modulation> = emptyList(),
 ) {
     /** Effect time runs this much faster than real time: 0.25x .. 4x, 1x in the middle. */
     val speedFactor: Double get() = 4.0.pow(2.0 * speed.coerceIn(0f, 1f) - 1.0)
@@ -63,6 +78,7 @@ enum class EffectKind(
     val label: String,
     val description: String,
     val usesDirection: Boolean,
+    /** Uses an origin: on the 2D map ([EffectParams.originX]) and, with a 3D map, in space ([EffectParams.origin3X]). */
     val usesOrigin: Boolean,
     /** True: one colour ([EffectParams.color]); false: a palette. */
     val usesColor: Boolean,
@@ -74,16 +90,20 @@ enum class EffectKind(
     val directions3D: List<Pair<Direction3D, String>> = emptyList(),
     /** Uses the 3D origin (tap an LED in the 3D view to move it). */
     val usesOrigin3D: Boolean = false,
+    /** Offers both: one colour or a palette ([EffectParams.solid]). */
+    val colorOrPalette: Boolean = false,
 ) {
     SWEEP(
-        "Sweep", "A soft band of light moves across the strip's shape. Drag on the map to set the direction, or swipe on the 3D view: then a plane sweeps through the room.",
+        "Sweep", "Bands of light move across the shape: one at a time or a whole train of waves. Drag on the map to set the direction, or swipe on the 3D view (or pick Up, Down …): then planes sweep through the room.",
         usesDirection = true, usesOrigin = false, usesColor = true, sizeLabel = "Width",
-        defaults = EffectParams(angle = 0f, size = 0.4f, color = 0xFFB547),
+        defaults = EffectParams(angle = 0f, size = 0.4f, color = 0xFFB547, palette = EffectPalette.OCEAN),
+        colorOrPalette = true,
     ),
     RIPPLE(
-        "Ripple", "Rings spread from a point. Tap the map to drop a new ring there.",
+        "Ripple", "Rings spread from a point, spherical shells through the room with a 3D map. Tap to move the centre and fire one there.",
         usesDirection = false, usesOrigin = true, usesColor = false, sizeLabel = "Ring width",
         defaults = EffectParams(size = 0.35f, palette = EffectPalette.OCEAN),
+        usesOrigin3D = true,
     ),
     RAINBOW(
         "Rainbow", "Colours flow across the shape along a direction. Drag on the map to turn it, or swipe on the 3D view for a direction in space.",
@@ -91,12 +111,13 @@ enum class EffectKind(
         defaults = EffectParams(angle = 0f, size = 0.3f, palette = EffectPalette.RAINBOW),
     ),
     PULSE(
-        "Breathe", "Light breathes out from a centre and back. Tap or drag on the map to move the centre.",
+        "Breathe", "Light breathes out from a centre and back (a ball in the room with a 3D map). Tap to move the centre.",
         usesDirection = false, usesOrigin = true, usesColor = false, sizeLabel = "Softness",
         defaults = EffectParams(size = 0.5f, palette = EffectPalette.WARM),
+        usesOrigin3D = true,
     ),
     PLASMA(
-        "Plasma", "Smooth noise flowing over the strip's shape.",
+        "Plasma", "Smooth noise flowing over the shape, through the room with a 3D map.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Blob size",
         defaults = EffectParams(size = 0.5f, speed = 0.4f, palette = EffectPalette.OCEAN),
     ),
@@ -109,18 +130,6 @@ enum class EffectKind(
         "Path", "A light travels along a path you draw on the map, with a colour and a speed at each of its points.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Head",
         defaults = EffectParams(size = 0.25f, speed = 0.5f, tail = 0.4f, width = 0.5f),
-    ),
-    RISE(
-        "Rise", "Bands of light rise through the room along gravity (or sink).",
-        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Band",
-        defaults = EffectParams(size = 0.35f, palette = EffectPalette.WARM, direction3D = Direction3D.UP),
-        needs3D = true, directions3D = listOf(Direction3D.UP to "Up", Direction3D.DOWN to "Down"),
-    ),
-    SPHERE(
-        "Sphere", "Shells of light expand through space from a point. Tap an LED in the 3D view to move the centre.",
-        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Shell width",
-        defaults = EffectParams(size = 0.35f, palette = EffectPalette.NEON),
-        needs3D = true, usesOrigin3D = true,
     ),
     SPIN(
         "Spin", "A lighthouse beam turns around a vertical axis. Tap an LED in the 3D view to move the axis.",
@@ -141,22 +150,6 @@ enum class EffectKind(
         defaults = EffectParams(size = 0.55f, palette = EffectPalette.FIRE, speed = 0.55f),
         needs3D = true,
     ),
-    PLASMA3D(
-        "Nebula", "3D noise drifting through the room: like Plasma, but in space.",
-        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Blob size",
-        defaults = EffectParams(size = 0.5f, speed = 0.4f, palette = EffectPalette.NEON),
-        needs3D = true,
-    ),
-    WAVE(
-        "Wave", "A wave travels through the room in one direction.",
-        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Wavelength",
-        defaults = EffectParams(size = 0.4f, palette = EffectPalette.OCEAN, direction3D = Direction3D.RIGHT),
-        needs3D = true,
-        directions3D = listOf(
-            Direction3D.RIGHT to "Right", Direction3D.LEFT to "Left", Direction3D.UP to "Up",
-            Direction3D.DOWN to "Down", Direction3D.FRONT to "To front", Direction3D.BACK to "To back",
-        ),
-    ),
     ;
 
     fun create(): Effect = when (this) {
@@ -167,12 +160,14 @@ enum class EffectKind(
         PLASMA -> PlasmaEffect()
         CHASE -> ChaseEffect()
         PATH -> PathEffect()
-        RISE -> RiseEffect()
-        SPHERE -> SphereEffect()
         SPIN -> SpinEffect()
         RAIN -> RainEffect()
         FIRE -> FireEffect()
-        PLASMA3D -> Plasma3DEffect()
-        WAVE -> WaveEffect()
+    }
+
+    companion object {
+        /** The kind saved as [name] (also the old, merged ones: see [EffectMigration]), or null. */
+        fun fromSaved(name: String?): EffectKind? =
+            entries.firstOrNull { it.name == name } ?: EffectMigration.MERGED[name]
     }
 }

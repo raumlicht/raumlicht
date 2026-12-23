@@ -517,7 +517,7 @@ private fun worldOf(g: MapGeometry3D, x: Float, y: Float, z: Float, out: FloatAr
     out[2] = rx * g.rightZ + rz * g.frontZ
 }
 
-/** Effects mode on the 3D view: the 3D origin (Sphere's centre, Spin's axis), the direction of Rise / Wave, or a 2D effect's origin at its nearest LED. */
+/** Effects mode on the 3D view: the 3D origin (Ripple's and Breathe's centre, Spin's axis) or the direction of Sweep / Rainbow. */
 private fun DrawScope.drawEffectOverlay3D(effects: EffectsUiState, space: EffectSpace, g: MapGeometry3D, p: Projection3D, cam: OrbitCamera) {
     val kind = effects.kind
     val params = effects.current

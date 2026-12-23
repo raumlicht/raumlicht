@@ -18,7 +18,9 @@ import kotlinx.coroutines.yield
  * for WLED's realtime mode).
  *
  * Effect time advances with real time times the speed ([EffectParams.speedFactor]), so changing
- * the speed does not make the effect jump. Not thread safe: use from the [scope]'s (single)
+ * the speed does not make the effect jump. [crossfadeTo] blends from the current effect to
+ * another over a few seconds (both keep running meanwhile, each with its own time and speed).
+ * Live [inputs] modulate the parameters per frame (see [Modulation]). Not thread safe: use from the [scope]'s (single)
  * thread, in the app the main thread.
  */
 class EffectPlayer(
@@ -43,6 +45,40 @@ class EffectPlayer(
             field = value
             if (!playing) renderPreview()
         }
+
+    /** Live inputs for the parameters' [EffectParams.modulations] (none yet: music comes later). */
+    var inputs: ModInputs = ModInputs.NONE
+
+    /** The effect faded out by [crossfadeTo], with its parameters and time; null when no fade runs. */
+    private var fromEffect: Effect? = null
+    private var fromParams: EffectParams = EffectParams()
+    private var fromTime: Double = 0.0
+    /** Real seconds into the fade, and its length. */
+    private var fadeAt: Double = 0.0
+    private var fadeLength: Double = 0.0
+    private val fromBuffer = IntArray(space.size)
+
+    /** True while a crossfade runs. */
+    val fading: Boolean get() = fromEffect != null
+
+    /**
+     * Switches to [next] with [nextParams], blending over [seconds] (real time; 0 or less: a hard
+     * cut). The new effect starts at effect time 0.
+     */
+    fun crossfadeTo(next: Effect, nextParams: EffectParams, seconds: Double) {
+        if (seconds > 0.0) {
+            fromEffect = effect
+            fromParams = params
+            fromTime = time
+            fadeAt = 0.0
+            fadeLength = seconds
+        } else {
+            fromEffect = null
+        }
+        time = 0.0
+        effect = next
+        params = nextParams
+    }
 
     /** Global brightness 0..1 (squared, like the painter's, see [MapPainter.scale]). */
     var brightness: Float = 1f
@@ -81,6 +117,11 @@ class EffectPlayer(
         if (!playing) renderPreview()
     }
 
+    /** A live trigger (a beat, later): see [Effect.trigger]. */
+    fun trigger() {
+        effect.trigger(time)
+    }
+
     /** A tap on LED [i] (3D view): 2D effects get its 2D position, 3D effects its 3D one. */
     fun tapLed(i: Int) {
         if (i !in 0 until space.size) return
@@ -94,7 +135,7 @@ class EffectPlayer(
         var next = last
         while (true) {
             val now = clock()
-            time += (now - last) / 1000.0 * params.speedFactor
+            advance((now - last) / 1000.0)
             last = now
             showFrame()
             next += frameMillis
@@ -109,17 +150,32 @@ class EffectPlayer(
         }
     }
 
+    /** Moves the effect time(s) on by [seconds] of real time. */
+    internal fun advance(seconds: Double) {
+        time += seconds * Modulations.apply(params, inputs).speedFactor
+        if (fromEffect != null) {
+            fromTime += seconds * Modulations.apply(fromParams, inputs).speedFactor
+            fadeAt += seconds
+            if (fadeAt >= fadeLength) fromEffect = null
+        }
+    }
+
     private suspend fun showFrame() {
         val shown = render()
-        val f = brightness.coerceIn(0f, 1f).let { it * it }
+        val f = (brightness.coerceIn(0f, 1f) * Modulations.brightness(params, inputs)).let { it * it }
         val sent = if (f >= 1f) shown else IntArray(shown.size) { MapPainter.blend(0, shown[it], f) }
         output.show(LedFrame.fromColors(sent))
         framesShown++
     }
 
     /** Renders the current time into a new display array (the only per-frame allocation besides the sent frame). */
-    private fun render(): IntArray {
-        effect.render(time, space, params, buffer)
+    internal fun render(): IntArray {
+        effect.render(time, space, Modulations.apply(params, inputs), buffer)
+        val from = fromEffect
+        if (from != null) {
+            from.render(fromTime, space, Modulations.apply(fromParams, inputs), fromBuffer)
+            blend(fromBuffer, buffer, fadeLevel(fadeAt / fadeLength), buffer)
+        }
         val shown = buffer.copyOf()
         _display.value = shown
         return shown
@@ -127,5 +183,23 @@ class EffectPlayer(
 
     private fun renderPreview() {
         render()
+    }
+
+    companion object {
+        /** How far a fade [x] (0..1 of its time) is: smooth at both ends. */
+        fun fadeLevel(x: Double): Float = smoothstep(0f, 1f, x.toFloat())
+
+        /** [a] blended towards [b] by [f] (0 = a, 1 = b) per channel, into [out]. */
+        fun blend(a: IntArray, b: IntArray, f: Float, out: IntArray) {
+            val k = f.coerceIn(0f, 1f)
+            for (i in out.indices) {
+                val ca = a[i]
+                val cb = b[i]
+                val r = ((ca shr 16) and 0xFF) + (((cb shr 16) and 0xFF) - ((ca shr 16) and 0xFF)) * k
+                val g = ((ca shr 8) and 0xFF) + (((cb shr 8) and 0xFF) - ((ca shr 8) and 0xFF)) * k
+                val bl = (ca and 0xFF) + ((cb and 0xFF) - (ca and 0xFF)) * k
+                out[i] = ((r + 0.5f).toInt() shl 16) or ((g + 0.5f).toInt() shl 8) or (bl + 0.5f).toInt()
+            }
+        }
     }
 }

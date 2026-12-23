@@ -24,6 +24,9 @@ interface Effect {
 
     /** The user tapped an LED at (x, y, z) in 3D effect space at effect time [t]. */
     fun tap3(x: Float, y: Float, z: Float, t: Double) {}
+
+    /** A live trigger at effect time [t] (planned: a beat of the music, see [Modulation]): Ripple fires a ring from its origin. */
+    fun trigger(t: Double) {}
 }
 
 /** Unit vector of [angleDeg] in effect space (y down, so 90° points up). */
@@ -47,11 +50,27 @@ internal fun EffectSpace.along(i: Int, params: EffectParams, dx: Float, dy: Floa
     if (is3D && params.inSpace) x[i] * params.dir3X + y[i] * params.dir3Y + z[i] * params.dir3Z
     else u[i] * dx + v[i] * dy
 
-/** A soft band of light moving across space along the direction (on the map, or through the room with a 3D direction). */
+/**
+ * Sweep: bands of light moving along the direction (on the map, or through the room with a 3D
+ * direction, see [along]).
+ *
+ * - [EffectParams.waves] <= 1: a single band crosses from just before the first LED to just after
+ *   the last in [PERIOD], then the next starts; with a [EffectParams.trail] it leaves a glow
+ *   behind (the old Rise, see [EffectMigration]).
+ * - more: a wave train with wavelength 1 / waves effect units moving at [TRAIN_SPEED]; each crest
+ *   is a band of the width (at most half the wavelength: then the crests merge into a smooth
+ *   wave, the old Wave).
+ *
+ * Colours: one ([EffectParams.solid]) or the palette, per band (single) or along the train.
+ */
 class SweepEffect : Effect {
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val dx = dirX(params.angle)
         val dy = dirY(params.angle)
+        if (params.waves > 1f + 1e-4f) train(t, space, params, dx, dy, out) else single(t, space, params, dx, dy, out)
+    }
+
+    private fun single(t: Double, space: EffectSpace, params: EffectParams, dx: Float, dy: Float, out: IntArray) {
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE
         for (i in 0 until space.size) {
@@ -61,42 +80,119 @@ class SweepEffect : Effect {
         }
         val w = bandWidth(params.size)
         val pos = bandCenter(t, lo, hi, w)
+        val trailLen = TRAIL_WIDTHS * w * params.trail.coerceIn(0f, 1f)
+        val k = floor(t / PERIOD)
+        val color = if (params.solid) params.color else params.palette.sample((k * BAND_HUE_STEP).toFloat())
+        val prev = if (params.solid) params.color else params.palette.sample(((k - 1) * BAND_HUE_STEP).toFloat())
+        // where the previous band is now (beyond the end), for the rest of its trail
+        val prevPos = pos + (hi - lo) + 2f * w
         for (i in 0 until space.size) {
             val p = space.along(i, params, dx, dy)
-            out[i] = scaleColor(params.color, bump((p - pos) / w))
+            val lv = maxOf(bump((p - pos) / w), trail(p, pos, trailLen))
+            val prevLv = trail(p, prevPos, trailLen) * PREV_TRAIL
+            out[i] = if (prevLv > lv) scaleColor(prev, prevLv) else scaleColor(color, lv)
+        }
+    }
+
+    private fun train(t: Double, space: EffectSpace, params: EffectParams, dx: Float, dy: Float, out: IntArray) {
+        val lambda = wavelength(params.waves)
+        val w = trainWidth(params.size, lambda)
+        // measured from the middle of the space, so the train does not depend on where the LEDs are
+        val mid = if (space.is3D && params.inSpace) 0.5f * (params.dir3X + params.dir3Y + params.dir3Z) else 0.5f * (dx + dy)
+        val shift = (t * TRAIN_SPEED).toFloat()
+        for (i in 0 until space.size) {
+            val p = space.along(i, params, dx, dy) - mid
+            val phase = (p - shift) / lambda
+            val d = phase - kotlin.math.round(phase)
+            val lv = bump(d * lambda / w).let { it * it }
+            out[i] = scaleColor(if (params.solid) params.color else params.palette.sample(phase * TRAIN_HUE_STEP), lv)
         }
     }
 
     companion object {
-        /** Effect-time seconds for one pass across the strip. */
+        /** Effect-time seconds for one pass of a single band across the strip. */
         const val PERIOD = 2.5
+
+        /** Effect units per effect-time second of the wave train. */
+        const val TRAIN_SPEED = 0.3
+
+        /** Palette step from one band to the next (single band) / per wavelength (train). */
+        const val BAND_HUE_STEP = 0.21
+        const val TRAIN_HUE_STEP = 0.2f
+
+        /** Trail length at [EffectParams.trail] = 1, in band widths, its brightness, and the previous band's share. */
+        const val TRAIL_WIDTHS = 4f
+        const val TRAIL_LEVEL = 0.35f
+        const val PREV_TRAIL = 0.6f
+
+        const val MAX_WAVES = 10f
 
         /** Half width of the band in effect units. */
         fun bandWidth(size: Float): Float = 0.04f + 0.36f * size.coerceIn(0f, 1f)
 
+        /**
+         * Half width of the train's crests: the band width, at most half the wavelength (then the
+         * crests merge into a smooth wave); for long waves the slider's end still reaches that.
+         */
+        fun trainWidth(size: Float, lambda: Float): Float {
+            val half = lambda / 2f
+            val stretch = maxOf(1f, half / bandWidth(1f))
+            return minOf(bandWidth(size) * stretch, half)
+        }
+
+        /** Wavelength of the train with [waves] waves, effect units. */
+        fun wavelength(waves: Float): Float = 1f / waves.coerceIn(1f, MAX_WAVES)
+
         /** Where the band's centre is along the axis: from just before [lo] to just after [hi], then again. */
         fun bandCenter(t: Double, lo: Float, hi: Float, w: Float): Float =
             lo - w + frac(t / PERIOD).toFloat() * (hi - lo + 2f * w)
+
+        /** The glow behind a band at [pos] (at smaller positions), [len] long; 0 without a trail. */
+        fun trail(p: Float, pos: Float, len: Float): Float {
+            if (len <= 0f) return 0f
+            val d = pos - p
+            if (d <= 0f) return 0f
+            val k = 1f - d / len
+            return if (k <= 0f) 0f else TRAIL_LEVEL * k * k
+        }
     }
 }
 
 /**
- * Rings expanding from the origin, every [autoPeriod] seconds, plus rings fired by taps from where
- * they were tapped. Overlapping rings add up.
+ * Rings expanding from the origin every [autoPeriod] seconds, plus rings fired by taps from where
+ * they were tapped; overlapping rings add up. With a 3D map ([EffectSpace.is3D]) they are
+ * spherical shells around the 3D origin (and the LEDs tapped in 3D), else circles on the map.
  */
 class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
-    private val tapU = FloatArray(MAX_TAPS)
-    private val tapV = FloatArray(MAX_TAPS)
+    private val tapX = FloatArray(MAX_TAPS)
+    private val tapY = FloatArray(MAX_TAPS)
+    private val tapZ = FloatArray(MAX_TAPS)
     private val tapT = DoubleArray(MAX_TAPS) { Double.NaN }
+    /** The tap was in 3D (tap3) or on the map (tap); only the kind matching the space is drawn. */
+    private val tap3D = BooleanArray(MAX_TAPS)
     private var nextTap = 0
+    /** Triggers (beats): rings from the origin. */
+    private val trigT = DoubleArray(MAX_TAPS) { Double.NaN }
+    private var nextTrig = 0
     private var r = FloatArray(0)
     private var g = FloatArray(0)
     private var b = FloatArray(0)
 
-    override fun tap(u: Float, v: Float, t: Double) {
-        tapU[nextTap] = u
-        tapV[nextTap] = v
+    override fun tap(u: Float, v: Float, t: Double) = add(u, v, 0f, t, false)
+
+    override fun tap3(x: Float, y: Float, z: Float, t: Double) = add(x, y, z, t, true)
+
+    override fun trigger(t: Double) {
+        trigT[nextTrig] = t
+        nextTrig = (nextTrig + 1) % MAX_TAPS
+    }
+
+    private fun add(x: Float, y: Float, z: Float, t: Double, in3D: Boolean) {
+        tapX[nextTap] = x
+        tapY[nextTap] = y
+        tapZ[nextTap] = z
         tapT[nextTap] = t
+        tap3D[nextTap] = in3D
         nextTap = (nextTap + 1) % MAX_TAPS
     }
 
@@ -107,44 +203,63 @@ class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
         } else {
             r.fill(0f); g.fill(0f); b.fill(0f)
         }
+        val is3D = space.is3D
+        val ox = if (is3D) params.origin3X else params.originX
+        val oy = if (is3D) params.origin3Y else params.originY
+        val oz = if (is3D) params.origin3Z else 0f
         val w = ringWidth(params.size)
+        val reach = reach(space, is3D, ox, oy, oz) + w
+        val life = reach / RING_SPEED.toDouble()
         if (autoPeriod > 0 && autoPeriod.isFinite()) {
-            val life = lifetime(space, params.originX, params.originY, w)
             val first = floor((t - life) / autoPeriod).toLong().coerceAtLeast(0)
             val last = floor(t / autoPeriod).toLong()
             for (k in first..last) {
-                ring(space, params.originX, params.originY, t - k * autoPeriod, w, params.palette.sample(k * 0.17f))
+                ring(space, is3D, ox, oy, oz, t - k * autoPeriod, w, reach, params.palette.sample(k * 0.17f))
             }
         }
         for (s in 0 until MAX_TAPS) {
-            val t0 = tapT[s]
+            val t0 = trigT[s]
             if (t0.isNaN() || t < t0) continue
+            if (t - t0 > life) { trigT[s] = Double.NaN; continue }
+            ring(space, is3D, ox, oy, oz, t - t0, w, reach, params.palette.sample(0.35f + s * 0.23f))
+        }
+        for (s in 0 until MAX_TAPS) {
+            val t0 = tapT[s]
+            if (t0.isNaN() || t < t0 || tap3D[s] != is3D) continue
+            val tapReach = reach(space, is3D, tapX[s], tapY[s], tapZ[s]) + w
             val age = t - t0
-            if (age > lifetime(space, tapU[s], tapV[s], w)) {
+            if (age > tapReach / RING_SPEED) {
                 tapT[s] = Double.NaN
                 continue
             }
-            ring(space, tapU[s], tapV[s], age, w, params.palette.sample(0.5f + s * 0.29f))
+            ring(space, is3D, tapX[s], tapY[s], tapZ[s], age, w, tapReach, params.palette.sample(0.5f + s * 0.29f))
         }
         for (i in 0 until n) {
             out[i] = (ch(r[i]) shl 16) or (ch(g[i]) shl 8) or ch(b[i])
         }
     }
 
-    private fun lifetime(space: EffectSpace, ox: Float, oy: Float, w: Float): Double =
-        (space.maxDistanceFrom(ox, oy) + w) / RING_SPEED.toDouble()
+    private fun reach(space: EffectSpace, is3D: Boolean, ox: Float, oy: Float, oz: Float): Float =
+        if (is3D) space.maxDistance3From(ox, oy, oz) else space.maxDistanceFrom(ox, oy)
 
-    private fun ring(space: EffectSpace, ox: Float, oy: Float, age: Double, w: Float, color: Int) {
+    private fun ring(space: EffectSpace, is3D: Boolean, ox: Float, oy: Float, oz: Float, age: Double, w: Float, reach: Float, color: Int) {
         val radius = radius(age)
-        val reach = space.maxDistanceFrom(ox, oy) + w
         val amp = (1f - radius / reach).coerceIn(0f, 1f).let { 0.25f + 0.75f * it }
         val cr = ((color shr 16) and 0xFF) * amp
         val cg = ((color shr 8) and 0xFF) * amp
         val cb = (color and 0xFF) * amp
         for (i in 0 until space.size) {
-            val dx = space.u[i] - ox
-            val dy = space.v[i] - oy
-            val k = bump((sqrt(dx * dx + dy * dy) - radius) / w)
+            val d = if (is3D) {
+                val dx = space.x[i] - ox
+                val dy = space.y[i] - oy
+                val dz = space.z[i] - oz
+                sqrt(dx * dx + dy * dy + dz * dz)
+            } else {
+                val dx = space.u[i] - ox
+                val dy = space.v[i] - oy
+                sqrt(dx * dx + dy * dy)
+            }
+            val k = bump((d - radius) / w)
             if (k > 0f) {
                 r[i] += cr * k; g[i] += cg * k; b[i] += cb * k
             }
@@ -196,21 +311,30 @@ class RainbowEffect : Effect {
     }
 }
 
-/** A disc of light that breathes out from the origin and back, coloured by distance. */
+/** A disc of light (a ball with a 3D map) that breathes out from the origin and back, coloured by distance. */
 class PulseEffect : Effect {
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
-        val ox = params.originX
-        val oy = params.originY
-        val reach = space.maxDistanceFrom(ox, oy).coerceAtLeast(0.05f)
+        val is3D = space.is3D
+        val ox = if (is3D) params.origin3X else params.originX
+        val oy = if (is3D) params.origin3Y else params.originY
+        val oz = params.origin3Z
+        val reach = (if (is3D) space.maxDistance3From(ox, oy, oz) else space.maxDistanceFrom(ox, oy)).coerceAtLeast(0.05f)
         val s = (0.5 - 0.5 * cos(2 * PI * t / PERIOD)).toFloat()
         val radius = reach * (0.08f + 0.97f * s)
         val edge = reach * (0.06f + 0.5f * params.size.coerceIn(0f, 1f))
         val level = 0.3f + 0.7f * s
         val drift = (t * 0.03).toFloat()
         for (i in 0 until space.size) {
-            val dx = space.u[i] - ox
-            val dy = space.v[i] - oy
-            val d = sqrt(dx * dx + dy * dy)
+            val d = if (is3D) {
+                val dx = space.x[i] - ox
+                val dy = space.y[i] - oy
+                val dz = space.z[i] - oz
+                sqrt(dx * dx + dy * dy + dz * dz)
+            } else {
+                val dx = space.u[i] - ox
+                val dy = space.v[i] - oy
+                sqrt(dx * dx + dy * dy)
+            }
             val k = 1f - smoothstep(radius - edge, radius + edge, d)
             out[i] = scaleColor(params.palette.sample(d / reach * 0.6f - drift), k * level)
         }
@@ -222,9 +346,10 @@ class PulseEffect : Effect {
     }
 }
 
-/** Smooth 2D value noise flowing over the strip's shape, mapped to a palette. */
+/** Smooth value noise flowing over the strip's shape (2D), or through the room with a 3D map, mapped to a palette. */
 class PlasmaEffect : Effect {
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
+        if (space.is3D) return render3D(t, space, params, out)
         val k = 1.2f + 5f * (1f - params.size.coerceIn(0f, 1f))
         val tf = t.toFloat()
         val drift = (t * 0.02).toFloat()
@@ -233,6 +358,23 @@ class PlasmaEffect : Effect {
             val y = space.v[i] * k
             val a = noise(x + 0.35f * tf, y + 0.15f * tf)
             val b = noise(2f * x - 0.25f * tf + 17.3f, 2f * y + 0.3f * tf + 4.1f)
+            val f = 0.65f * a + 0.35f * b
+            val c = ((f - 0.2f) / 0.6f).coerceIn(0f, 1f)
+            out[i] = params.palette.sample(c * 0.85f + drift)
+        }
+    }
+
+    /** 3D noise drifting through the room (the former Nebula). */
+    private fun render3D(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
+        val k = 1.2f + 5f * (1f - params.size.coerceIn(0f, 1f))
+        val tf = t.toFloat()
+        val drift = (t * 0.02).toFloat()
+        for (i in 0 until space.size) {
+            val x = space.x[i] * k
+            val y = space.y[i] * k
+            val z = space.z[i] * k
+            val a = noise3(x + 0.3f * tf, y + 0.12f * tf, z - 0.2f * tf)
+            val b = noise3(2f * x - 0.22f * tf + 17.3f, 2f * y + 0.27f * tf + 4.1f, 2f * z + 0.1f * tf + 8.8f)
             val f = 0.65f * a + 0.35f * b
             val c = ((f - 0.2f) / 0.6f).coerceIn(0f, 1f)
             out[i] = params.palette.sample(c * 0.85f + drift)

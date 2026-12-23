@@ -19,6 +19,7 @@ import de.soerface.ledstrip.data.Saved3D
 import de.soerface.ledstrip.mapping3d.LedMap3D
 import de.soerface.ledstrip.data.SavedPaint
 import de.soerface.ledstrip.effects.EffectKind
+import de.soerface.ledstrip.effects.EffectMigration
 import de.soerface.ledstrip.effects.EffectParams
 import de.soerface.ledstrip.effects.EffectPlayer
 import de.soerface.ledstrip.effects.EffectSpace
@@ -413,7 +414,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                         ledMap = maps2D.first, mapPhoto = maps2D.second, ledMap3D = maps2D.third,
                     )
                 }
-                saved?.let { restoreSettings(it) }
+                val heightRange = maps2D.third?.let { m ->
+                    val g = MapGeometry3D.of(m)
+                    EffectSpace.of(g.frontProjection(), g).let { it.maxY - it.minY }
+                } ?: 1f
+                val leftovers = saved?.let { restoreSettings(it, heightRange) }.orEmpty()
                 val colors = saved?.let { RoomMaps.adaptColors(it.colors, it.segments, addressing) }
                 setupPainting(maps2D.first, maps2D.third, colors)
                 // show the painted state or the effect again, so the strip looks as it was left
@@ -742,14 +747,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun restoreSettings(saved: SavedPaint) {
+    /**
+     * Restores the map screen's settings. Effects that were merged into others (Wave, Rise →
+     * Sweep, …) are converted ([EffectMigration]); [heightRange]: the room's LED height in 3D
+     * effect units, for Rise. Returns old settings that gave way (to keep as presets).
+     */
+    private fun restoreSettings(saved: SavedPaint, heightRange: Float): List<Triple<String, EffectKind, EffectParams>> {
+        val migrated = EffectMigration.migrate(saved.effect, saved.effectParams, heightRange)
         _effects.update {
             EffectsUiState(
                 mode = MapMode.entries.firstOrNull { m -> m.name == saved.mode } ?: MapMode.PAINT,
-                kind = EffectKind.entries.firstOrNull { k -> k.name == saved.effect } ?: it.kind,
-                params = saved.effectParams.mapNotNull { (k, v) ->
-                    EffectKind.entries.firstOrNull { e -> e.name == k }?.let { e -> e to v }
-                }.toMap(),
+                kind = migrated.kind ?: it.kind,
+                params = migrated.params,
             )
         }
         _paint.update {
@@ -766,6 +775,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 brushMode3D = BrushMode3D.fromSaved(saved.brushMode3D),
             )
         }
+        return migrated.leftovers
     }
 
     /** A paint action happened: stop a test pattern, send, and save soon. */
@@ -961,7 +971,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun effectTap(x: Float, y: Float) {
         val player = effectPlayer ?: return
         // a 3D effect's origin on the 2D view: the LED tapped
-        if (_effects.value.kind.usesOrigin3D) {
+        if (_effects.value.kind.usesOrigin3D && player.space.is3D) {
             _geometry.value?.nearest(x, y)?.let { effectTapLed(it) }
             return
         }
@@ -985,6 +995,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             if (dx * dx + dy * dy < minLength * minLength) return
             val deg = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
             updateEffect { it.copy(angle = (deg + 360f) % 360f, inSpace = false) }
+        } else if (kind.usesOrigin3D && player.space.is3D) {
+            val s = player.space
+            val i = _geometry.value?.nearest(x1, y1) ?: return
+            updateEffect { it.copy(origin3X = s.x[i], origin3Y = s.y[i], origin3Z = s.z[i], originX = s.u[i], originY = s.v[i]) }
         } else if (kind.usesOrigin) {
             updateEffect { it.copy(originX = player.space.toEffectX(x1), originY = player.space.toEffectY(y1)) }
         }

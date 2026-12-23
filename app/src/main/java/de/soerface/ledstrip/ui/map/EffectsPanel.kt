@@ -39,6 +39,8 @@ import de.soerface.ledstrip.effects.EffectKind
 import de.soerface.ledstrip.effects.EffectPalette
 import de.soerface.ledstrip.effects.EffectParams
 import de.soerface.ledstrip.effects.EffectSpace
+import de.soerface.ledstrip.effects.Direction3D
+import de.soerface.ledstrip.effects.SweepEffect
 import de.soerface.ledstrip.map.Viewport
 import de.soerface.ledstrip.ui.EffectsUiState
 import de.soerface.ledstrip.ui.Palette
@@ -87,7 +89,7 @@ fun EffectsPanel(
         }
         if (!has3D) {
             Text(
-                "More effects in 3D space (rise, spin, rain, fire …) come with a 3D map: menu › 3D map.",
+                "With a 3D map (menu › 3D map) the effects run through the room, and Spin, Rain and Fire join them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -104,24 +106,47 @@ fun EffectsPanel(
         if (kind == EffectKind.PATH && paths != null && pathActions != null) {
             PathPanel(paths, p, pathActions, onParams)
         }
-        if (kind.usesDirection && has3D && p.inSpace) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Direction in space: ${describeDirection(p.dir3X, p.dir3Y, p.dir3Z)}. Swipe on the 3D view to change it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { onParams { it.copy(inSpace = false) } }) { Text("Flat") }
+        if (kind.usesDirection && has3D) {
+            // directions in the room: the presets (Up = the old Rise) or a swipe on the 3D view
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                FilterChip(selected = !p.inSpace, onClick = { onParams { it.copy(inSpace = false) } }, label = { Text("Flat") })
+                Direction3D.entries.forEach { d ->
+                    val on = p.inSpace && p.dir3X == d.dx && p.dir3Y == d.dy && p.dir3Z == d.dz
+                    FilterChip(
+                        selected = on,
+                        onClick = { onParams { it.copy(inSpace = true, dir3X = d.dx, dir3Y = d.dy, dir3Z = d.dz) } },
+                        label = { Text(d.label) },
+                    )
+                }
             }
+        }
+        if (kind.usesDirection && has3D && p.inSpace) {
+            Text(
+                "Direction in space: ${describeDirection(p.dir3X, p.dir3Y, p.dir3Z)}. Swipe on the 3D view for any other.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         } else if (kind.usesDirection) {
             LabeledSlider("Direction", p.angle, { a -> onParams { it.copy(angle = a, inSpace = false) } }, 0f..360f, "${p.angle.roundToInt()}°")
             if (has3D) {
                 Text(
-                    "Swipe on the 3D view for a direction in space.",
+                    "Flat: along the front view. Swipe on the 3D view (or pick a direction) for one in space.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        if (kind == EffectKind.SWEEP) {
+            LabeledSlider(
+                "Waves", p.waves, { v -> onParams { it.copy(waves = if (v < 1.15f) 1f else v) } }, 1f..SweepEffect.MAX_WAVES,
+                if (p.waves <= 1f) "one band" else "%.1f".format(p.waves),
+            )
+            if (p.waves <= 1f) {
+                LabeledSlider("Trail", p.trail, { v -> onParams { it.copy(trail = v) } }, 0f..1f, if (p.trail <= 0f) "none" else "${(p.trail * 100).roundToInt()} %")
             }
         }
         if (kind.directions3D.isNotEmpty()) {
@@ -135,10 +160,10 @@ fun EffectsPanel(
                 }
             }
         }
-        if (kind.usesOrigin3D) {
+        if (kind.usesOrigin3D && has3D) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (kind == EffectKind.SPIN) "Axis: tap an LED in the 3D view." else "Centre: tap an LED in the 3D view.",
+                    if (kind == EffectKind.SPIN) "Axis: tap an LED in the 3D view." else "Centre: tap an LED (on the map or in the 3D view).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -154,15 +179,17 @@ fun EffectsPanel(
         if (kind.usesColor) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 (listOf(0xFFB547) + Palette.colors + 0xFFFFFF).forEach { c ->
-                    Swatch(selected = p.color == c, onClick = { onParams { it.copy(color = c) } }) {
+                    Swatch(selected = p.color == c && (p.solid || !kind.colorOrPalette), onClick = { onParams { it.copy(color = c, solid = true) } }) {
                         Box(Modifier.fillMaxSize().background(ledColor(c), CircleShape))
                     }
                 }
             }
-        } else if (kind != EffectKind.PATH) {
+        }
+        if ((!kind.usesColor || kind.colorOrPalette) && kind != EffectKind.PATH) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 EffectPalette.entries.forEach { pal ->
-                    PaletteChip(pal, selected = p.palette == pal, onClick = { onParams { it.copy(palette = pal) } }, modifier = Modifier.weight(1f))
+                    val on = p.palette == pal && (!kind.colorOrPalette || !p.solid)
+                    PaletteChip(pal, selected = on, onClick = { onParams { it.copy(palette = pal, solid = false) } }, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -232,24 +259,8 @@ private fun EffectCard(kind: EffectKind, params: EffectParams, selected: Boolean
                 maxLines = 1,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (kind.needs3D) Badge3D()
         }
     }
-}
-
-/** The small "3D" mark of the 3D-only effects. */
-@Composable
-internal fun Badge3D() {
-    Text(
-        "3D",
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
-        color = Color.Black,
-        maxLines = 1,
-        modifier = Modifier
-            .background(Amber.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 3.dp),
-    )
 }
 
 /** A small static picture of what the effect looks like. */
@@ -257,7 +268,16 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
     drawRect(Color(0xFF0A0A0C))
     val c = ledColor(p.color)
     when (kind) {
-        EffectKind.SWEEP -> drawRect(Brush.horizontalGradient(listOf(Color.Transparent, c, Color.Transparent), startX = size.width * 0.2f, endX = size.width * 0.8f))
+        EffectKind.SWEEP -> if (p.waves > 1f) {
+            drawRect(Brush.horizontalGradient((0..16).map { k ->
+                val ph = k / 16f * minOf(p.waves, 4f)
+                val crest = 0.5f + 0.5f * cos(2f * Math.PI.toFloat() * ph)
+                (if (p.solid) c else ledColor(p.palette.sample(ph * 0.2f))).copy(alpha = crest * crest)
+            }))
+        } else {
+            val col = if (p.solid) c else ledColor(p.palette.sample(0f))
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, col.copy(alpha = 0.35f * p.trail), col, Color.Transparent), startX = size.width * 0.05f, endX = size.width * 0.8f))
+        }
         EffectKind.RIPPLE -> {
             val center = Offset(size.width * 0.3f, size.height / 2f)
             listOf(0.15f, 0.4f, 0.65f).forEachIndexed { i, r ->
@@ -294,17 +314,6 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
                 drawCircle(ledColor(c), radius = 2.5.dp.toPx(), center = Offset(x, y), alpha = a)
             }
         }
-        EffectKind.RISE -> {
-            val col = ledColor(p.palette.sample(0f))
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, col, col.copy(alpha = 0.25f), Color.Transparent), startY = size.height * 0.1f, endY = size.height))
-        }
-        EffectKind.SPHERE -> {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            listOf(0.08f, 0.22f, 0.38f).forEachIndexed { i, r ->
-                val col = ledColor(p.palette.sample(i * 0.17f))
-                drawCircle(Brush.radialGradient(listOf(Color.Transparent, col.copy(alpha = 0.9f - i * 0.2f), Color.Transparent), center = center, radius = size.width * r + 6.dp.toPx()), radius = size.width * r + 6.dp.toPx(), center = center)
-            }
-        }
         EffectKind.SPIN -> {
             val center = Offset(size.width / 2f, size.height * 1.1f)
             val col = ledColor(p.palette.sample(0.1f))
@@ -323,14 +332,6 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, ledColor(p.palette.sample(0.6f)), ledColor(p.palette.sample(0.25f)))))
             drawRect(Brush.horizontalGradient((0..8).map { if (it % 2 == 0) Color.Black.copy(alpha = 0.55f) else Color.Transparent }), size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.55f))
         }
-        EffectKind.PLASMA3D -> {
-            drawRect(paletteBrush(p.palette, 0.85f), alpha = 0.85f)
-            drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)), radius = size.width * 0.6f))
-        }
-        EffectKind.WAVE -> drawRect(Brush.horizontalGradient((0..12).map { k ->
-            val crest = k % 4 == 0
-            ledColor(p.palette.sample(k / 24f)).copy(alpha = if (crest) 1f else if (k % 2 == 0) 0f else 0.35f)
-        }))
     }
 }
 
@@ -368,7 +369,11 @@ internal fun DrawScope.drawEffectOverlay(effects: EffectsUiState, space: EffectS
         drawPath(path, Amber.copy(alpha = 0.9f), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
     }
     if (kind.usesOrigin) {
-        val c = Offset(v.toScreenX(space.toMapX(p.originX)), v.toScreenY(space.toMapY(p.originY)))
+        // with a 3D map the origin is in space: shown at the LED nearest to it
+        val i = if (space.is3D && kind.usesOrigin3D) space.nearest3D(p.origin3X, p.origin3Y, p.origin3Z) else -1
+        val ou = if (i >= 0) space.u[i] else p.originX
+        val ov = if (i >= 0) space.v[i] else p.originY
+        val c = Offset(v.toScreenX(space.toMapX(ou)), v.toScreenY(space.toMapY(ov)))
         drawCircle(Color.Black.copy(alpha = 0.5f), radius = 13.dp.toPx(), center = c, style = Stroke(5.dp.toPx()))
         drawCircle(Amber.copy(alpha = 0.9f), radius = 13.dp.toPx(), center = c, style = Stroke(2.dp.toPx()))
         drawCircle(Amber, radius = 3.dp.toPx(), center = c)

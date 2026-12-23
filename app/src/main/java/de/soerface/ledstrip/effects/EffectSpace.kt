@@ -80,6 +80,13 @@ class EffectSpace private constructor(
         out[2] = (rz - roomMidZ) / roomExtent + 0.5f
     }
 
+    /** A normalized 3D effect-space position back to the room frame (metres), into [out]; the inverse of [toEffect3]. */
+    fun toRoom3(x: Float, y: Float, z: Float, out: FloatArray) {
+        out[0] = (x - 0.5f) * roomExtent + roomMidX
+        out[1] = (y - 0.5f) * roomExtent + roomMidY
+        out[2] = (z - 0.5f) * roomExtent + roomMidZ
+    }
+
     /** Lowest and highest LED, in normalized 3D units. */
     val minY: Float
     val maxY: Float
@@ -171,6 +178,20 @@ class EffectSpace private constructor(
             val dx = u[i] - pu
             val dy = v[i] - pv
             val d = dx * dx + dy * dy
+            if (d < bestD) { bestD = d; best = i }
+        }
+        return best
+    }
+
+    /** The LED nearest to (x, y, z) in 3D effect space, or -1 without LEDs. */
+    fun nearest3D(px: Float, py: Float, pz: Float): Int {
+        var best = -1
+        var bestD = Float.MAX_VALUE
+        for (i in 0 until size) {
+            val dx = x[i] - px
+            val dy = y[i] - py
+            val dz = z[i] - pz
+            val d = dx * dx + dy * dy + dz * dz
             if (d < bestD) { bestD = d; best = i }
         }
         return best
