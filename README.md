@@ -50,8 +50,17 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   the indicator uses frame-to-frame image registration. During the capture each frame's speed is
   measured by the gyroscope (over its exposure) and by registering it against the next camera
   frame; above 150 px/s the frame is taken again once the phone has been below 60 px/s for
-  300 ms. Abort if one frame cannot be taken within 3 s, if the image drifted more than 3 % from
-  the first frame, or the phone rolled more than 2°.
+  300 ms. Abort if one frame cannot be taken within 3 s (even with steady moments in between),
+  if the image drifted more than 3 % from the first frame, or the phone rolled more than 2°. No camera frame for 3 s ends the capture with an error.
+- Timestamps: camera frames carry their arrival time and, where the camera's
+  `SENSOR_INFO_TIMESTAMP_SOURCE` allows it, the start of their exposure, both on the
+  `System.nanoTime` base (REALTIME sensor timestamps are moved from the `elapsedRealtimeNanos`
+  base, like the motion sensor's; implausible ones are dropped). The gyro window of a frame covers
+  its exposure.
+- **Details** (Check step, and when the capture stops): where the time went per frame (wait
+  after showing the pattern, extra stale-frame wait, re-takes, processing), re-takes by gyro or
+  image, the gyro speed while steady, the camera's timestamp source, frame interval and pipeline
+  lag (or, in demo mode, the virtual camera's render time), the motion sensor and the analysis time.
 - Decoding: per pixel, D = on - off and the sign of pattern - inverse for each bit (ambient
   light cancels). Pixels that are bright and decided in every bit (margin ≥ 0.3 of D) vote for
   their LED; each LED is the weighted centroid of its votes. Outliers are dropped with the strip
@@ -65,7 +74,9 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
 `calibration/sim/VirtualCamera` renders what a camera would see of the simulated strip
 (perspective, textured background with a window and a lamp, LED glow and bloom, noise,
 occlusion, hand shake, latency) and `SimulatedMotion` moves it (shift, roll, motion blur) while
-feeding a simulated gyroscope. The unit tests run the whole pipeline against it, and in demo
+feeding a simulated gyroscope. The background is rendered once and sampled per frame; the demo
+uses a cheaper, lock-free sensor noise and its preview reuses the capture's frames, so the demo
+capture does not compete with itself for the CPU. The unit tests run the whole pipeline against it, and in demo
 mode the calibration screen uses it instead of the real camera (long-press the stability
 indicator to shake it).
 
@@ -76,10 +87,13 @@ over the dimmed calibration photo (toggle "Photo"), drawn in its current colour 
 off LEDs are dark grey, LEDs the camera did not see are rings. Two fingers zoom and pan ("Fit"
 resets).
 
-- Tools: **Brush** (drag; paints all LEDs within ~1.5 LED spacings of the finger), **Tap**
-  (toggle the nearest LED), **Range** (tap the first and last LED: everything between them along
-  the strip is filled) and **Light** (live touch: LEDs near the finger glow with a soft falloff
+- Tools: **Brush** (drag; paints all LEDs within the stroke radius of the finger), **Tap**
+  (toggle the nearest LED) and **Light** (live touch: LEDs near the finger glow with a soft falloff
   and fade out over 0.5 s behind it; nothing is painted).
+- **Size** (Brush and Light): the stroke radius as 0.5x to 6x the median LED spacing (log-scale
+  slider; defaults 1.5x for Brush, 2.2x for Light, each saved per device). When zoomed far out a
+  fingertip minimum applies, which scales with the size. While the slider moves, a circle in the
+  middle of the map shows the size.
 - Colours: warm white, amber, red, green, blue, violet, a custom hue (slider) and the eraser.
   **Brightness** scales what is sent (the slider is squared, so low levels are usable).
 - **Fill all**, **Clear all**, **Recalibrate**. The overflow menu runs the test patterns (the map
@@ -90,7 +104,7 @@ resets).
 
 The logic is plain Kotlin in `map/` and unit-tested: `MapGeometry` (nearest LED, LEDs within a
 radius or along a finger move, ranges), `Viewport` (map <-> screen with fit, letterboxing, zoom,
-pan), `LightTrail` (fade), `MapPainter` (the tools, blending, brightness) and `PaintSession`
+pan), `StrokeSize` (stroke radius), `LightTrail` (fade), `MapPainter` (the tools, blending, brightness) and `PaintSession`
 (streams the painter to the `LedOutput` and animates the trail). `DeviceViewModel` holds them.
 
 ## Effects in space
