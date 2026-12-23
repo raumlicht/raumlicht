@@ -86,3 +86,32 @@ class DdpTest {
         assertEquals(frame, LedFrame.fromRgbBytes(frame.toRgbBytes()))
     }
 }
+
+class DdpRgbwTest {
+    @org.junit.Test
+    fun rgbwPacketsUseType0x1bAndFourBytesPerLed() {
+        val frame = LedFrame(400) { if (it % 2 == 0) 0xFFA040 else 0x00FF00 }
+        val packets = Ddp.encode(frame, 1, rgbw = true)
+        // 1600 bytes: 1440 + 160
+        org.junit.Assert.assertEquals(2, packets.size)
+        org.junit.Assert.assertEquals(0x1B, packets[0][2].toInt())
+        val first = Ddp.decode(packets[0])!!
+        org.junit.Assert.assertEquals(1440, first.data.size)
+        // white = min(r, g, b) = 0x40, taken out of each channel
+        org.junit.Assert.assertEquals(listOf(0xBF, 0x60, 0x00, 0x40), first.data.take(4).map { it.toInt() and 0xFF })
+        org.junit.Assert.assertEquals(listOf(0x00, 0xFF, 0x00, 0x00), first.data.drop(4).take(4).map { it.toInt() and 0xFF })
+        org.junit.Assert.assertEquals(4, Ddp.channelsOf(0x1B))
+        org.junit.Assert.assertEquals(3, Ddp.channelsOf(0x0B))
+        org.junit.Assert.assertEquals(3, Ddp.channelsOf(0x01)) // WLED reads other types as RGB
+    }
+
+    @org.junit.Test
+    fun assemblerReadsRgbwLikeWled() {
+        val frame = LedFrame(400) { (it * 2654435761L).toInt() and 0xFFFFFF }
+        val asm = DdpFrameAssembler(400)
+        var out: LedFrame? = null
+        for (p in Ddp.encode(frame, 3, rgbw = true)) out = asm.accept(Ddp.decode(p)!!) ?: out
+        org.junit.Assert.assertEquals(frame, out) // white added back = the original colour
+        org.junit.Assert.assertEquals(4, asm.lastChannels)
+    }
+}

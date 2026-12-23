@@ -3,20 +3,34 @@ package de.soerface.ledstrip.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import de.soerface.ledstrip.ui.calibration.CalibrationRoute
 import de.soerface.ledstrip.ui.calibration3d.Calibration3DRoute
 import de.soerface.ledstrip.ui.calibration3d.Map3DRoute
 import de.soerface.ledstrip.ui.map.MapRoute
+import de.soerface.ledstrip.ui.rooms.FinderRoute
+import de.soerface.ledstrip.ui.rooms.RoomRoute
+import de.soerface.ledstrip.ui.rooms.RoomsRoute
+import de.soerface.ledstrip.ui.rooms.RoomsViewModel
 import de.soerface.ledstrip.ui.test.TestRoute
 
 object Routes {
-    const val CONNECT = "connect"
-    /** The device's main screen: the map if there is one, else the test screen. */
+    /** Start: the rooms. */
+    const val ROOMS = "rooms"
+    /** A room's devices (`room/{id}`). */
+    const val ROOM = "room/{roomId}"
+    /** The WLED finder, adding to a room (`finder?room={id}`, without: a new room). */
+    const val FINDER = "finder?room={roomId}"
+    /** The open room's main screen: the map if there is one, else the test screen. */
     const val DEVICE = "device"
     /** Device info and test patterns, opened from the map screen. */
     const val TEST = "test"
@@ -25,34 +39,79 @@ object Routes {
     const val CALIBRATE_3D = "calibrate3d"
     /** The saved 3D map, read-only. */
     const val MAP_3D = "map3d"
+
+    fun room(id: String) = "room/$id"
+    fun finder(roomId: String?) = if (roomId == null) "finder" else "finder?room=$roomId"
 }
+
+/** Screens before a room is open: opening one goes to its map. */
+private val PRE_ROOM = setOf(Routes.ROOMS, Routes.ROOM, Routes.FINDER)
 
 @Composable
 fun LedStripNavHost() {
     val navController = rememberNavController()
-    // Created here (outside the NavHost), so it is scoped to the activity and shared by all screens.
+    // Created here (outside the NavHost), so they are scoped to the activity and shared by all screens.
     val deviceViewModel: DeviceViewModel = viewModel()
+    val roomsViewModel: RoomsViewModel = viewModel()
     val state by deviceViewModel.state.collectAsStateWithLifecycle()
     val sessionId = state.session?.id
 
-    // Go to the device screen whenever a new connection is established.
+    // Go to the room's screen whenever a room is opened from the rooms screens.
     LaunchedEffect(sessionId) {
-        if (sessionId != null && navController.currentDestination?.route == Routes.CONNECT) {
-            navController.navigate(Routes.DEVICE)
+        if (sessionId != null && navController.currentDestination?.route in PRE_ROOM) {
+            navController.navigate(Routes.DEVICE) { popUpTo(Routes.ROOMS) }
         }
     }
 
     val disconnect = {
         deviceViewModel.disconnect()
-        navController.popBackStack(Routes.CONNECT, inclusive = false)
+        navController.popBackStack(Routes.ROOMS, inclusive = false)
         Unit
     }
     val calibrate = { navController.navigate(Routes.CALIBRATE) }
     val calibrate3D = { navController.navigate(Routes.CALIBRATE_3D) }
     val map3D = { navController.navigate(if (state.ledMap3D != null) Routes.MAP_3D else Routes.CALIBRATE_3D) }
+    val roomSetup = { state.session?.roomId?.let { navController.navigate(Routes.room(it)) }; Unit }
 
-    NavHost(navController = navController, startDestination = Routes.CONNECT) {
-        composable(Routes.CONNECT) { ConnectRoute(deviceViewModel) }
+    NavHost(navController = navController, startDestination = Routes.ROOMS) {
+        composable(Routes.ROOMS) {
+            RoomsRoute(
+                roomsViewModel = roomsViewModel,
+                deviceViewModel = deviceViewModel,
+                onRoomSetup = { navController.navigate(Routes.room(it)) },
+                onFinder = { navController.navigate(Routes.finder(it)) },
+            )
+        }
+        composable(Routes.ROOM) { entry ->
+            val id = entry.arguments?.getString("roomId") ?: return@composable
+            val openAlready = navController.previousBackStackEntry?.destination?.route == Routes.DEVICE
+            RoomRoute(
+                roomId = id,
+                roomsViewModel = roomsViewModel,
+                deviceViewModel = deviceViewModel,
+                onBack = { navController.popBackStack() },
+                onFinder = { navController.navigate(Routes.finder(it)) },
+                openAlready = openAlready,
+            )
+        }
+        composable(
+            Routes.FINDER,
+            arguments = listOf(navArgument("roomId") { type = NavType.StringType; nullable = true; defaultValue = null }),
+        ) { entry ->
+            val id = entry.arguments?.getString("roomId")
+            var created by remember { mutableStateOf<String?>(null) }
+            FinderRoute(
+                roomId = id,
+                roomsViewModel = roomsViewModel,
+                deviceViewModel = deviceViewModel,
+                onBack = {
+                    val c = created
+                    if (c != null) navController.navigate(Routes.room(c)) { popUpTo(Routes.ROOMS) }
+                    else navController.popBackStack()
+                },
+                onRoomCreated = { created = it },
+            )
+        }
         composable(Routes.DEVICE) {
             if (state.ledMap != null && state.session != null) {
                 MapRoute(
@@ -61,9 +120,10 @@ fun LedStripNavHost() {
                     onCalibrate = calibrate,
                     onTests = { navController.navigate(Routes.TEST) },
                     onMap3D = map3D,
+                    onRoom = roomSetup,
                 )
             } else {
-                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate, on3D = map3D)
+                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate, on3D = map3D, onRoom = roomSetup, backLabel = "Close")
             }
         }
         composable(Routes.TEST) {
@@ -73,6 +133,7 @@ fun LedStripNavHost() {
                 onCalibrate = calibrate,
                 backLabel = "Back",
                 on3D = map3D,
+                onRoom = roomSetup,
             )
         }
         composable(Routes.CALIBRATE_3D) {

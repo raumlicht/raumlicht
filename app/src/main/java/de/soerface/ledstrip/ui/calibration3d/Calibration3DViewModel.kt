@@ -27,8 +27,8 @@ import de.soerface.ledstrip.mapping3d.ViewObservation
 import de.soerface.ledstrip.ui.calibration.CameraCapture
 import de.soerface.ledstrip.ui.calibration.MotionSensor
 import de.soerface.ledstrip.wled.LedOutput
-import de.soerface.ledstrip.wled.WledLinkMonitor
-import de.soerface.ledstrip.wled.sim.SimulatedWledDevice
+import de.soerface.ledstrip.wled.StripLinkMonitor
+import de.soerface.ledstrip.wled.sim.SimulatedScene
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -104,14 +104,14 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
 
     /** Starts the walk once per screen (later calls are ignored), continuing [saved] views if given. */
     /** Creates a monitor of whether the device follows the stream, per capture. */
-    private var linkFactory: () -> WledLinkMonitor? = { null }
+    private var linkFactory: () -> StripLinkMonitor? = { null }
     private var streamInfo: () -> String? = { null }
 
     fun setup(
         out: LedOutput,
-        sim: SimulatedWledDevice?,
+        sim: SimulatedScene?,
         saved: Saved3D?,
-        linkFactory: () -> WledLinkMonitor? = { null },
+        linkFactory: () -> StripLinkMonitor? = { null },
         streamInfo: () -> String? = { null },
     ) {
         this.linkFactory = linkFactory

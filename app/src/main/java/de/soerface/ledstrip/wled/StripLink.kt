@@ -3,6 +3,7 @@ package de.soerface.ledstrip.wled
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
 /** Whether the device follows the realtime stream, as far as it tells (WLED's `/json/info`). */
@@ -12,6 +13,39 @@ interface StripLink {
 
     /** The current state in words (for messages and details). */
     fun describe(): String
+}
+
+/** A [StripLink] that learns the state by polling while [run] runs, with statistics. */
+interface StripLinkMonitor : StripLink {
+    /** Polls until cancelled. */
+    suspend fun run()
+
+    /** Poll statistics for the details. */
+    fun summary(): String
+}
+
+/**
+ * The link of a room: follows only if every device does. [describe] and [summary] name the
+ * device. Devices that were offline when the room was opened are not included (the room works
+ * without them).
+ */
+class RoomLinkMonitor(private val links: List<Pair<String, StripLinkMonitor>>) : StripLinkMonitor {
+    override suspend fun run() {
+        kotlinx.coroutines.coroutineScope {
+            for ((_, l) in links) launch { l.run() }
+        }
+    }
+
+    override fun following(): Boolean = links.all { it.second.following() }
+
+    override fun describe(): String {
+        if (links.size == 1) return links[0].second.describe()
+        val bad = links.firstOrNull { !it.second.following() } ?: return links.joinToString("; ") { "${it.first}: ${it.second.describe()}" }
+        return "${bad.first}: ${bad.second.describe()}"
+    }
+
+    override fun summary(): String =
+        if (links.size == 1) links[0].second.summary() else links.joinToString("; ") { "${it.first}: ${it.second.summary()}" }
 }
 
 /**
@@ -25,7 +59,7 @@ class WledLinkMonitor(
     private val clock: () -> Long = System::nanoTime,
     private val intervalMillis: Long = 1_000,
     private val unreachableAfterMillis: Long = 3_000,
-) : StripLink {
+) : StripLinkMonitor {
     private var started = false
     private var startedAt = 0L
     private var lastAnswerAt = 0L
@@ -48,7 +82,7 @@ class WledLinkMonitor(
     private var lastError: String? = null
 
     /** Polls until cancelled. */
-    suspend fun run() {
+    override suspend fun run() {
         synchronized(this) {
             started = true
             startedAt = clock()
@@ -109,6 +143,6 @@ class WledLinkMonitor(
 
     /** Poll statistics for the details. */
     @Synchronized
-    fun summary(): String =
+    override fun summary(): String =
         "WLED polls $polls, failed $failures, left realtime $liveDrops times" + if (polls > 0 && !seenLive) ", never reported live" else ""
 }

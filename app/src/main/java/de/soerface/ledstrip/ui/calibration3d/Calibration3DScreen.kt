@@ -105,7 +105,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             deviceViewModel.endCalibration()
         }
     }
-    val sim = if (session.demo) deviceViewModel.simulatedDevice else null
+    val sim = if (session.demo) deviceViewModel.simulatedScene else null
     LaunchedEffect(output) {
         val out = output ?: return@LaunchedEffect
         vm.setup(out, sim, deviceViewModel.loadSaved3D(), deviceViewModel::linkMonitor, deviceViewModel::streamInfo)

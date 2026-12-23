@@ -42,3 +42,15 @@ data class WledState(
     /** Master brightness 0..255. */
     val bri: Int = 0,
 )
+
+/** WLED's `/json/nodes`: other WLED instances it heard of. */
+@Serializable
+data class WledNodes(val nodes: List<WledNode> = emptyList())
+
+@Serializable
+data class WledNode(
+    val name: String = "",
+    val ip: String = "",
+    val type: Int = 0,
+    val vid: Long = 0,
+)

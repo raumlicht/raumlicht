@@ -65,6 +65,8 @@ class DdpOutput(
     private val minFrameIntervalMillis: Long = 16, // ~60 fps
     /** Held while streaming (between the first [show] and [release]/[close]), e.g. a Wi-Fi lock. */
     private val streamLock: StreamLock? = null,
+    /** Send RGBW (4 bytes per LED, DDP type 0x1B) for strips with a white channel. */
+    private val rgbw: Boolean = false,
 ) : LedOutput {
     private val _lastFrame = MutableStateFlow(LedFrame.black(ledCount))
     override val lastFrame: StateFlow<LedFrame> = _lastFrame.asStateFlow()
@@ -120,7 +122,7 @@ class DdpOutput(
     private fun send(frame: LedFrame) {
         sequence = Ddp.nextSequence(sequence)
         try {
-            for (packet in Ddp.encode(frame, sequence)) sender.send(packet)
+            for (packet in Ddp.encode(frame, sequence, rgbw)) sender.send(packet)
             framesSent++
             if (_lastError.value != null) _lastError.value = null
         } catch (e: IOException) {
@@ -151,9 +153,9 @@ class DdpOutput(
 
     companion object {
         /** A [DdpOutput] sending to [host]:[port] with its own IO coroutine scope. */
-        fun udp(host: String, ledCount: Int, port: Int = Ddp.PORT, streamLock: StreamLock? = null): DdpOutput {
+        fun udp(host: String, ledCount: Int, port: Int = Ddp.PORT, streamLock: StreamLock? = null, rgbw: Boolean = false): DdpOutput {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            return DdpOutput(ledCount, UdpPacketSender(host, port), scope, streamLock = streamLock)
+            return DdpOutput(ledCount, UdpPacketSender(host, port), scope, streamLock = streamLock, rgbw = rgbw)
         }
     }
 }

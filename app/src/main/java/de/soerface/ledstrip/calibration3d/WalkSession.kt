@@ -3,7 +3,7 @@ package de.soerface.ledstrip.calibration3d
 import de.soerface.ledstrip.calibration.CalibrationConfig
 import de.soerface.ledstrip.calibration.CalibrationRunner
 import de.soerface.ledstrip.calibration.CaptureAbort
-import de.soerface.ledstrip.wled.WledLinkMonitor
+import de.soerface.ledstrip.wled.StripLinkMonitor
 import de.soerface.ledstrip.calibration.CameraFrame
 import de.soerface.ledstrip.calibration.CaptureOutcome
 import de.soerface.ledstrip.calibration.FrameSource
@@ -192,7 +192,7 @@ class WalkSession(
     /** The reconstruction (not thread-safe: must be one thread). */
     private val reconstruction: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     /** Whether the device follows the stream (polled while capturing), null: by the image only. */
-    private val link: WledLinkMonitor? = null,
+    private val link: StripLinkMonitor? = null,
     /** DDP send statistics for the details. */
     private val streamInfo: () -> String? = { null },
 ) {

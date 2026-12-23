@@ -15,7 +15,7 @@ import de.soerface.ledstrip.calibration.Stability
 import de.soerface.ledstrip.calibration.StabilityIndicator
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.LedOutput
-import de.soerface.ledstrip.wled.WledLinkMonitor
+import de.soerface.ledstrip.wled.StripLinkMonitor
 import de.soerface.ledstrip.wled.rgb
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -117,7 +117,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         finish: () -> Unit = {},
         diagnostics: () -> String = { "" },
         /** Polls the device during the capture (WLED `live`), null: judge by the image only. */
-        link: WledLinkMonitor? = null,
+        link: StripLinkMonitor? = null,
         /** DDP send statistics for the details. */
         streamInfo: () -> String? = { null },
     ) {

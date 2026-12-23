@@ -107,7 +107,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
     }
     BackHandler(onBack = back)
 
-    val sim = deviceViewModel.simulatedDevice
+    val sim = deviceViewModel.simulatedScene
     if (session.demo && sim != null) {
         val scope = rememberCoroutineScope()
         // colour patterns: the virtual camera renders colour (slower), else luma only

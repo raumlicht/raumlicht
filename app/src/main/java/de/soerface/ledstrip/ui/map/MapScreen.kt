@@ -79,6 +79,7 @@ import de.soerface.ledstrip.map.StrokeSize
 import de.soerface.ledstrip.map.Viewport
 import de.soerface.ledstrip.ui.DeviceUiState
 import de.soerface.ledstrip.ui.DeviceViewModel
+import de.soerface.ledstrip.ui.rooms.RoomViewBar
 import de.soerface.ledstrip.ui.EffectsUiState
 import de.soerface.ledstrip.ui.MapMode
 import de.soerface.ledstrip.ui.Palette
@@ -104,7 +105,7 @@ interface MapInput {
 }
 
 @Composable
-fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}) {
+fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}, onRoom: () -> Unit = {}) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val paint by viewModel.paint.collectAsStateWithLifecycle()
     val geometry by viewModel.geometry.collectAsStateWithLifecycle()
@@ -154,6 +155,9 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         onTests = onTests,
         onDisconnect = onDisconnect,
         onMap3D = onMap3D,
+        onRoom = onRoom,
+        onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
+        canCalibrate = viewModel.canCalibrate,
     )
 }
 
@@ -186,6 +190,10 @@ fun MapScreen(
     onTests: () -> Unit,
     onDisconnect: () -> Unit,
     onMap3D: () -> Unit = {},
+    onRoom: () -> Unit = {},
+    /** Whole room (null) or one strip of it. */
+    onView: (String?) -> Unit = {},
+    canCalibrate: Boolean = true,
 ) {
     val session = state.session
     var menu by remember { mutableStateOf(false) }
@@ -203,7 +211,12 @@ fun MapScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(session?.info?.name?.ifEmpty { null } ?: "LED map", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            (if (session != null && session.devices.size > 1 || session?.soloDeviceId != null) session.label else null)
+                                ?: session?.info?.name?.ifEmpty { null } ?: "LED map",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             "${map.ledCount} LEDs · ${map.foundCount} seen" + if (session?.demo == true) " · demo" else "",
                             style = MaterialTheme.typography.labelMedium,
@@ -246,13 +259,14 @@ fun MapScreen(
                                 text = { Text(if (paint.showPhoto) "Hide photo" else "Show photo") },
                                 onClick = { menu = false; onShowPhoto(!paint.showPhoto) },
                             )
+                            DropdownMenuItem(text = { Text("Strips & room") }, onClick = { menu = false; onRoom() })
                             DropdownMenuItem(text = { Text("Device & tests") }, onClick = { menu = false; onTests() })
-                            DropdownMenuItem(text = { Text("Recalibrate") }, onClick = { menu = false; onCalibrate() })
-                            DropdownMenuItem(
+                            if (canCalibrate) DropdownMenuItem(text = { Text("Recalibrate") }, onClick = { menu = false; onCalibrate() })
+                            if (canCalibrate || state.ledMap3D != null) DropdownMenuItem(
                                 text = { Text(if (state.ledMap3D != null) "3D map" else "3D map (calibrate)") },
                                 onClick = { menu = false; onMap3D() },
                             )
-                            DropdownMenuItem(text = { Text("Disconnect") }, onClick = { menu = false; onDisconnect() })
+                            DropdownMenuItem(text = { Text("Close room") }, onClick = { menu = false; onDisconnect() })
                         }
                     }
                 },
@@ -266,6 +280,14 @@ fun MapScreen(
                 .padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (session != null && (session.roomDevices.size > 1 || session.offline.isNotEmpty())) {
+                RoomViewBar(
+                    session = session,
+                    roomDevices = session.roomDevices,
+                    onSelect = onView,
+                    onRetry = { onView(session.soloDeviceId) },
+                )
+            }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 MapMode.entries.forEachIndexed { i, m ->
                     SegmentedButton(
@@ -360,7 +382,7 @@ fun MapScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                 OutlinedButton(onClick = onFill, modifier = Modifier.weight(1f)) { Text("Fill all") }
                 OutlinedButton(onClick = onClear, modifier = Modifier.weight(1f)) { Text("Clear all") }
-                OutlinedButton(onClick = onCalibrate, modifier = Modifier.weight(1f)) { Text("Recalibrate", maxLines = 1) }
+                if (canCalibrate) OutlinedButton(onClick = onCalibrate, modifier = Modifier.weight(1f)) { Text("Recalibrate", maxLines = 1) }
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }

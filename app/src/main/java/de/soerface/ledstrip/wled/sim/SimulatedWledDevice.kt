@@ -37,11 +37,15 @@ import kotlinx.coroutines.launch
  * hardware. [Transport.DIRECT] skips the network (for tests).
  */
 class SimulatedWledDevice(
-    val layout: VirtualLayout = VirtualLayout.create(),
+    override val layout: VirtualLayout = VirtualLayout.create(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val transport: Transport = Transport.UDP,
     val realtimeTimeoutMillis: Long = 2_500,
-) : WledDevice {
+    /** WLED name and MAC (several simulated devices in a demo room tell themselves apart by these). */
+    name: String = "Demo strip (simulated)",
+    mac: String = "",
+    rgbw: Boolean = false,
+) : WledDevice, SimulatedScene {
     enum class Transport { UDP, DIRECT }
 
     val ledCount: Int get() = layout.size
@@ -58,7 +62,7 @@ class SimulatedWledDevice(
 
     private val _leds = MutableStateFlow(idleFrame(true))
     /** What the simulated LEDs show right now. */
-    val leds: StateFlow<LedFrame> = _leds.asStateFlow()
+    override val leds: StateFlow<LedFrame> = _leds.asStateFlow()
     override val displayedLeds: StateFlow<LedFrame> get() = leds
 
     private val _framesReceived = MutableStateFlow(0L)
@@ -72,8 +76,9 @@ class SimulatedWledDevice(
 
     val info: WledInfo = WledInfo(
         ver = "0.15.0-sim",
-        name = "Demo strip (simulated)",
-        leds = WledInfo.Leds(count = layout.size, rgbw = false),
+        name = name,
+        mac = mac,
+        leds = WledInfo.Leds(count = layout.size, rgbw = rgbw),
         arch = "simulator",
         brand = "WLED",
         product = "Simulator",
@@ -125,7 +130,7 @@ class SimulatedWledDevice(
         if (on) LedFrame.solid(layout.size, rgb(255 * BRIGHTNESS / 255, 160 * BRIGHTNESS / 255, 0))
         else LedFrame.black(layout.size)
 
-    override fun openOutput(ledCount: Int): LedOutput = when (transport) {
+    override fun openOutput(ledCount: Int, rgbw: Boolean): LedOutput = when (transport) {
         Transport.DIRECT -> SimulatedLedOutput(ledCount, this)
         Transport.UDP -> {
             val r = synchronized(lock) {
@@ -134,7 +139,7 @@ class SimulatedWledDevice(
                     if (frame != null) receiveFrame(frame)
                 }.also { receiver = it }
             }
-            DdpOutput.udp(r.address.hostAddress!!, ledCount, r.port)
+            DdpOutput.udp(r.address.hostAddress!!, ledCount, r.port, rgbw = rgbw)
         }
     }
 
@@ -148,6 +153,70 @@ class SimulatedWledDevice(
 
     companion object {
         const val BRIGHTNESS = 128
+    }
+}
+
+/**
+ * What a virtual camera looks at: LEDs at known positions ([layout]) showing [leds]. A simulated
+ * device, or several placed side by side ([SimulatedRoomScene]).
+ */
+interface SimulatedScene {
+    val layout: VirtualLayout
+    val leds: StateFlow<LedFrame>
+}
+
+/**
+ * Several simulated devices as one scene: their layouts side by side (in device order, the
+ * room's LED order) and their LEDs as one frame.
+ */
+class SimulatedRoomScene(
+    devices: List<SimulatedWledDevice>,
+    scope: CoroutineScope,
+    /** Where each device's layout is placed, in the layout's units (cm); default: side by side. */
+    offsets: List<VirtualLayout.Point>? = null,
+) : SimulatedScene {
+    override val layout: VirtualLayout
+    private val _leds: MutableStateFlow<LedFrame>
+    override val leds: StateFlow<LedFrame>
+    private val jobs: List<Job>
+
+    init {
+        require(devices.isNotEmpty())
+        val placed = ArrayList<VirtualLayout.Point>()
+        var x = 0f
+        devices.forEachIndexed { i, d ->
+            val l = d.layout
+            val o = offsets?.getOrNull(i) ?: VirtualLayout.Point(x - l.minX, -l.minY)
+            for (p in l.positions) placed += VirtualLayout.Point(p.x + o.x, p.y + o.y)
+            x += l.width + l.spacingCm * 8
+        }
+        layout = VirtualLayout(devices.first().layout.shape, placed, devices.first().layout.spacingCm)
+        _leds = MutableStateFlow(combine(devices.map { it.leds.value }))
+        leds = _leds.asStateFlow()
+        val current = devices.map { it.leds.value }.toTypedArray()
+        jobs = devices.mapIndexed { i, d ->
+            scope.launch(Dispatchers.Unconfined) {
+                d.leds.collect { f ->
+                    synchronized(current) {
+                        current[i] = f
+                        _leds.value = combine(current.toList())
+                    }
+                }
+            }
+        }
+    }
+
+    /** Stops following the devices. */
+    fun close() = jobs.forEach { it.cancel() }
+
+    private fun combine(frames: List<LedFrame>): LedFrame {
+        val out = IntArray(frames.sumOf { it.size })
+        var o = 0
+        for (f in frames) {
+            for (j in 0 until f.size) out[o + j] = f[j]
+            o += f.size
+        }
+        return LedFrame.fromColors(out)
     }
 }
 

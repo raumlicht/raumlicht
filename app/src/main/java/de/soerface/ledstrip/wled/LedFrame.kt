@@ -22,6 +22,30 @@ class LedFrame private constructor(private val colors: IntArray) {
         return out
     }
 
+    /**
+     * RGBW bytes, 4 per LED, for strips with a white channel: the common part of R, G and B goes
+     * to the white LED (W = min(R, G, B), subtracted from each), so white shows as the strip's
+     * white LED and colours stay as they are.
+     */
+    fun toRgbwBytes(): ByteArray {
+        val out = ByteArray(colors.size * 4)
+        for (i in colors.indices) {
+            val c = colors[i]
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            val w = minOf(r, minOf(g, b))
+            out[i * 4] = (r - w).toByte()
+            out[i * 4 + 1] = (g - w).toByte()
+            out[i * 4 + 2] = (b - w).toByte()
+            out[i * 4 + 3] = w.toByte()
+        }
+        return out
+    }
+
+    /** LEDs [from] until [from] + [count] as a frame of their own. */
+    fun slice(from: Int, count: Int): LedFrame = LedFrame(colors.copyOfRange(from, from + count))
+
     fun toIntArray(): IntArray = colors.copyOf()
 
     override fun equals(other: Any?): Boolean = other is LedFrame && colors.contentEquals(other.colors)

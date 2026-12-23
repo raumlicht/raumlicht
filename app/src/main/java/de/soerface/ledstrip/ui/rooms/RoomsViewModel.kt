@@ -1,0 +1,288 @@
+package de.soerface.ledstrip.ui.rooms
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import de.soerface.ledstrip.data.LedMapRepository
+import de.soerface.ledstrip.data.RoomStore
+import de.soerface.ledstrip.discovery.FoundDevice
+import de.soerface.ledstrip.discovery.FoundVia
+import de.soerface.ledstrip.discovery.HttpWledProbe
+import de.soerface.ledstrip.discovery.LocalNetworkInfo
+import de.soerface.ledstrip.discovery.MdnsBrowser
+import de.soerface.ledstrip.discovery.Subnet
+import de.soerface.ledstrip.discovery.WledFinder
+import de.soerface.ledstrip.rooms.Room
+import de.soerface.ledstrip.rooms.RoomDevice
+import de.soerface.ledstrip.rooms.RoomsData
+import de.soerface.ledstrip.rooms.RoomsEditor
+import de.soerface.ledstrip.ui.DeviceStatus
+import de.soerface.ledstrip.wled.Blink
+import de.soerface.ledstrip.wled.DdpOutput
+import de.soerface.ledstrip.wled.WledClient
+import de.soerface.ledstrip.wled.WledInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.UUID
+
+/** The finder's state. */
+data class FinderState(
+    val scanning: Boolean = false,
+    /** Addresses swept (own /24), for the progress. */
+    val total: Int = 0,
+    val probed: Int = 0,
+    /** "192.168.1.0/24", or null without Wi-Fi. */
+    val network: String? = null,
+    val found: List<FoundDevice> = emptyList(),
+    val error: String? = null,
+    /** mDNS found something (it works on this network). */
+    val mdnsHits: Int = 0,
+)
+
+/** A message for the rooms screens (errors of adding, blinking ...). */
+data class RoomsMessage(val text: String, val isError: Boolean = true, val retryHost: String? = null)
+
+/**
+ * Rooms and their devices: create, rename, delete, add devices (by IP or from the finder),
+ * device status while a room's setup is shown, blinking a device that is not streamed to.
+ */
+class RoomsViewModel(application: Application) : AndroidViewModel(application) {
+    private val store = RoomStore.get(application)
+    val rooms: StateFlow<RoomsData?> = store.rooms
+
+    private val _statuses = MutableStateFlow<Map<String, DeviceStatus>>(emptyMap())
+    /** Status of the devices of the watched room, by device id. */
+    val statuses: StateFlow<Map<String, DeviceStatus>> = _statuses.asStateFlow()
+    private var watchJob: Job? = null
+
+    private val _message = MutableStateFlow<RoomsMessage?>(null)
+    val message: StateFlow<RoomsMessage?> = _message.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    /** Adding a device (probing its address). */
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _blinking = MutableStateFlow<String?>(null)
+    /** Host currently blinked by the finder / setup (not through an open room). */
+    val blinking: StateFlow<String?> = _blinking.asStateFlow()
+
+    private val finder = WledFinder(HttpWledProbe())
+    private val _finder = MutableStateFlow(FinderState())
+    val finderState: StateFlow<FinderState> = _finder.asStateFlow()
+    private var scanJob: Job? = null
+
+    fun room(id: String?): Room? = store.room(id)
+
+    fun clearMessage() {
+        _message.value = null
+    }
+
+    /** Creates a room and returns its id. */
+    suspend fun createRoom(name: String?): String {
+        val id = UUID.randomUUID().toString().take(8)
+        store.update { RoomsEditor.createRoom(it, id, name) }
+        return id
+    }
+
+    fun renameRoom(id: String, name: String?) {
+        viewModelScope.launch { store.update { RoomsEditor.renameRoom(it, id, name) } }
+    }
+
+    /** Deletes the room and its maps and painting. */
+    fun deleteRoom(id: String) {
+        viewModelScope.launch {
+            val key = store.room(id)?.storageKey
+            store.update { RoomsEditor.deleteRoom(it, id) }
+            if (key != null) withContext(Dispatchers.IO) {
+                val files = getApplication<Application>().filesDir
+                val name = LedMapRepository.fileName(key)
+                listOf("ledmaps/$name.json", "ledmaps/$name.jpg", "ledmaps/$name.3d.json", "paint/$name.json").forEach { File(files, it).delete() }
+                File(files, "paint").listFiles { f -> f.name.startsWith("$name~") }?.forEach { it.delete() }
+            }
+        }
+    }
+
+    fun renameDevice(id: String, name: String?) {
+        viewModelScope.launch { store.update { RoomsEditor.renameDevice(it, id, name) } }
+    }
+
+    fun removeDevice(id: String) {
+        viewModelScope.launch { store.update { RoomsEditor.removeDevice(it, id) } }
+    }
+
+    fun moveDevice(id: String, by: Int) {
+        viewModelScope.launch { store.update { RoomsEditor.moveDevice(it, id, by) } }
+    }
+
+    /**
+     * Adds the WLED at [host] to room [roomId] (null: a new room is created first). Asks the
+     * device for its info first; if it does not answer, nothing is added unless [evenIfOffline].
+     * Calls [onAdded] with the room id.
+     */
+    fun addDevice(roomId: String?, host: String, info: WledInfo? = null, evenIfOffline: Boolean = false, onAdded: (String) -> Unit = {}) {
+        val h = host.trim()
+        if (h.isEmpty()) return
+        viewModelScope.launch {
+            _busy.value = true
+            _message.value = null
+            try {
+                val i = info ?: try {
+                    withTimeout(4_000) { WledClient(h).info() }
+                } catch (e: Exception) {
+                    if (!evenIfOffline) {
+                        _message.value = RoomsMessage("Cannot reach $h: ${e.message ?: e}", retryHost = h)
+                        return@launch
+                    }
+                    null
+                }
+                if (i != null && !WledFinder.isWled(i)) {
+                    _message.value = RoomsMessage("$h answers, but it is not a WLED device")
+                    return@launch
+                }
+                val target = roomId ?: createRoom(null)
+                store.update { RoomsEditor.addDevice(it, target, h, i, newId = { UUID.randomUUID().toString().take(8) }) }
+                _message.value = RoomsMessage("Added ${i?.name?.ifBlank { null } ?: h}", isError = false)
+                onAdded(target)
+            } catch (e: RoomsEditor.DeviceInOtherRoom) {
+                _message.value = RoomsMessage(e.message ?: "Already in another room")
+            } catch (e: Exception) {
+                _message.value = RoomsMessage(e.message ?: e.toString())
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    /** Polls the devices of [roomId] while its setup screen shows (until [unwatch]). */
+    fun watch(roomId: String) {
+        watchJob?.cancel()
+        _statuses.value = emptyMap()
+        watchJob = viewModelScope.launch {
+            while (isActive) {
+                val r = store.room(roomId) ?: break
+                val list = r.devices.filterNot { it.simulated }
+                val answers = coroutineScope {
+                    list.map { d -> async { d to runCatching { withTimeout(3_000) { WledClient(d.host).info() } } } }.awaitAll()
+                }
+                _statuses.value = answers.associate { (d, a) ->
+                    val info = a.getOrNull()
+                    d.id to DeviceStatus(
+                        deviceId = d.id, label = d.label, host = d.host, online = info != null, info = info,
+                        error = a.exceptionOrNull()?.let { it.message ?: it.toString() },
+                        ledCount = info?.leds?.count ?: d.ledCount, rgbw = info?.leds?.rgbw ?: d.rgbw,
+                        live = info?.live == true,
+                    )
+                }
+                // remember MAC / LED count / RGBW of devices that answer
+                store.update { data ->
+                    answers.fold(data) { acc, (d, a) -> a.getOrNull()?.let { RoomsEditor.updateFromInfo(acc, d.id, it) } ?: acc }
+                }
+                delay(4_000)
+            }
+        }
+    }
+
+    fun unwatch() {
+        watchJob?.cancel()
+        watchJob = null
+    }
+
+    /**
+     * Blinks the WLED at [host] on its own (a short DDP stream), then hands it back: WLED returns
+     * to its own effect after its realtime timeout.
+     */
+    fun blink(host: String, ledCount: Int, rgbw: Boolean) {
+        if (_blinking.value != null || ledCount <= 0) return
+        _blinking.value = host
+        viewModelScope.launch {
+            val out = DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw)
+            try {
+                Blink.run(ledCount) { out.show(it) }
+                delay(50)
+            } catch (e: Exception) {
+                _message.value = RoomsMessage("Blink failed: ${e.message ?: e}")
+            } finally {
+                out.release()
+                out.close()
+                _blinking.value = null
+            }
+        }
+    }
+
+    // ---- finder ----
+
+    /** Scans the current Wi-Fi: mDNS and a sweep of the own /24, both at once. */
+    fun scan() {
+        scanJob?.cancel()
+        finder.reset()
+        val own = LocalNetworkInfo.ownAddress(getApplication())
+        val hosts = own?.let { Subnet.hosts(it.ip, it.prefixLength) }.orEmpty()
+        _finder.value = FinderState(
+            scanning = true,
+            total = hosts.size,
+            network = own?.let { o -> Subnet.toInt(o.ip)?.let { "${Subnet.toIp(it and (-1 shl 8))}/24" } },
+            error = if (own == null) "Not connected to a Wi-Fi network: searching by mDNS only." else null,
+        )
+        scanJob = viewModelScope.launch {
+            val collect = launch {
+                finder.found.collect { list -> _finder.update { it.copy(found = list) } }
+            }
+            val progress = launch {
+                finder.probed.collect { n -> _finder.update { it.copy(probed = n) } }
+            }
+            val mdns = launch {
+                withTimeoutOrNull(MDNS_MILLIS) {
+                    MdnsBrowser(getApplication()).hosts().collect { h ->
+                        _finder.update { it.copy(mdnsHits = it.mdnsHits + 1) }
+                        launch { finder.offer(h, FoundVia.MDNS) }
+                    }
+                }
+            }
+            withContext(Dispatchers.IO) { finder.sweep(hosts) }
+            // give mDNS a moment longer if the sweep was quick
+            withTimeoutOrNull(1_500) { mdns.join() }
+            mdns.cancel()
+            // saved devices whose address changed (DHCP): update by MAC
+            val byMac = finder.found.value.mapNotNull { d -> d.mac?.let { it to d.host } }.filter { WledFinder.isIpv4(it.second) }.toMap()
+            if (byMac.isNotEmpty()) store.update { RoomsEditor.applyDiscovered(it, byMac) }
+            _finder.update { it.copy(scanning = false, found = finder.found.value) }
+            collect.cancel()
+            progress.cancel()
+        }
+    }
+
+    fun stopScan() {
+        scanJob?.cancel()
+        _finder.update { it.copy(scanning = false) }
+    }
+
+    /** The saved device that is [found] (same MAC, or same host if it has none), with its room. */
+    fun savedAs(data: RoomsData?, found: FoundDevice): Pair<Room, RoomDevice>? {
+        data ?: return null
+        return data.findByMac(found.mac)
+            ?: data.rooms.firstNotNullOfOrNull { r -> r.devices.firstOrNull { it.mac == null && it.host == found.host }?.let { r to it } }
+    }
+
+    override fun onCleared() {
+        scanJob?.cancel()
+        watchJob?.cancel()
+    }
+
+    companion object {
+        const val MDNS_MILLIS = 8_000L
+    }
+}

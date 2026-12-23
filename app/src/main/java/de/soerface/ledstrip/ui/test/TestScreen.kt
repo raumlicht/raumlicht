@@ -42,12 +42,21 @@ import de.soerface.ledstrip.ui.DeviceUiState
 import de.soerface.ledstrip.ui.DeviceViewModel
 import de.soerface.ledstrip.ui.Session
 import de.soerface.ledstrip.ui.map.LedMapView
+import de.soerface.ledstrip.ui.rooms.DeviceRow
+import de.soerface.ledstrip.ui.rooms.RoomViewBar
 import de.soerface.ledstrip.ui.theme.LedStripTheme
 import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.sim.VirtualLayout
 
 @Composable
-fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () -> Unit, backLabel: String = "Disconnect", on3D: (() -> Unit)? = null) {
+fun TestRoute(
+    viewModel: DeviceViewModel,
+    onBack: () -> Unit,
+    onCalibrate: () -> Unit,
+    backLabel: String = "Close",
+    on3D: (() -> Unit)? = null,
+    onRoom: (() -> Unit)? = null,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
@@ -60,6 +69,10 @@ fun TestRoute(viewModel: DeviceViewModel, onBack: () -> Unit, onCalibrate: () ->
         onCalibrate = onCalibrate,
         backLabel = backLabel,
         on3D = on3D,
+        onRoom = onRoom,
+        onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
+        onBlink = viewModel::blink,
+        canCalibrate = viewModel.canCalibrate,
     )
 }
 
@@ -72,14 +85,23 @@ fun TestScreen(
     onToggle: (Boolean) -> Unit,
     onPattern: (TestPattern?) -> Unit,
     onCalibrate: () -> Unit,
-    backLabel: String = "Disconnect",
+    backLabel: String = "Close",
     on3D: (() -> Unit)? = null,
+    onRoom: (() -> Unit)? = null,
+    onView: (String?) -> Unit = {},
+    onBlink: (String) -> Unit = {},
+    canCalibrate: Boolean = true,
 ) {
     val session = state.session
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(session?.info?.name?.ifEmpty { null } ?: "LED test") },
+                title = {
+                    Text(
+                        (if (session != null && (session.devices.size > 1 || session.soloDeviceId != null)) session.label else null)
+                            ?: session?.info?.name?.ifEmpty { null } ?: "LED test",
+                    )
+                },
                 actions = { TextButton(onClick = onBack) { Text(backLabel) } },
             )
         },
@@ -96,7 +118,10 @@ fun TestScreen(
                 Text("Not connected")
                 return@Column
             }
-            DeviceCard(session = session, onToggle = onToggle)
+            if (session.roomDevices.size > 1 || session.offline.isNotEmpty()) {
+                RoomViewBar(session = session, roomDevices = session.roomDevices, onSelect = onView, onRetry = { onView(session.soloDeviceId) })
+            }
+            DeviceCard(session = session, onToggle = onToggle, blinking = state.blinking, onBlink = onBlink, onRoom = onRoom)
 
             val map = state.ledMap
             if (map != null) {
@@ -110,15 +135,22 @@ fun TestScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onCalibrate) { Text("Recalibrate") }
+                    if (canCalibrate) OutlinedButton(onClick = onCalibrate) { Text("Recalibrate") }
                     on3D?.let { OutlinedButton(onClick = it) { Text(if (state.ledMap3D != null) "3D map" else "3D calibration") } }
                 }
+            } else if (!canCalibrate) {
+                Text(
+                    "This strip has no position in the room's map yet. Calibrate the room with all strips (\"All strips\").",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Map the strip", style = MaterialTheme.typography.titleMedium)
+                        Text(if (session.devices.size > 1) "Map the strips" else "Map the strip", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Point the camera at the strip; the app blinks the LEDs to learn where each one is.",
+                            if (session.devices.size > 1) "Point the camera so that it sees all strips of the room; the app blinks the LEDs of all of them to learn where each one is."
+                            else "Point the camera at the strip; the app blinks the LEDs to learn where each one is.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -176,16 +208,29 @@ fun TestScreen(
 }
 
 @Composable
-private fun DeviceCard(session: Session, onToggle: (Boolean) -> Unit) {
+private fun DeviceCard(session: Session, onToggle: (Boolean) -> Unit, blinking: String?, onBlink: (String) -> Unit, onRoom: (() -> Unit)?) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(session.info.name.ifEmpty { "WLED" }, style = MaterialTheme.typography.titleLarge)
-            Text(if (session.demo) "Simulated device, no hardware" else session.label)
-            Text("${session.info.leds.count} LEDs · WLED ${session.info.ver}")
+            if (session.devices.size <= 1 && session.soloDeviceId == null) {
+                Text(session.info.name.ifEmpty { "WLED" }, style = MaterialTheme.typography.titleLarge)
+                Text(if (session.demo) "Simulated device, no hardware" else session.devices.firstOrNull()?.host ?: session.label)
+                Text("${session.info.leds.count} LEDs${if (session.devices.firstOrNull()?.rgbw == true) " (RGBW)" else ""} · WLED ${session.info.ver}")
+            } else {
+                Text(session.label, style = MaterialTheme.typography.titleLarge)
+                Text("${session.devices.size} strip${if (session.devices.size == 1) "" else "s"} · ${session.addressing.total} LEDs")
+            }
+            if (session.devices.size > 1 || session.soloDeviceId != null || session.devices.any { it.online == false }) {
+                session.devices.forEach { d ->
+                    DeviceRow(d, highlight = blinking == d.deviceId) {
+                        TextButton(onClick = { onBlink(d.deviceId) }, enabled = blinking == null && d.ledCount > 0) { Text("Blink") }
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("Power", modifier = Modifier.weight(1f))
                 Switch(checked = session.on == true, onCheckedChange = onToggle, enabled = session.on != null)
             }
+            onRoom?.let { TextButton(onClick = it) { Text("Strips & room") } }
         }
     }
 }
