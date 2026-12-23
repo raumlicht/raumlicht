@@ -1,5 +1,6 @@
 package de.soerface.ledstrip.rooms
 
+import de.soerface.ledstrip.effects.EffectSpace
 import de.soerface.ledstrip.effects.PathSpec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -12,6 +13,9 @@ import kotlinx.serialization.json.Json
  *   front; see `MapGeometry3D.roomX`), anywhere, also outside the room's LEDs;
  * - a free point on the 2D map: [u], [v] in 2D effect space (0..1 along the longer side of the
  *   LEDs' bounding box; may lie outside).
+ *
+ * Free points carry an [anchor] (made with the map they were placed on): after a recalibration
+ * they are put back relative to the LEDs near them (see [Anchors]).
  */
 @Serializable
 data class PathPoint(
@@ -30,6 +34,8 @@ data class PathPoint(
     val speed: Float = 0.5f,
     /** Metres: how far from the path LEDs light here (changes linearly to the next point's). */
     val width: Float = DEFAULT_WIDTH,
+    /** Free points: where they are relative to nearby LEDs (3D: normalized 3D effect space, 2D: map effect space). */
+    val anchor: Anchor? = null,
 ) {
     val snapped: Boolean get() = deviceId != null && led >= 0
 
@@ -87,8 +93,42 @@ object LightPaths {
         return addressing.offset(d) + p.led
     }
 
-    /** [path] in the view's LED order: points of devices that are not in the view are left out. */
-    fun resolve(path: LightPath, addressing: RoomAddressing): ResolvedPath {
+    /** [p] (a free point) with an anchor to the LEDs of [space] near it; snapped points are returned as they are. */
+    fun anchored(p: PathPoint, space: EffectSpace?, addressing: RoomAddressing): PathPoint {
+        if (p.snapped || space == null) return p
+        return if (p.free3D) {
+            val f = Presets.frame3D(space, addressing) ?: return p
+            val n = FloatArray(3)
+            space.toEffect3(p.x, p.y, p.z, n)
+            p.copy(anchor = Anchors.create(f, n))
+        } else {
+            val f = Presets.frame2D(space, addressing) ?: return p
+            p.copy(anchor = Anchors.create(f, floatArrayOf(p.u, p.v)))
+        }
+    }
+
+    /** [p] (a free point) where its anchor puts it in [space] now; as stored without an anchor (or if it cannot be resolved). */
+    fun relocated(p: PathPoint, space: EffectSpace?, addressing: RoomAddressing): PathPoint {
+        val a = p.anchor ?: return p
+        if (p.snapped || space == null) return p
+        return if (p.free3D) {
+            val f = Presets.frame3D(space, addressing) ?: return p
+            val fit = Anchors.resolve(a, f) ?: return p
+            val m = FloatArray(3)
+            space.toRoom3(fit.point[0], fit.point[1], fit.point[2], m)
+            p.copy(x = m[0], y = m[1], z = m[2])
+        } else {
+            val f = Presets.frame2D(space, addressing) ?: return p
+            val fit = Anchors.resolve(a, f) ?: return p
+            p.copy(u = fit.point[0], v = fit.point[1])
+        }
+    }
+
+    /**
+     * [path] in the view's LED order: points of devices that are not in the view are left out.
+     * With [space], free points are placed by their anchors (so they follow a recalibration).
+     */
+    fun resolve(path: LightPath, addressing: RoomAddressing, space: EffectSpace? = null): ResolvedPath {
         val leds = ArrayList<Int>()
         val stored = ArrayList<Int>()
         for ((k, p) in path.points.withIndex()) {
@@ -96,7 +136,7 @@ object LightPaths {
             leds += i
             stored += k
         }
-        val pts = stored.map { path.points[it] }
+        val pts = stored.map { relocated(path.points[it], space, addressing) }
         val spec = PathSpec(
             leds = leds.toIntArray(),
             us = FloatArray(pts.size) { pts[it].u },
