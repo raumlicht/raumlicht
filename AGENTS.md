@@ -12,7 +12,7 @@
 - Try it: emulator via `pixel start` / `pixel wait`, then
   `adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk` (or
   `.../release/app-release.apk`) and
-  `adb -s emulator-5554 shell am start -n de.soerface.ledstrip/.MainActivity`; `pixel stop` after.
+  `adb -s emulator-5554 shell am start -n de.soerface.raumlicht/.MainActivity`; `pixel stop` after.
 - Work on `main`, commit and push small steps; the owner follows along from another machine.
 - Versions are in `gradle/libs.versions.toml`. compileSdk must match a platform in flake.nix
   (nixpkgs androidenv only has `android-37.0` so far; newer Compose 1.13 needs 37.1, hence BOM 2026.09.00).

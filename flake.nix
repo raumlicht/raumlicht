@@ -1,5 +1,5 @@
 {
-  description = "LED Strip: Android app for WLED strips with camera-based LED mapping";
+  description = "Raumlicht: Android app for LED strips (for WLED) with camera-based LED mapping";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";

@@ -154,7 +154,7 @@ Steps:
 
 ## As built: phase 1 (core reconstruction and simulation)
 
-Package `de.soerface.ledstrip.mapping3d`, plain Kotlin, no new dependencies. Simulation in
+Package `de.soerface.raumlicht.mapping3d`, plain Kotlin, no new dependencies. Simulation in
 `calibration/sim` (`VirtualLayout3D`, `VirtualCamera3D`). Tests in `app/src/test/.../mapping3d`.
 
 ### API for the app integration

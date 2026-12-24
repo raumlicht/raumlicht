@@ -1,0 +1,195 @@
+package de.soerface.raumlicht.ui.rooms
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import de.soerface.raumlicht.ui.DeviceStatus
+import de.soerface.raumlicht.ui.LocalNetworkPermission
+import de.soerface.raumlicht.ui.theme.Amber
+
+val OnlineGreen = Color(0xFF3FB56E)
+val OfflineRed = Color(0xFFE5484D)
+
+/** A small status dot: green online, red offline, grey unknown. */
+@Composable
+fun StatusDot(online: Boolean?, modifier: Modifier = Modifier) {
+    val c = when (online) {
+        true -> OnlineGreen
+        false -> OfflineRed
+        null -> Color(0xFF6B6863)
+    }
+    Box(modifier.size(10.dp).background(c, CircleShape))
+}
+
+/** "139 LEDs · RGB · live · 192.168.1.50" */
+fun DeviceStatus.summary(): String = listOfNotNull(
+    if (ledCount > 0) "$ledCount LEDs" else "LEDs unknown",
+    if (rgbw) "RGBW" else "RGB",
+    when {
+        simulated -> "simulated"
+        online == false -> "not reachable"
+        live -> "live"
+        else -> null
+    },
+    host.takeIf { !simulated },
+).joinToString(" · ")
+
+/**
+ * One device: status dot, name, details, and actions on the right ([actions]: Blink, menu ...).
+ */
+@Composable
+fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Boolean = false, actions: @Composable () -> Unit = {}) {
+    Row(modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        StatusDot(status.online)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(
+                status.label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (highlight) Amber else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                status.summary(),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (status.online == false) OfflineRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+    }
+}
+
+/** A dialog asking for an optional name. */
+@Composable
+fun NameDialog(title: String, initial: String?, hint: String, onDismiss: () -> Unit, onConfirm: (String?) -> Unit, confirmLabel: String = "Save") {
+    var text by remember { mutableStateOf(initial.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                placeholder = { Text(hint) },
+                label = { Text("Name (optional)") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(text.trim().ifEmpty { null }) }) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun ConfirmDialog(title: String, text: String, confirmLabel: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/**
+ * Runs network actions only with the local network permission (Android 17+): asks for it first
+ * if needed. Returns the runner and whether the permission was denied (to show the hint).
+ */
+@Composable
+fun rememberNetworkGate(): Pair<(() -> Unit) -> Unit, Boolean> {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var denied by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        denied = !ok
+        if (ok) pending?.invoke()
+        pending = null
+    }
+    val run: (() -> Unit) -> Unit = { action ->
+        if (LocalNetworkPermission.isGranted(context)) {
+            denied = false
+            action()
+        } else {
+            pending = action
+            launcher.launch(LocalNetworkPermission.PERMISSION)
+        }
+    }
+    return run to denied
+}
+
+/**
+ * For rooms with several strips: use the whole room or one strip on its own (chips), and a hint
+ * if a strip does not answer.
+ */
+@Composable
+fun RoomViewBar(
+    session: de.soerface.raumlicht.ui.Session,
+    roomDevices: List<de.soerface.raumlicht.rooms.RoomDevice>,
+    onSelect: (String?) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (roomDevices.size > 1) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(selected = session.soloDeviceId == null, onClick = { if (session.soloDeviceId != null) onSelect(null) }, label = { Text("All strips") })
+                roomDevices.forEach { d ->
+                    FilterChip(
+                        selected = session.soloDeviceId == d.id,
+                        onClick = { if (session.soloDeviceId != d.id) onSelect(d.id) },
+                        label = { Text(d.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
+        }
+        val offline = session.offline
+        if (offline.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(false)
+                Text(
+                    (if (offline.size == 1) "${offline[0].label} does not answer" else "${offline.joinToString { it.label }} do not answer") +
+                        if (offline.size < session.devices.size) ": the other strips keep working." else ".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OfflineRed,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                )
+                TextButton(onClick = onRetry) { Text("Reconnect") }
+            }
+        }
+    }
+}

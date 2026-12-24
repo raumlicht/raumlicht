@@ -1,5 +1,5 @@
 # Baseline profile (human-readable ART profile format), installed by androidx.profileinstaller.
 # AOT-compiles the app's own code: the calibration analysis, the effects and map rendering and
 # the DDP output are CPU-heavy loops that should not wait for the JIT.
-HSPLde/soerface/ledstrip/**;->**(**)**
-Lde/soerface/ledstrip/**;
+HSPLde/soerface/raumlicht/**;->**(**)**
+Lde/soerface/raumlicht/**;

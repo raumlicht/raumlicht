@@ -1,6 +1,7 @@
-# LED Strip Android App
+# Raumlicht
 
-Android app for [WLED](https://kno.wled.ge/) LED strips. Goal: point the phone camera at the strip,
+**Raumlicht** ("room light") is an Android app for LED strips, for [WLED](https://kno.wled.ge/).
+It maps your lights in your room, in 2D or 3D, and plays effects in space on them. Goal: point the phone camera at the strip,
 let the app light LEDs one by one to learn where each LED is in the picture, and then control the
 strip through an on-screen map in its real physical shape (tap to toggle LEDs, later shape-aware
 effects).
@@ -458,7 +459,7 @@ point (keyframes), in 2D and in 3D, across all strips of the room.
 Whatever streams to the LEDs keeps going when the app goes to the background, the screen locks
 or you leave the app with **back**: an effect, a playlist, or a painting with something lit. A
 foreground service (`playlist/PlaybackService`, type mediaPlayback, plus microphone while the
-music reaction listens) shows the notification "LED Strip: <preset, effect or Painting>" with
+music reaction listens) shows the notification "Raumlicht: <preset, effect or Painting>" with
 **Stop** (and, for a playlist, Hold/Resume and Next) and holds a partial wake lock; the output
 keeps its Wi-Fi lock and DDP keep-alive. **Stop** ends the output and hands the strips back to
 WLED (its own effect again); without the app on screen it also closes the room.
@@ -703,7 +704,7 @@ flake.nix                      Nix dev shell (JDK, Android SDK)
 gradle/libs.versions.toml      dependency versions
 keystore/debug.keystore        public signing key (debug and release)
 scripts/publish-apk.sh         build + upload to the "latest" release
-app/src/main/java/de/soerface/ledstrip/
+app/src/main/java/de/soerface/raumlicht/
   MainActivity.kt              single activity, hosts Compose
   AppScope.kt                  process-scoped owner of the room's ViewModel (plays on without the activity)
   wled/                        WLED JSON API client, LedFrame/LedOutput, DDP encoder + DdpOutput

@@ -20,12 +20,12 @@ val gitShortSha = git("rev-parse", "--short=8", "HEAD") ?: "unknown"
 val gitDirty = git("status", "--porcelain", "--untracked-files=no") != null
 
 android {
-    namespace = "de.soerface.ledstrip"
+    namespace = "de.soerface.raumlicht"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "de.soerface.ledstrip"
+        applicationId = "de.soerface.raumlicht"
         minSdk = 26
         targetSdk = 37
         versionCode = gitCommitCount
