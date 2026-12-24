@@ -70,29 +70,25 @@ growing across the rename to Raumlicht (the last `de.soerface.ledstrip` build wa
 - Play Console: create the app "Raumlicht", default language German (de-DE), app (not game),
   free.
 - Play App Signing: keep "Google generates and protects the app signing key".
-- Store listing: texts in `docs/play/listing/` (de-DE, en-US), icon 512×512, feature graphic
-  1024×500, phone screenshots (see `docs/play/console-answers.md`, "Graphics").
+- Store listing: texts in `docs/play/listing/` (de-DE, en-US), icon 512×512 and feature graphic
+  1024×500 in `docs/play/graphics/`, phone screenshots (see `docs/play/console-answers.md`,
+  "Graphics").
 - App content: privacy policy URL (below), data safety, content rating, target audience, ads,
   app access: prepared answers in `docs/play/console-answers.md`.
-- Permissions: foreground service types `mediaPlayback` and `microphone` need a declaration with
-  a short video (shot list in `docs/play/console-answers.md`; also read its warning on
-  `mediaPlayback` vs `connectedDevice`).
+- Permissions: foreground service types `connectedDevice` and `microphone` need a declaration
+  with a short video (texts and shot list in `docs/play/console-answers.md`).
 - New personal developer accounts must run a closed test with at least 12 testers for 14 days
   before production access (below).
 
 ## Privacy policy
 
 `docs/privacy-policy.md` (German and English) and the same as a standalone page,
-`docs/privacy-policy.html`. Before publishing replace `{{DEVELOPER_NAME}}` and
-`{{CONTACT_EMAIL}}` in both (Play shows the contact email publicly anyway). Play needs a public
-URL that is not a PDF and not behind a login; this repository is private, so host the HTML
-somewhere public, for example:
-
-- a static page on the owner's web space (e.g. `https://soerface.de/raumlicht/privacy`),
-- a small **public** Forgejo repository (e.g. `soerface/raumlicht-site`) with Forgejo pages or a
-  raw file link (a raw `.html` from Forgejo may be served as text/plain: check how it renders),
-- GitHub Pages of a public repository with just this file,
-- or a Google Sites page with the text pasted in.
+`docs/privacy-policy.html`, with developer name (Sören Wegener) and contact email
+(support@soerface.de) filled in. Play needs a public URL that is not a PDF and not behind a
+login; this repository is private, so the policy is hosted on the owner's website **soerface.de**
+(repository `soerface/soerface.de` on GitHub; a pull request adds it there). **URL: TBD** (fill
+in here once that is merged). When the policy changes, update both files here and the copy on
+soerface.de.
 
 Keep the URL stable: it is entered in the Play Console (App content > Privacy policy) and
 changes there are reviewed.

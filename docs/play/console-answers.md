@@ -22,19 +22,23 @@ and update this file. Items marked **(verify)** are assumptions to check in the 
 - Stored on the phone only: rooms (device names, IPs, MAC addresses), maps, photos, paintings,
   paths, presets, playlists, colours, settings. Leaves the phone only through **Export backup…**
   (a ZIP where the user saves it with the system file picker) and Android's own backup
-  (`android:allowBackup="true"`, no backup rules: Android may include the app's files in the
-  user's Google backup).
+  (`android:allowBackup="true"`): Android may include the app's files in the user's Google
+  backup and device-to-device transfer, **without** the calibration photos (`files/photos/`)
+  and the import leftovers (`before-import/`, `import-staging/`), excluded by
+  `res/xml/data_extraction_rules.xml` (Android 12+) and `res/xml/full_backup_content.xml`
+  (older). Rooms, maps, paintings, paths, presets, colours and settings (small JSON) are kept.
 - Merged release manifest permissions: `INTERNET`, `ACCESS_NETWORK_STATE`,
-  `ACCESS_LOCAL_NETWORK`, `CAMERA`, `WAKE_LOCK`, `FOREGROUND_SERVICE`,
-  `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`,
+  `ACCESS_LOCAL_NETWORK`, `CHANGE_NETWORK_STATE`, `CAMERA`, `WAKE_LOCK`, `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`,
   `RECORD_AUDIO`, and `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (added by AndroidX, signature
-  level). One service with `foregroundServiceType="mediaPlayback|microphone"`
+  level). One service with `foregroundServiceType="connectedDevice|microphone"`
   (`playlist/PlaybackService`). `uses-feature camera required=false`. No location, storage, media,
   contacts, phone or accessibility permissions.
 
 ## Privacy policy
 
-URL of the hosted `docs/privacy-policy.html` (see docs/play-release.md, "Privacy policy"). Needed
+URL of the hosted `docs/privacy-policy.html` on soerface.de (**URL TBD**, see
+docs/play-release.md, "Privacy policy"). Developer: Sören Wegener, contact support@soerface.de. Needed
 because the app uses camera and microphone, even though nothing is collected.
 
 ## Ads
@@ -62,7 +66,7 @@ description; the restricted option is the honest one, **verify** which one the r
 
 ## Content rating (IARC questionnaire)
 
-- Email: the developer contact address.
+- Email: support@soerface.de.
 - Category: **"All other app types"** (utility/tool; not a game, not social, not a browser).
 - Violence, fear, sexuality, nudity, crude humour, profanity, drugs/alcohol/tobacco, gambling,
   simulated gambling: **No** to everything.
@@ -103,25 +107,32 @@ Notes for the reviewer if questioned:
   device is not collected").
 - Microphone: audio is processed ephemerally in memory only.
 - Android backup (`allowBackup=true`) is handled by Android under the user's backup settings, not
-  by the app (**verify** that Play still treats this as not collected; if in doubt, an app change
-  can exclude the photos with `dataExtractionRules`/`fullBackupContent`).
+  by the app (**verify** that Play still treats this as not collected). The calibration photos
+  are excluded from it and from device-to-device transfer (`dataExtractionRules` /
+  `fullBackupContent`), so only small JSON (rooms, maps, presets, settings) goes there.
 
 ## Permissions and declarations
 
 ### Foreground service types (Policy > App content > Foreground service permissions)
 
 Android 14+ apps must declare each FGS type with a description and a video link. Both types are
-started from the app in the foreground (`PlaybackService` via `MainActivity`), never from the
-background.
+started from the app in the foreground (`PlaybackService` via `MainActivity` / the view model
+when the user starts an effect or turns on "React to music"), never from the background. The
+microphone type is only added while "React to music" listens to the real microphone (not the demo
+beat) and the permission is granted; if Android refuses it (app in the background), the service
+continues as `connectedDevice` alone and adds the microphone when the app comes back.
 
-**`FOREGROUND_SERVICE_MEDIA_PLAYBACK`** — task category to pick: "Media playback" (**verify** the
-wording; see the warning below).
+**`FOREGROUND_SERVICE_CONNECTED_DEVICE`** — task category to pick: "Connected device" /
+"Interacting with external devices over a network" (**verify** the wording). The manifest also
+has `CHANGE_NETWORK_STATE`, the prerequisite permission Android 14+ requires for this type (a
+normal permission; the app does not change network settings).
 
-> Raumlicht plays light shows on the user's LED strips (WLED devices on the local network): an
-> effect, a painted scene or a playlist of effects is rendered by the app and streamed
-> continuously (DDP over Wi-Fi, ~50 frames per second) to the strips. The user starts it in the
-> app and expects it to keep running when the screen turns off or they switch apps, like music
-> playback. The service shows an ongoing notification with Stop (and Hold / Next for playlists),
+> Raumlicht controls the user's LED strips: WLED controllers (ESP32/ESP8266) on the local Wi-Fi
+> network. While an effect, a painted scene or a playlist plays, the app renders the light and
+> streams it continuously to these external devices (DDP over UDP, ~50 frames per second); the
+> controllers have no effect of their own while they receive the stream. The user starts this
+> in the app and expects the light to keep running when the screen turns off or they switch
+> apps. The service shows an ongoing notification with Stop (and Hold / Next for playlists),
 > stops when the user taps Stop, and hands the strips back to WLED. Without the service the
 > strips freeze or go dark as soon as the screen turns off.
 
@@ -136,32 +147,25 @@ is not in the app" (**verify** wording).
 > nothing is recorded, stored or sent. The notification shows the light is playing; switching
 > "React to music" off or tapping Stop releases the microphone.
 
-> **Warning: is `mediaPlayback` the right type?** Google describes `mediaPlayback` as continuing
-> *audio or video* playback. Raumlicht streams light, not audio or video, so a reviewer may
-> reject it. The type that fits the policy wording better is **`connectedDevice`**
-> ("interactions with external devices that require a … network connection"), which on
-> Android 14+ additionally needs a permission such as `CHANGE_NETWORK_STATE` or
-> `CHANGE_WIFI_STATE` in the manifest. Changing it is an app change (manifest +
-> `PlaybackService.startForeground` types) that should be tested on a phone before the first
-> production review. If staying with `mediaPlayback`, describe it as above (continuous
-> playback the user started, like a player) and be ready to switch if rejected.
-
 ### Video for the FGS declaration (record on a phone)
 
 One short screen recording (30-60 s, unlisted YouTube link or Google Drive link with
 "anyone with the link"), ideally with a second camera/phone filming the LED strip, or a demo
 room if no strip is filmed. Shot list:
 
-1. Start screen > open a room (or "Demo: 2 strips").
-2. Effects tab > pick a preset or tap "▶ Playlist". The strip (or the map) animates.
+1. Start screen > open a room with a real WLED strip (the connected device; show the strip
+   with the second camera; a demo room does not show an external device).
+2. Effects tab > pick a preset or tap "▶ Playlist". The real strip animates, streamed from the
+   phone.
 3. Switch on "React to music"; grant the microphone permission (the dialog says nothing is
    recorded). The red "Mic · … BPM" dot shows; play music, the light follows the beat.
 4. Press the power button / go to the home screen. Show the strip keeps animating (second
-   camera) and pull down the notification shade: "Raumlicht: <preset>" with Stop / Hold / Next.
+   camera: the phone keeps streaming to the controller) and pull down the notification shade:
+   "Raumlicht: <preset>" with Stop / Hold / Next.
 5. Tap Next (the effect changes), then Stop: the notification disappears, the strip goes back
    to WLED's own effect, the microphone indicator in the status bar goes off.
 
-A single video can serve both types (steps 2-4 media/connected device, step 3-5 microphone);
+A single video can serve both types (steps 1-2, 4-5 connected device, steps 3-5 microphone);
 the console may ask for one link per type: use the same link twice.
 
 ### Other permissions
@@ -170,8 +174,8 @@ the console may ask for one link per type: use the same link twice.
   form; asked in context (calibration, "React to music", first playlist start).
 - `ACCESS_LOCAL_NETWORK` (Android 17): runtime permission asked before the finder / connecting;
   **verify** whether the console asks for a declaration for it (it did not as of writing).
-- `INTERNET`, `ACCESS_NETWORK_STATE`, `WAKE_LOCK`, `FOREGROUND_SERVICE`: normal permissions, no
-  declaration.
+- `INTERNET`, `ACCESS_NETWORK_STATE`, `CHANGE_NETWORK_STATE`, `WAKE_LOCK`, `FOREGROUND_SERVICE`:
+  normal permissions, no declaration.
 - Not used: location, background location, all-files access, media/photo permissions,
   `QUERY_ALL_PACKAGES`, accessibility, exact alarms, SMS/call log.
 
@@ -182,15 +186,16 @@ default, en-US). Release notes: `docs/play/release-notes/<lang>/default.txt` (or
 `<versionCode>.txt`), uploaded by CI.
 
 - App category: **Tools** (alternative: Lifestyle / House & Home). Tags: smart home, lighting.
-- Contact details: email (required, shown publicly), website optional.
+- Contact details: email support@soerface.de (required, shown publicly), website optional
+  (soerface.de).
 - The app's UI is English only for now; the German listing says so.
 
 ### Graphics
 
 | Asset | Required | Size / format | Status |
 |---|---|---|---|
-| App icon | yes | 512×512 PNG, 32-bit, ≤1 MB | **missing**: export from `res/drawable/ic_launcher_foreground.xml` + `values/ic_launcher_background.xml` (adaptive icon, a wavy strip with five LEDs) at 512 px, full square (Play applies the mask) |
-| Feature graphic | yes | 1024×500 PNG/JPEG, no alpha | **missing** |
+| App icon | yes | 512×512 PNG, 32-bit, ≤1 MB | **ready**: `docs/play/graphics/icon-512.png` (the launcher's adaptive icon, a wavy strip with five LEDs, full square: Play applies the mask; source `icon.svg`) |
+| Feature graphic | yes | 1024×500 PNG/JPEG, no alpha | **ready**: `docs/play/graphics/feature-1024x500.png` (24-bit PNG, no alpha: "Raumlicht", "LED-Streifen im Raum · für WLED", a glowing rainbow strip; source `feature.svg` from `gen_feature.py`, rendered with resvg and the Inter font) |
 | Phone screenshots | 2-8 | 16:9 or 9:16, 320-3840 px per side (e.g. 1080×1920 / 1080×2424) | **missing in the repo**; can be taken in the emulator with the demo rooms (map with photo, 3D view, effects panel, path editor, playlist, calibration check, finder) — real strip photos look better |
 | 7" / 10" tablet screenshots | only for tablet promotion | | optional |
 | Promo video | no | YouTube URL | optional (the FGS video is separate) |
