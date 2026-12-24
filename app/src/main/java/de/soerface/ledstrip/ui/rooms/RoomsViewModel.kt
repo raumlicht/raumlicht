@@ -3,6 +3,8 @@ package de.soerface.ledstrip.ui.rooms
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import de.soerface.ledstrip.data.BackupContents
+import de.soerface.ledstrip.data.BackupManager
 import de.soerface.ledstrip.data.LedMapRepository
 import de.soerface.ledstrip.data.RoomStore
 import de.soerface.ledstrip.discovery.FoundDevice
@@ -53,6 +55,15 @@ data class FinderState(
     val mdnsHits: Int = 0,
 )
 
+/** Backup export/import on the rooms screen. */
+data class BackupUiState(
+    val busy: Boolean = false,
+    /** A backup that was read and waits for the user's confirmation to import it. */
+    val pending: BackupContents? = null,
+    val message: String? = null,
+    val isError: Boolean = false,
+)
+
 /** A message for the rooms screens (errors of adding, blinking ...). */
 data class RoomsMessage(val text: String, val isError: Boolean = true, val retryHost: String? = null)
 
@@ -86,6 +97,61 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     private var scanJob: Job? = null
 
     fun room(id: String?): Room? = store.room(id)
+
+    private val backups = BackupManager(application)
+    private val _backup = MutableStateFlow(BackupUiState())
+    val backup: StateFlow<BackupUiState> = _backup.asStateFlow()
+
+    fun backupFileName(): String = backups.suggestedName()
+
+    fun exportBackup(uri: android.net.Uri) {
+        viewModelScope.launch {
+            _backup.value = BackupUiState(busy = true)
+            _backup.value = try {
+                val n = backups.export(uri)
+                val rooms = store.data().rooms.size
+                BackupUiState(message = "Backup saved: $rooms room${if (rooms == 1) "" else "s"}, $n files")
+            } catch (e: Exception) {
+                BackupUiState(message = "Backup failed: ${e.message ?: e}", isError = true)
+            }
+        }
+    }
+
+    /** Reads the backup at [uri]; on success it waits in [BackupUiState.pending] for [importBackup] or [cancelImport]. */
+    fun readBackup(uri: android.net.Uri) {
+        viewModelScope.launch {
+            _backup.value = BackupUiState(busy = true)
+            _backup.value = try {
+                BackupUiState(pending = backups.read(uri))
+            } catch (e: Exception) {
+                BackupUiState(message = e.message ?: e.toString(), isError = true)
+            }
+        }
+    }
+
+    fun cancelImport() {
+        _backup.value = BackupUiState()
+    }
+
+    /** Replaces everything with the pending backup, then calls [onDone] (which restarts the app). */
+    fun importBackup(onDone: () -> Unit) {
+        val contents = _backup.value.pending ?: return
+        viewModelScope.launch {
+            _backup.value = BackupUiState(busy = true)
+            try {
+                // let the closed room's last saves finish before its files are replaced
+                delay(500)
+                backups.restore(contents)
+                onDone()
+            } catch (e: Exception) {
+                _backup.value = BackupUiState(message = "Import failed: ${e.message ?: e}", isError = true)
+            }
+        }
+    }
+
+    fun clearBackupMessage() {
+        _backup.update { it.copy(message = null) }
+    }
 
     fun clearMessage() {
         _message.value = null

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
@@ -30,6 +31,21 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setColorCorrection(on: Boolean) {
         context.dataStore.edit { it[COLOR_CORRECTION] = on }
+    }
+
+    /** The settings for a backup. */
+    suspend fun snapshot(): BackupSettings {
+        val p = context.dataStore.data.first()
+        return BackupSettings(host = p[HOST], musicLatencyMs = p[MUSIC_LATENCY], colorCorrection = p[COLOR_CORRECTION])
+    }
+
+    /** Applies a backup's settings (missing ones are reset to their defaults). */
+    suspend fun restore(s: BackupSettings) {
+        context.dataStore.edit { p ->
+            if (s.host != null) p[HOST] = s.host else p.remove(HOST)
+            if (s.musicLatencyMs != null) p[MUSIC_LATENCY] = s.musicLatencyMs else p.remove(MUSIC_LATENCY)
+            if (s.colorCorrection != null) p[COLOR_CORRECTION] = s.colorCorrection else p.remove(COLOR_CORRECTION)
+        }
     }
 
     private companion object {

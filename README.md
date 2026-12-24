@@ -610,6 +610,20 @@ shows yellow, and the violet and blue were weak against the bright whites.
 - `ColorImagesTest` draws `app/build/effects3d/colors-strip-vs-screen.png`: the old swatches,
   the new ones and every palette on screen, on the strip as sent before (raw) and corrected.
 
+## Backup
+
+The **⋮** menu on the rooms screen has **Export backup…** and **Import backup…**. The backup is
+one ZIP file (`raumlicht-backup-<date>.zip`, saved wherever the system file picker offers: phone
+storage, Downloads, a cloud drive) with everything the app keeps: rooms and devices, 2D and 3D
+calibrations with their photos, paintings and map settings, light paths, presets and playlists,
+own colours and palettes and the settings (music latency, colour correction).
+
+Importing shows what the backup contains and asks first; it **replaces** everything in the app
+(no merging) and restarts the app. The replaced files are kept in the app's `files/before-import/`
+until the next import. Format: `manifest.json` (`"format": "raumlicht-backup"`, `"version": 1`,
+app id and version, date, settings) and the app's files under `files/`; backups of a newer format
+version are refused. Code: `data/Backup.kt` (tested in `BackupTest`).
+
 ## Troubleshooting
 
 - **Calibration very slow** (seconds per picture, "the phone moved too much"): check the first

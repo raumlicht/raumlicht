@@ -1,5 +1,7 @@
 package de.soerface.ledstrip.ui.rooms
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -76,7 +78,35 @@ fun RoomsRoute(
         else gate { deviceViewModel.openRoom(r.id) }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("LED Strip") }) }) { padding ->
+    val backup by roomsViewModel.backup.collectAsStateWithLifecycle()
+    var backupMenu by remember { mutableStateOf(false) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) roomsViewModel.exportBackup(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) roomsViewModel.readBackup(uri)
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("LED Strip") },
+            actions = {
+                Box {
+                    TextButton(onClick = { backupMenu = true }, enabled = !backup.busy) { Text("⋮", fontSize = 22.sp) }
+                    DropdownMenu(expanded = backupMenu, onDismissRequest = { backupMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Export backup…") },
+                            onClick = { backupMenu = false; exportLauncher.launch(roomsViewModel.backupFileName()) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Import backup…") },
+                            onClick = { backupMenu = false; importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        )
+                    }
+                }
+            },
+        )
+    }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -100,6 +130,21 @@ fun RoomsRoute(
                         androidx.compose.material3.TextButton(onClick = onOpenCurrent) { Text("Open") }
                         androidx.compose.material3.TextButton(onClick = { deviceViewModel.stopOutput(); deviceViewModel.disconnect() }) { Text("Stop") }
                     }
+                }
+            }
+            if (backup.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp))
+                Text("Backup…", style = MaterialTheme.typography.bodyMedium)
+            }
+            backup.message?.let { msg ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        msg,
+                        color = if (backup.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { roomsViewModel.clearBackupMessage() }) { Text("OK") }
                 }
             }
             if (data != null && rooms.isEmpty()) {
@@ -191,6 +236,25 @@ fun RoomsRoute(
             onConfirm = { name -> roomsViewModel.renameRoom(r.id, name); renaming = null },
         )
     }
+    backup.pending?.let { b ->
+        val names = b.rooms?.rooms.orEmpty().mapIndexed { i, r -> r.label(i) }
+        val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(b.manifest.createdAt))
+        ConfirmDialog(
+            title = "Import backup?",
+            text = "Backup of $date (version ${b.manifest.appVersion.ifBlank { "?" }}): " +
+                (if (names.isEmpty()) "no rooms" else "${names.size} room${if (names.size == 1) "" else "s"} (${names.joinToString(", ")})") +
+                ", ${b.mapCount} calibrated map${if (b.mapCount == 1) "" else "s"}.\n\n" +
+                "This replaces all rooms, maps, paintings, paths, presets, colours and settings in this app. " +
+                "The app restarts afterwards.",
+            confirmLabel = "Replace and restart",
+            onDismiss = { roomsViewModel.cancelImport() },
+            onConfirm = {
+                deviceViewModel.stopOutput()
+                deviceViewModel.disconnect()
+                roomsViewModel.importBackup { restartApp(context) }
+            },
+        )
+    }
     deleting?.let { r ->
         ConfirmDialog(
             title = "Delete ${r.label()}?",
@@ -200,6 +264,13 @@ fun RoomsRoute(
             onConfirm = { roomsViewModel.deleteRoom(r.id); deleting = null },
         )
     }
+}
+
+/** Starts the app anew in a fresh process (after an import, everything in memory is stale). */
+private fun restartApp(context: android.content.Context) {
+    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+    context.startActivity(android.content.Intent.makeRestartActivityTask(intent.component))
+    Runtime.getRuntime().exit(0)
 }
 
 @Composable
