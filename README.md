@@ -536,7 +536,7 @@ see "In the background").
     per bar" … "4 per beat") and is pulled into phase with the beat count (a Spin turn starts on
     the bar, a Breathe on the beat); effects without a round (Plasma, Rain, …) run at BPM/120
     times their speed. Defaults: Spin and Rainbow per bar, Breathe per 2 beats. (Tempo amounts
-    saved before 0.1.101 now mean a faster rate: the scale used to go from 2 bars to 1 beat.)
+    saved before 0.1.103 now mean a faster rate: the scale used to go from 2 bars to 1 beat.)
   - **Bass → light / size** (fast attack, ~0.2 s decay), **Volume → light / size**.
   - **Highs → sparkle**: single LEDs flash white with the hi-hats.
   - **Palette per bar**: the next palette every 1, 2 or 4 bars.
