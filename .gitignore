@@ -7,3 +7,7 @@ build/
 /captures/
 .kotlin/
 result
+
+# Google Play upload key: never commit (docs/play-release.md)
+/upload-key.properties
+*.jks

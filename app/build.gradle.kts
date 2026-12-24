@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -19,6 +22,24 @@ val gitCommitCount = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
 val gitShortSha = git("rev-parse", "--short=8", "HEAD") ?: "unknown"
 val gitDirty = git("status", "--porcelain", "--untracked-files=no") != null
 
+// Upload key for Google Play (see docs/play-release.md): from the environment, or from the
+// gitignored upload-key.properties (same names as keys). Without one, release builds are signed
+// with the public debug key like before. -Praumlicht.debugSigning=true forces the debug key (the
+// Forgejo APK), -Praumlicht.requireUploadKey=true fails without an upload key (the Play bundle).
+val uploadKeyProperties = Properties().apply {
+    val f = rootProject.file("upload-key.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+fun uploadKeySetting(name: String): String? =
+    providers.environmentVariable(name).orNull?.ifBlank { null } ?: uploadKeyProperties.getProperty(name)?.ifBlank { null }
+val uploadKeystore = uploadKeySetting("RAUMLICHT_UPLOAD_KEYSTORE")
+val forceDebugSigning = providers.gradleProperty("raumlicht.debugSigning").orNull == "true"
+val requireUploadKey = providers.gradleProperty("raumlicht.requireUploadKey").orNull == "true"
+val useUploadKey = uploadKeystore != null && !forceDebugSigning
+if (requireUploadKey && !useUploadKey) {
+    throw GradleException("No upload key: set RAUMLICHT_UPLOAD_KEYSTORE, _PASSWORD, _KEY_ALIAS, _KEY_PASSWORD (environment or upload-key.properties)")
+}
+
 android {
     namespace = "de.soerface.raumlicht"
     compileSdk = 37
@@ -34,13 +55,24 @@ android {
 
     signingConfigs {
         // Public key committed to the repo, so APKs built on any machine install over each
-        // other (and the release build over earlier debug builds). Not a secret: this app is
-        // only sideloaded from our own Forgejo release, never published to a store.
+        // other (and the release build over earlier debug builds). Not a secret: it signs the
+        // builds sideloaded from our own Forgejo release, never what goes to Google Play.
         getByName("debug") {
             storeFile = rootProject.file("keystore/debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+        }
+        if (useUploadKey) {
+            create("upload") {
+                fun required(name: String) = uploadKeySetting(name)
+                    ?: throw GradleException("RAUMLICHT_UPLOAD_KEYSTORE is set, but $name is missing")
+                storeFile = File(uploadKeystore!!).let { if (it.isAbsolute) it else rootProject.file(uploadKeystore) }
+                if (!storeFile!!.isFile) throw GradleException("Upload keystore not found: $storeFile")
+                storePassword = required("RAUMLICHT_UPLOAD_PASSWORD")
+                keyAlias = required("RAUMLICHT_UPLOAD_KEY_ALIAS")
+                keyPassword = required("RAUMLICHT_UPLOAD_KEY_PASSWORD")
+            }
         }
     }
 
@@ -50,13 +82,14 @@ android {
         }
         // The published build: not debuggable (debuggable apps run largely interpreted or
         // deoptimized on recent ART, which made calibration ~50x slower on a Pixel 8a), R8
-        // optimized, signed with the same key as the debug builds so it installs over them.
+        // optimized, signed with the same key as the debug builds so it installs over them, or
+        // with the upload key for Google Play when one is configured (see above).
         release {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (useUploadKey) "upload" else "debug")
         }
     }
 

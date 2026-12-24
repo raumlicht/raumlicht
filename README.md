@@ -673,7 +673,13 @@ compile/targetSdk 37. All dependency versions live in `gradle/libs.versions.toml
 Debug and release builds are both signed with `keystore/debug.keystore` (passwords `android`,
 alias `androiddebugkey`). **This key is public** (it is in this repo); it exists so that APKs built
 on any machine install over each other, and the release build over earlier debug builds. Fine for
-an app sideloaded from our own release page; a store release would need a private key.
+an app sideloaded from our own release page.
+
+For **Google Play**, release builds (`bundleRelease`, `assembleRelease`) are signed with a private
+**upload key** when one is configured (`RAUMLICHT_UPLOAD_KEYSTORE`, `RAUMLICHT_UPLOAD_PASSWORD`,
+`RAUMLICHT_UPLOAD_KEY_ALIAS`, `RAUMLICHT_UPLOAD_KEY_PASSWORD` in the environment or in the
+gitignored `upload-key.properties`); `scripts/build-play-bundle.sh` builds the signed AAB and
+refuses to run without one. See [docs/play-release.md](docs/play-release.md).
 
 The release build has `isDebuggable = false`, R8 (`isMinifyEnabled`, `isShrinkResources`; keep
 rules in `app/proguard-rules.pro`, kotlinx.serialization brings its own) and a baseline profile
@@ -704,6 +710,7 @@ flake.nix                      Nix dev shell (JDK, Android SDK)
 gradle/libs.versions.toml      dependency versions
 keystore/debug.keystore        public signing key (debug and release)
 scripts/publish-apk.sh         build + upload to the "latest" release
+scripts/build-play-bundle.sh   signed AAB for Google Play (docs/play-release.md)
 app/src/main/java/de/soerface/raumlicht/
   MainActivity.kt              single activity, hosts Compose
   AppScope.kt                  process-scoped owner of the room's ViewModel (plays on without the activity)
