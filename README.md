@@ -494,31 +494,49 @@ see "In the background").
   peak of the last 1.3 s; the mids (the click of a kick) count by their spectral flux above
   median + MADs. All relative, so the volume does not matter. The onset strength (0..1) triggers
   on its rising edge above an adaptive threshold (median + 8 MAD of the last 0.3 s, at least 0.4
-  of the recent strongest onset), at most every 0.1 s (0.3 beat with a tempo). No tempo needed:
-  the **first kick** lights up, 3-7 ms after it starts (plus the next frame, ≤ 20 ms). The
-  parameters are tuned by random search on synthetic tracks (`BeatDetectionTest`).
+  of the recent strongest onset), at most every 0.1 s. No tempo needed: the **first kick** lights
+  up, 3-7 ms after it starts (plus the next frame, ≤ 20 ms). The parameters are tuned by random
+  search on synthetic tracks (`BeatDetectionTest`). These triggers drive the beats only until the
+  tempo is found (on real music through a phone at a party they catch about half the beats).
 - **What else it hears** (`music/MusicAnalyzer`, plain Kotlin): 1024-point FFT every hop;
   level, bass (40-150 Hz), highs and 16 spectrum bands, each with an auto-gain (a reference that
-  jumps to peaks and sinks 2 dB/s), so a quiet room and a party both use the full range; the
-  tempo (70-180 BPM) from the autocorrelation of the onset strength with a log-Gaussian
-  preference around 120 BPM against octave errors, refined with a comb; and a **beat clock**
-  locked to the onsets (comb for the phase, a phase-locked loop follows it). It locks after
-  about 3 s of steady music and gives the bar (for "once per bar", palette per bar), the tempo
-  reactions and the BPM; it unlocks after 1-2 s of silence (below -56 dBFS).
-- **On the beat** (`music/MusicReactor`): a beat fires on each trigger, at the next frame. While
-  the clock is locked and agrees with what is heard (≥ 60 % of its beats had a trigger), it
-  fills in beats the microphone misses, and weak triggers between its beats are ignored. Under
-  the switch, "Advanced: beat sync" has a **latency** (default 0, up to 300 ms) that makes the
-  filled-in beats come that much earlier (for a slow Wi-Fi or strip; triggers cannot come
-  earlier than they are heard), and a **beat test**: the LEDs flash white on every beat.
+  jumps to peaks and sinks 2 dB/s), so a quiet room and a party both use the full range.
+- **Tempo and beat clock** (`music/BeatTracker`), which do not need each kick to be heard:
+  - Onset strength: the energy in 24 log-spaced bands (40 Hz-11 kHz), each against its own
+    3 s average (adaptive whitening: volume, the phone's gain control and the colour of speaker
+    and microphone drop out), ln(e / mean + 2), its rise over 2 hops, averaged over the bands.
+    A crowd's steady noise barely rises, the beat rises in many bands at once.
+  - Tempo (60-190 BPM) every 0.25 s: autocorrelation of the last 8 s, plus half of it at twice
+    the lag, with a log-Gaussian preference around 120 BPM against octave errors, smoothed over
+    ~1 s and refined to a tenth of a hop with a comb. Hysteresis: the clock keeps its tempo while
+    it scores at least 60 % of the best; another tempo takes over after holding 2 s (an octave
+    jump, e.g. 65 ↔ 130, 6 s).
+  - Phase: a comb over the last 8 beats of the onset strength **below 4 kHz** (hi-hats often play
+    on the off-beats; kicks and snares on the beats), its best offset is the last beat; a
+    phase-locked loop moves the clock towards it, so it runs on through missed kicks, noise,
+    breaks and quiet parts and re-syncs when the measured beat stays elsewhere for 3 s.
+  - Lock: once the measured beats agree with the clock (consistency > 0.6 over ~1.5 s) for 1 s,
+    typically 5 s after the music starts; it stays locked until they disagree for 8 s or a
+    second of silence (below -56 dBFS). Confidence (0..1) = consistency × periodicity.
+  - Bars: 4 beats; the first is where bass minus mids is strongest.
+- **On the beat** (`music/MusicReactor`): until the clock locks, a beat fires on each trigger, at
+  the next frame. Once it is locked, the beats come from the clock only (steady, on time:
+  predicted, not heard), and Tempo reactions follow its phase. Under the switch, "Advanced: beat
+  sync" has a **latency** (default 0, up to 300 ms) that makes the clock's beats come that much
+  earlier (for a slow Wi-Fi or strip), and a **beat test**: the LEDs flash white on every beat.
+- **Status**: "Mic · listening…" until the tempo is found, then "Mic · 129 BPM" with five dots
+  and "sure / fairly sure / unsure" for the clock's confidence.
 - **Reactions per effect**, several at once, each with its intensity (or rate), stored in the
   effect's settings and its presets (until changed, each effect has sensible defaults):
   - **Beat**: Ripple fires a shell from its centre (and drops its timed ones), Sweep a band, Path
     starts its light; Chase, Spin, Rainbow and Sweep's wave train move in steps on the beat. Every
     beat, every 2 beats or once per bar.
-  - **Tempo**: the effect's round (a Spin turn, a Breathe, a Sweep pass, a ring, a Rainbow
-    cycle, the path) takes 1, 2, 4 or 8 beats and starts on the bar; effects without a round run
-    at BPM/120 times their speed.
+  - **Tempo**: the effect's round (a Spin turn, a Breathe in and out, a Sweep pass, a ring, a
+    Rainbow cycle, the path) takes a bar, 2 beats, a beat, half or a quarter of a beat ("1 round
+    per bar" … "4 per beat") and is pulled into phase with the beat count (a Spin turn starts on
+    the bar, a Breathe on the beat); effects without a round (Plasma, Rain, …) run at BPM/120
+    times their speed. Defaults: Spin and Rainbow per bar, Breathe per 2 beats. (Tempo amounts
+    saved before 0.1.101 now mean a faster rate: the scale used to go from 2 bars to 1 beat.)
   - **Bass → light / size** (fast attack, ~0.2 s decay), **Volume → light / size**.
   - **Highs → sparkle**: single LEDs flash white with the hi-hats.
   - **Palette per bar**: the next palette every 1, 2 or 4 bars.
@@ -540,7 +558,17 @@ see "In the background").
   the snare. `BeatDetectionImagesTest` plots onset strength, threshold, kicks and triggers on a
   track of varying volume (`app/build/effects3d/beat-detection.png`). Beat tracking (the clock) on
   synthetic beats at 90, 124 and 150 BPM, with noise, swing, a quiet room, a tempo change, a
-  breakdown and silence: after lock-in its beats are 0.1-1.6 ms off on average. Through the whole
+  breakdown and silence: after lock-in its beats are 0.1-1.6 ms off on average. **Real music**
+  (`RealMusicTest`, skipped unless `RAUMLICHT_TEST_AUDIO` points to a folder of WAVs with reference
+  beats from madmom, kept outside the repository): 5 tracks (techno, electro house, hip-hop, pop
+  with vocals, rock), each clean and as a phone at a party hears them (small speaker, room
+  reverb, phone gain control; crowd noise — pink noise, babble, claps — at 20/10/5/0 dB SNR;
+  "party": 10 dB, ±20 dB volume changes and clipping), streamed through analyzer and reactor
+  as in the app. Mean over the tracks at the "party", before → after this rework: beat F-measure
+  (±70 ms) 0.45 → 0.92, correct BPM shown 6 % → 92 % of the time, nothing shown 94 % → 5 %; the
+  tester's techno track: F 0.56 → 0.94, BPM 30 % → 98 %, at 0 dB SNR still F 0.93. Plots per
+  track and variant: `app/build/effects3d/real-music-*.png`, the table in `real-music.txt`.
+  Through the whole
   chain at 50 fps every beat shows at the first frame after it was heard (first beat included;
   one or two may be missed before the tempo locks). The analysis takes ~1 % of real time on a
   desktop JVM and allocates nothing per block. `MusicImagesTest` draws
@@ -549,8 +577,10 @@ see "In the background").
 Palettes: rainbow, warm, ocean, fire, neon, and **your own**: "+ Palette" under the palettes makes
 one from 2 to 5 colours (each picked like a single colour), spread evenly and blended in OKLab
 (even perceived brightness; opposite hues such as orange and cyan meet in a soft grey), cyclic
-like the built-in ones; "Edit" changes or deletes the
-selected one. They are app-wide (`files/colors.json`, `data/ColorRepository`, with the recent
+like the built-in ones; "Edit" or a **long press** on its chip changes or deletes it, a long press
+on a built-in palette makes an editable copy ("<name> (mine)"). A long press on one of the recent
+custom colours (in every colour row) edits it in place or deletes it; on a default colour it
+offers "Duplicate & edit". They are app-wide (`files/colors.json`, `data/ColorRepository`, with the recent
 custom colours) and offered in every effect with a palette; an effect and a preset keep a copy
 (`EffectParams.custom`), so a preset plays as saved even after its palette was edited or deleted
 (editing a palette updates the room's current effect settings that use it). "Palette per bar"

@@ -2,24 +2,20 @@ package de.soerface.raumlicht.music
 
 import de.soerface.raumlicht.effects.ModInputs
 import kotlin.math.exp
-import kotlin.math.roundToLong
 
 /**
  * Turns the analyzer's [MusicState] into the effects' [ModInputs] at render time, on the render
  * thread, without allocating.
  *
- * Beats fire **as they are heard** ("reactive"): every new trigger of the analyzer's
- * [BeatDetector] fires a beat in the next frame, from the very first kick on, no tempo needed.
- * The beat clock (tempo tracking) only helps:
- * - **Fill-in**: while it is locked and its beats agree with the triggers
- *   ([MusicState.agreement] ≥ [FILL_AGREEMENT]: most of the last beats had a trigger), a clock
- *   beat that comes without a trigger fires anyway (a missed kick, a short break), [latency] s
- *   early (the "latency" setting, default 0).
- * - **Smoothing**: while it agrees, a weak trigger well off the beat (half-way between two
- *   beats) is ignored.
- * - Bars (the downbeat), the tempo and the phase for the Tempo and Palette reactions.
- * Two beats are at least [MIN_GAP] s (or [GAP_BEATS] of a beat) apart: a trigger right after a
- * clock beat (or the other way round) is the same beat.
+ * Two sources of beats:
+ * - **Triggers** (before the tempo is known): every new trigger of the analyzer's [BeatDetector]
+ *   fires a beat in the next frame, from the very first kick on, as it is heard.
+ * - **The beat clock** (once it is locked, see [BeatTracker]): its beats fire, [latency] s early
+ *   (the "latency" setting, default 0; they are predicted, so they can come on time), steady
+ *   through missed kicks, noise and breaks; triggers are then ignored.
+ * The clock also gives the bars (the downbeat), the tempo and the phase for the Tempo and Palette
+ * reactions. Two beats are at least [MIN_GAP] s (or [GAP_BEATS] of a beat) apart: a trigger right
+ * before the clock takes over is the same beat as its first one.
  *
  * [ModInputs.live] fades in and out over [FADE] s: 1 while music is on and not silent.
  */
@@ -78,7 +74,6 @@ class MusicReactor {
         }
         val clock = s.locked && s.period > 0.0
         val gap = if (clock) maxOf(MIN_GAP, GAP_BEATS * s.period) else MIN_GAP
-        val agrees = clock && s.agreement >= FILL_AGREEMENT
         val ref = now + latency + FRAME_LEAD - s.clockOffset
         if (clock && s.epoch != epoch) {
             // a new clock: its indices do not continue the old ones
@@ -87,31 +82,24 @@ class MusicReactor {
             lastFireBeat = Long.MIN_VALUE
         }
 
-        // a trigger heard since the last frame: a beat now
+        // a trigger heard since the last frame: a beat now (only while there is no clock)
         if (seenTriggers < 0 || s.triggers < seenTriggers) seenTriggers = s.triggers
         if (s.triggers > seenTriggers) {
             seenTriggers = s.triggers
             val heard = s.lastTrigger + s.clockOffset
-            var take = now - lastFire >= gap && now - heard < MAX_LATE
-            if (take && agrees && s.triggerStrength < STRONG_OFFBEAT) {
-                // smoothing: a weak trigger half-way between the clock's beats is not a beat
-                val ph = (s.lastTrigger - s.beatTime(s.beatAt(s.lastTrigger))) / s.period
-                if (ph > OFFBEAT_FROM && ph < 1.0 - OFFBEAT_FROM) take = false
-            }
-            if (take) {
-                val n = if (clock) s.anchorIndex + ((s.lastTrigger - s.anchor) / s.period).roundToLong() else Long.MIN_VALUE
-                fire(now, n, s, clock)
+            if (!clock && now - lastFire >= gap && now - heard < MAX_LATE) {
+                fire(now, Long.MIN_VALUE, s, false)
                 triggerBeats++
             }
         }
 
-        // the clock: fill in a beat that comes without a trigger
+        // the clock: its beats, as they come
         if (clock) {
             val n = s.beatAt(ref)
             if (n > lastClockBeat) {
                 lastClockBeat = n
                 val bt = s.beatTime(n)
-                if (agrees && ref - bt < MAX_LATE && n != lastFireBeat && now - lastFire >= gap) {
+                if (ref - bt < MAX_LATE && n != lastFireBeat && now - lastFire >= gap) {
                     fire(now, n, s, true)
                     clockBeats++
                 }
@@ -163,12 +151,6 @@ class MusicReactor {
         const val MIN_GAP = 0.1
         /** … and with a tempo at least this part of a beat. */
         const val GAP_BEATS = 0.3
-        /** The clock fills in beats while at least this share of its last beats had a trigger. */
-        const val FILL_AGREEMENT = 0.6f
-        /** While the clock agrees, triggers at least this far (part of a beat) from it are skipped … */
-        const val OFFBEAT_FROM = 0.3
-        /** … unless they are this strong (relative to the recent strongest). */
-        const val STRONG_OFFBEAT = 0.75f
         /** "Beating" (effects follow beats, e.g. Ripple drops its own rings) this long after a beat, s. */
         const val BEATING_SECONDS = 2.5
         /** Beat period assumed before any tempo or interval is known, s. */

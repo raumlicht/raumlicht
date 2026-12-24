@@ -51,7 +51,7 @@ enum class MusicReaction(val label: String, val source: ModSource, val target: M
     /** What [amount] means, for the slider. */
     fun describe(amount: Float): String = when (this) {
         BEAT -> when (Modulations.beatDivision(amount)) { 1 -> "every beat"; 2 -> "every 2 beats"; else -> "every bar" }
-        TEMPO -> when (Modulations.tempoBeats(amount)) { 1 -> "1 round per beat"; 2 -> "per 2 beats"; 4 -> "per bar"; else -> "per 2 bars" }
+        TEMPO -> when (Modulations.tempoBeats(amount)) { 4.0 -> "1 round per bar"; 2.0 -> "per 2 beats"; 1.0 -> "per beat"; 0.5 -> "2 per beat"; else -> "4 per beat" }
         PALETTE -> when (Modulations.paletteBars(amount)) { 1 -> "every bar"; 2 -> "every 2 bars"; else -> "every 4 bars" }
         else -> "${(amount * 100).toInt()} %"
     }
@@ -173,12 +173,13 @@ object Modulations {
         else -> 4
     }
 
-    /** Tempo reaction: beats per round of the effect: 1, 2, 4 (a bar) or 8. */
-    fun tempoBeats(amount: Float): Int = when {
-        amount >= 0.75f -> 1
-        amount >= 0.5f -> 2
-        amount >= 0.25f -> 4
-        else -> 8
+    /** Tempo reaction: beats per round of the effect, from slow to fast: 4 (a bar), 2, 1, 1/2 or 1/4 (4 rounds per beat). */
+    fun tempoBeats(amount: Float): Double = when {
+        amount >= 0.8f -> 0.25
+        amount >= 0.6f -> 0.5
+        amount >= 0.4f -> 1.0
+        amount >= 0.2f -> 2.0
+        else -> 4.0
     }
 
     /** Palette reaction: bars per palette step: 1, 2 or 4. */

@@ -25,7 +25,7 @@ import kotlin.math.log10
  *   onset ([strongest], falls with [Tuning.strongTau] s) and at least [Tuning.absFloor].
  * - **Trigger** on the rising edge (the hop where the strength first crosses the threshold, not
  *   its peak), re-armed when it falls below [Tuning.rearm] of the threshold, unless the last
- *   trigger is less than [refractory] s ago (0.1 s; with a locked tempo 0.3 beat).
+ *   trigger is less than [refractory] s ago (0.1 s).
  *
  * The defaults are tuned (random search) on the synthetic tracks of `BeatDetectionTest`.
  * Allocates nothing per hop.
@@ -56,7 +56,7 @@ class BeatDetector(
     private val strongDecay = exp(-1.0 / (t.strongTau * fps)).toFloat()
     private var armed = true
 
-    /** Seconds after a trigger in which no other fires (set from the tempo, see [MusicAnalyzer]). */
+    /** Seconds after a trigger in which no other fires. */
     var refractory: Double = MIN_REFRACTORY
 
     /** Combined onset strength of the last hop, about 0..1. */
@@ -248,7 +248,7 @@ class BeatDetector(
         const val LOG_GAIN = 1000f
         /** Low band levels below this count as this (silence has no rise), dB. */
         const val SILENT_DB = -80f
-        /** Shortest time between triggers, s (the analyzer raises it to a part of a beat with a tempo). */
+        /** Shortest time between triggers, s. */
         const val MIN_REFRACTORY = 0.1
     }
 }

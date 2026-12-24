@@ -66,6 +66,15 @@ data class SavedColors(
         return copy(recent = (listOf(c) + recent.filter { it != c }).take(MAX_RECENT))
     }
 
+    /** Recent colour [old] changed to [new] (in its place). */
+    fun replacingRecent(old: Int, new: Int): SavedColors {
+        val n = new and 0xFFFFFF
+        if (n in LedColors.colors || n == 0) return withoutRecent(old)
+        return copy(recent = recent.map { if (it == old) n else it }.distinct())
+    }
+
+    fun withoutRecent(rgb: Int): SavedColors = copy(recent = recent.filter { it != rgb })
+
     /** [p] added, or replacing the palette with its id. */
     fun withPalette(p: CustomPalette): SavedColors {
         val clean = p.copy(stops = p.stops.take(CustomPalette.MAX_STOPS).map { it and 0xFFFFFF })

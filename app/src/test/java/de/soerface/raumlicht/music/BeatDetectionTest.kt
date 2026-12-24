@@ -28,8 +28,9 @@ class BeatDetectionTest {
         }
         // a soft kick (808-like, no click) out of a quiet room
         val soft = DetectionResult.run("first soft kick", TestTrack(6.0, start = 1.0, softKick = true, hats = emptySet(), bass = emptySet(), floor = 0.001))
-        // a kick without a click (a sine thump): only the low band sees it, a little later
-        check(soft, maxMeanDelay = 0.02)
+        // a kick without a click (a sine thump): only the low band sees it, a little later; its long
+        // thump may trigger again ~120 ms later (triggers only count until the beat clock locks)
+        check(soft, maxMeanDelay = 0.02, maxFalse = 2)
         assertTrue(soft.firstDelay <= 0.02)
     }
 

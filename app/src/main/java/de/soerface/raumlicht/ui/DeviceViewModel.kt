@@ -262,6 +262,8 @@ data class MusicUiState(
     /** Beats are coming (heard in the last seconds). */
     val beating: Boolean = false,
     val bpm: Float = 0f,
+    /** How sure the beat clock is, 0..1 (while locked). */
+    val confidence: Float = 0f,
     val level: Float = 0f,
     val silent: Boolean = true,
     val latencyMs: Int = (MusicReactor.DEFAULT_LATENCY * 1000).toInt(),
@@ -389,6 +391,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     /** A custom colour was picked: it joins the recent ones. */
     fun colorPicked(rgb: Int) = changeColors { it.withRecent(rgb) }
+
+    /** A recent custom colour was edited (it keeps its place) … */
+    fun replaceRecentColor(old: Int, new: Int) = changeColors { it.replacingRecent(old, new) }
+
+    /** … or removed from the recent ones. */
+    fun deleteRecentColor(rgb: Int) = changeColors { it.withoutRecent(rgb) }
 
     /** Saves palette [p] (new or edited); effects using it get the new colours. */
     fun savePalette(p: CustomPalette) {
@@ -1735,6 +1743,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 locked = listening && reactor.inputs.locked,
                 beating = listening && reactor.inputs.beating,
                 bpm = if (listening) st.bpm else 0f,
+                confidence = if (listening) st.confidence else 0f,
                 level = if (listening) st.level else 0f,
                 silent = !listening || st.silent,
             )

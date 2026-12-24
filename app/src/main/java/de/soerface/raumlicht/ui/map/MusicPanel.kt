@@ -134,8 +134,9 @@ fun MusicSection(
             }
             if (settingsOpen) {
                 Text(
-                    "Beats fire the moment they are heard. Once the tempo is steady, beats the microphone misses are filled in from it; " +
-                        "Latency makes those come that much earlier (for a slow Wi-Fi or strip). 0 is right for most setups.",
+                    "The first beats fire the moment they are heard. Once the tempo is found (BPM shown), the beats come from a steady beat clock " +
+                        "that keeps going through noise, missed kicks and breaks; Latency makes them come that much earlier " +
+                        "(for a slow Wi-Fi or strip). 0 is right for most setups.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -186,15 +187,26 @@ private fun MusicStatus(music: MusicUiState) {
             !music.listening -> "starts with the effect"
             music.silent -> "quiet: plays as set"
             music.locked -> "${music.bpm.roundToInt()} BPM"
-            music.beating -> "on the beat"
-            else -> "listening for the beat…"
+            else -> "listening…"
         }
         Text(
             (if (music.micActive) "Mic · " else if (music.listening) "Demo beat · " else "") + what,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (music.locked || music.beating) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (music.locked || music.beating) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (music.locked) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (music.locked) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (music.listening && music.locked && !music.silent) {
+            // how sure the beat clock is: a row of five dots
+            val dots = (music.confidence * 5f + 0.5f).toInt().coerceIn(1, 5)
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(5) { k -> Box(Modifier.size(5.dp).background(if (k < dots) Amber else MaterialTheme.colorScheme.surfaceVariant, CircleShape)) }
+            }
+            Text(
+                when { music.confidence >= 0.7f -> "sure"; music.confidence >= 0.4f -> "fairly sure"; else -> "unsure" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (music.listening) {
             Box(Modifier.width(48.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(music.level.coerceIn(0f, 1f)).background(Amber))
@@ -253,7 +265,7 @@ private fun Reactions(kind: EffectKind, params: EffectParams, onParams: ((Effect
 private fun defaultAmount(kind: EffectKind, r: MusicReaction): Float =
     kind.musicDefaults.firstOrNull { r.matches(it) }?.amount ?: when (r) {
         MusicReaction.BEAT -> 1f
-        MusicReaction.TEMPO -> 0.4f
+        MusicReaction.TEMPO -> 0.5f
         MusicReaction.PALETTE -> 0.2f
         else -> 0.5f
     }

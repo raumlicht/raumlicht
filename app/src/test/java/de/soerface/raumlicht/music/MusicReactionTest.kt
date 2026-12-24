@@ -44,9 +44,9 @@ class MusicReactionTest {
     }
 
     @Test
-    fun clockFillsInBeatsTheLatencyAheadWhileItAgrees() {
+    fun clockFiresItsBeatsTheLatencyAhead() {
         val r = MusicReactor().apply { latency = 0.08 }
-        val s = clock(120.0).apply { agreement = 1f }
+        val s = clock(120.0)
         val fired = ArrayList<Double>()
         var seen = 0L
         var t = 1.0
@@ -61,12 +61,20 @@ class MusicReactionTest {
             val beat = 1.5 + 0.5 * k
             assertTrue("beat $beat fired at $f", f >= beat - 0.09 - 1e-9 && f < beat - 0.09 + 0.02)
         }
-        // a clock that does not agree with what is heard fills in nothing
+        // while the clock runs, triggers (heard kicks, off-beats) do not fire beats of their own
         val q = MusicReactor()
-        val s2 = clock(120.0).apply { agreement = 0.3f }
+        val s2 = clock(120.0)
         t = 1.0
-        while (t < 5.0) { q.update(t, s2, on = true); t += 0.02 }
-        assertEquals(0L, q.inputs.beats)
+        var heard = 0L
+        val firedQ = ArrayList<Double>()
+        while (t < 5.0) {
+            if ((t * 100).toLong() % 25 == 0L) { heard++; s2.triggers = heard; s2.lastTrigger = t }
+            q.update(t, s2, on = true)
+            if (q.inputs.beats.toInt() != firedQ.size) firedQ.add(t)
+            t += 0.02
+        }
+        assertEquals(8, firedQ.size)
+        assertEquals(0L, q.triggerBeats)
     }
 
     @Test
@@ -222,7 +230,7 @@ class MusicReactionTest {
         val space = Scenes3D.space(Scenes3D.room())
         val p = player(space)
         p.effect = SpinEffect()
-        p.params = EffectKind.SPIN.defaults.copy(speed = 0.2f, modulations = listOf(MusicReaction.TEMPO.of(0.4f)), reactionsSet = true)
+        p.params = EffectKind.SPIN.defaults.copy(speed = 0.2f, modulations = listOf(MusicReaction.TEMPO.of(0.1f)), reactionsSet = true)
         val phases = ArrayList<Double>()
         drive(p, ModInputs(), 128.0, 20.0) { t ->
             val bar = 4 * 60.0 / 128

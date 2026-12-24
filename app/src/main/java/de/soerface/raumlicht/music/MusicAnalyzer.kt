@@ -7,9 +7,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.log10
-import kotlin.math.log2
 import kotlin.math.pow
-import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 /**
@@ -23,21 +21,14 @@ import kotlin.math.sqrt
  *
  * How:
  * - FFT of [fftSize] samples (Hann window) every [hop] samples (~5 ms at 48 kHz).
- * - Onset strength: spectral flux of the log-compressed magnitudes, averaged per region and
- *   weighted towards the low end (kick 1, snare/mids 0.6, hi-hats 0.3), so that hi-hats on the
- *   off-beats do not outweigh the beat; minus its recent average, rectified.
- * - Onsets: local maxima above an adaptive threshold (mean + 1.5 mean deviation of the last 0.4 s).
- * - Tempo, every 0.25 s: autocorrelation of the last [TEMPO_WINDOW] s of onset strength, lags of
- *   [MIN_BPM]..[MAX_BPM], plus half the correlation at twice the lag (the next bar line), weighted
- *   by a log-Gaussian prior around [PRIOR_BPM] (this resolves most octave errors: 90 or 180?),
- *   smoothed over time (hysteresis), then the period refined to a tenth of a frame by fitting a
- *   comb to the onsets.
- * - Beat phase: a comb with the period, decaying weights over the last ~8 beats, slid over the
- *   onset strength; its best offset is the last beat. A phase-locked loop moves the beat clock
- *   towards it, so the clock runs on smoothly and predicts beats into the future ([MusicState.nextBeat]).
- *   Frame times are taken at the window's centre plus [ONSET_DELAY] (where the flux of an attack
- *   peaks), so the clock is in true time of the sound.
- * - Bars: 4 beats; the first is where bass minus mids is strongest (a kick without a snare).
+ * - Onset strength for the tempo ([BeatTracker]): the energy in [ODF_BANDS] log-spaced bands,
+ *   each relative to its own recent average (adaptive whitening: the volume, the phone's gain
+ *   control and the colour of speaker and microphone do not matter), log-compressed
+ *   (ln(e / mean + [ODF_FLOOR])), its rise against [ODF_LAG] frames before, averaged over the bands.
+ *   A steady noise (a crowd) barely rises; the beat does, in many bands at once.
+ * - Tempo, beat clock and bars: [BeatTracker].
+ * - Onsets ([onsets]): local maxima of the spectral flux above an adaptive threshold.
+ * - Reactive beat triggers (the first beats, before the tempo is known): [BeatDetector].
  * - Silence: the level below [SILENCE_DB] dBFS for a second; then the beat unlocks.
  */
 class MusicAnalyzer(
@@ -68,13 +59,8 @@ class MusicAnalyzer(
     private val fastMag = FloatArray(fastN / 2 + 1)
     /** Reactive beat triggers (see [BeatDetector]). */
     private val detector = BeatDetector(sampleRate.toDouble() / hop, sampleRate.toFloat() / fastN, fastN / 2 + 1, tuning)
-    /** Recent trigger times (stream s), for the agreement with the beat clock. */
-    private val recentTriggers = DoubleArray(8) { Double.NEGATIVE_INFINITY }
-    private var recentPos = 0
-    /** How well the triggers agree with the beat clock (0..1, see [MusicState.agreement]). */
-    private var agreement = 0f
-    private var agreeBeat = Long.MIN_VALUE
-    private var agreeEpoch = -1
+    /** Tempo, beat clock, bars. */
+    private val tracker = BeatTracker(fps)
     private val nBins = fftSize / 2 + 1
     private val logMag = FloatArray(nBins)
     private val prevLog = FloatArray(nBins)
@@ -93,7 +79,26 @@ class MusicAnalyzer(
     private val bandLo = IntArray(BANDS)
     private val bandHi = IntArray(BANDS)
 
+    /** Onset strength bands (for the tempo): bins [odfLo], [odfHi), their slow mean and last log levels. */
+    private val odfLo = IntArray(ODF_BANDS)
+    private val odfHi = IntArray(ODF_BANDS)
+    private val odfRef = FloatArray(ODF_BANDS)
+    private val odfLog = Array(ODF_LAG + 1) { FloatArray(ODF_BANDS) }
+    private var odfFrames = 0L
+    /** The bands below [PHASE_TOP_HZ], and their onset strength (for the beat phase). */
+    private val phaseBands = (0 until ODF_BANDS).count { b -> ODF_LO_HZ * (ODF_HI_HZ / ODF_LO_HZ).pow((b + 0.5f) / ODF_BANDS) < PHASE_TOP_HZ }
+    private var phaseOnset = 0f
+    private val odfRefRate = (1.0 / (ODF_REF_SECONDS * sampleRate / hop)).toFloat()
+
     init {
+        var prevBin = 0
+        for (b in 0 until ODF_BANDS) {
+            val lo = maxOf(binOf(ODF_LO_HZ * (ODF_HI_HZ / ODF_LO_HZ).pow(b.toFloat() / ODF_BANDS)), 1, prevBin)
+            val hi = maxOf(binOf(ODF_LO_HZ * (ODF_HI_HZ / ODF_LO_HZ).pow((b + 1f) / ODF_BANDS)), lo + 1).coerceAtMost(nBins)
+            odfLo[b] = lo
+            odfHi[b] = hi
+            prevBin = hi
+        }
         var prev = 1
         for (b in 0 until BANDS) {
             val hiHz = SPECTRUM_LO_HZ * (SPECTRUM_HI_HZ / SPECTRUM_LO_HZ).pow((b + 1f) / BANDS)
@@ -107,18 +112,15 @@ class MusicAnalyzer(
 
     private fun binOf(hz: Float): Int = (hz / binHz + 0.5f).toInt()
 
-    // --- onset strength history (ring), with the low/mid parts for the bar detection
-    private val odfLen = (ODF_SECONDS * fps).toInt()
+    // --- spectral flux history (ring) for the onsets
+    private val thrLen = (0.4 * fps).toInt().coerceAtLeast(4)
+    private val odfLen = thrLen + 4
     private val odf = FloatArray(odfLen)
-    private val accentRing = FloatArray(odfLen)
     private var frames: Long = 0
     private var odfMean = 0f
-    /** The onset strength in order, oldest first (scratch for the tempo and phase). */
-    private val lin = FloatArray(odfLen)
-    private val smooth = FloatArray(odfLen)
+    private var onsetNow = 0f
 
     // --- onsets
-    private val thrLen = (0.4 * fps).toInt().coerceAtLeast(4)
     var onsets: Long = 0
         private set
     /** Stream time of the last onset, s. */
@@ -144,39 +146,6 @@ class MusicAnalyzer(
     private val bandsOut = FloatArray(BANDS)
     var silent: Boolean = true
         private set
-
-    // --- tempo
-    private val lagMin = floor(60.0 * fps / MAX_BPM).toInt()
-    private val lagMax = kotlin.math.ceil(60.0 * fps / MIN_BPM).toInt()
-    private val acf = FloatArray(2 * lagMax + 3)
-    private val tempoScore = FloatArray(lagMax + 2)
-    private val prior = FloatArray(lagMax + 2) { l ->
-        if (l < lagMin || l > lagMax) 0f else {
-            val bpm = 60.0 * fps / l
-            exp(-0.5 * (log2(bpm / PRIOR_BPM) / PRIOR_OCTAVES).pow(2)).toFloat()
-        }
-    }
-    private val phaseScore = FloatArray(lagMax + 2)
-    /** Tempo period in frames (0: none yet). */
-    private var periodFrames = 0.0
-    /** Autocorrelation of the onset strength at the tempo's lag (0..1): how periodic the music is. */
-    private var tempoStrength = 0f
-
-    // --- beat clock (stream seconds)
-    private var clockPeriod = 0.0
-    private var anchor = 0.0
-    /** Global index of the beat at [anchor]. */
-    private var anchorIndex = 0L
-    private var epoch = 0
-    private var confidence = 0f
-    private var outlierSince = Double.NaN
-    private var tempoChangeSince = Double.NaN
-    private var confidentSince = Double.NaN
-    private var doubtSince = Double.NaN
-    private var locked = false
-    private val barAcc = FloatArray(4)
-    private var lastBarBeat = Long.MIN_VALUE
-    private var downbeat = 0
 
     /** Stream time of the latest frame (s): the centre of its window. */
     private var frameTime = 0.0
@@ -239,15 +208,14 @@ class MusicAnalyzer(
         midF /= (midHi - lowFluxHi).coerceAtLeast(1)
         highF /= (highHi - midHi).coerceAtLeast(1)
 
-        // --- onset strength, detrended
+        // --- spectral flux (onsets), detrended
         val raw = LOW_WEIGHT * lowF + MID_WEIGHT * midF + HIGH_WEIGHT * highF
         val v = (raw - odfMean).coerceAtLeast(0f)
         odfMean += (raw - odfMean) * ODF_MEAN_RATE
-        val slot = (frames % odfLen).toInt()
-        odf[slot] = v
-        accentRing[slot] = lowF - 0.5f * midF
+        odf[(frames % odfLen).toInt()] = v
         frames++
         detectOnset(v)
+        val tempoOnset = onsetStrength()
 
         // --- levels
         val rms = sqrt(sq / hop).toFloat()
@@ -285,9 +253,8 @@ class MusicAnalyzer(
             if (slowDb > SILENCE_DB + 3f) silent = false
         }
 
-        // --- tempo and beat
-        if (frames % TEMPO_EVERY == 0L) updateTempo()
-        if (frames % PHASE_EVERY == 0L) updatePhase()
+        // --- tempo and beat (the accent for the bars: bass minus mids)
+        tracker.push(tempoOnset, phaseOnset, lowF - 0.5f * midF, frameTime - ONSET_DELAY + TEMPO_ONSET_DELAY, silent)
 
         // --- reactive beat triggers, from the newest samples only (less delay than the long window)
         val off = fftSize - fastN
@@ -298,36 +265,38 @@ class MusicAnalyzer(
         fastFft.forward(fastRe, fastIm)
         val fastNorm = 4f / fastN
         for (k in fastMag.indices) fastMag[k] = sqrt(fastRe[k] * fastRe[k] + fastIm[k] * fastIm[k]) * fastNorm
-        detector.refractory = if (locked && clockPeriod > 0.0) maxOf(BeatDetector.MIN_REFRACTORY, REFRACTORY_BEATS * clockPeriod) else BeatDetector.MIN_REFRACTORY
         val now = samples / sampleRate.toDouble()
         var lowE = 0f
         for (k in 1..lowTop) lowE += power[k]
-        if (detector.process(fastMag, lowE, now, levelDb < SILENCE_DB)) {
-            recentTriggers[recentPos] = now
-            recentPos = (recentPos + 1) % recentTriggers.size
-        }
-        updateAgreement()
+        detector.process(fastMag, lowE, now, levelDb < SILENCE_DB)
     }
 
-    /** Each beat of the clock, once it has passed: was there a trigger near it? (an average over the last beats). */
-    private fun updateAgreement() {
-        if (clockPeriod <= 0.0) { agreement = 0f; return }
-        if (epoch != agreeEpoch) {
-            agreeEpoch = epoch
-            agreeBeat = Long.MIN_VALUE
-            agreement = 0f
+    /**
+     * The onset strength for the tempo: per band the energy against its slow mean, log-compressed,
+     * its rise over [ODF_LAG] frames (rectified), averaged over the bands.
+     */
+    private fun onsetStrength(): Float {
+        val cur = odfLog[(odfFrames % (ODF_LAG + 1)).toInt()]
+        val old = odfLog[((odfFrames + 1) % (ODF_LAG + 1)).toInt()]
+        var sum = 0f
+        var below = 0f
+        for (b in 0 until ODF_BANDS) {
+            var e = 0f
+            for (k in odfLo[b] until odfHi[b]) e += power[k]
+            val ref = if (odfFrames == 0L) e else odfRef[b] + (e - odfRef[b]) * odfRefRate
+            odfRef[b] = ref
+            val l = ln(e / (ref + 1e-12f) + ODF_FLOOR)
+            cur[b] = l
+            if (odfFrames >= ODF_LAG) {
+                val d = (l - old[b]).coerceAtLeast(0f)
+                sum += d
+                if (b < phaseBands) below += d
+            }
         }
-        val now = samples / sampleRate.toDouble()
-        val due = anchorIndex + floor((now - AGREE_WINDOW - anchor) / clockPeriod).toLong()
-        if (agreeBeat == Long.MIN_VALUE) { agreeBeat = due; return }
-        while (agreeBeat < due) {
-            agreeBeat++
-            val at = anchor + (agreeBeat - anchorIndex) * clockPeriod
-            var hit = false
-            for (t in recentTriggers) if (abs(t - at) <= AGREE_WINDOW) hit = true
-            if (!silent) agreement += ((if (hit) 1f else 0f) - agreement) * AGREE_RATE
-        }
-        if (silent) agreement = 0f
+        odfFrames++
+        onsetNow = sum / ODF_BANDS
+        phaseOnset = below / phaseBands
+        return onsetNow
     }
 
     /** Auto-gain reference: jumps up to the level, sinks slowly ([REF_RELEASE_DB] dB/s), not below [REF_FLOOR_DB]. */
@@ -360,176 +329,6 @@ class MusicAnalyzer(
     /** Onset strength [back] frames before the newest. */
     private fun odfAt(back: Int): Float = odf[(((frames - 1 - back) % odfLen + odfLen) % odfLen).toInt()]
 
-    /** Copies the onset strength in order into [lin] (newest at [count] - 1), and a lightly smoothed copy; returns count. */
-    private fun linearize(): Int {
-        val count = minOf(frames, odfLen.toLong()).toInt()
-        for (i in 0 until count) lin[i] = odfAt(count - 1 - i)
-        for (i in 0 until count) {
-            val a = lin[(i - 1).coerceAtLeast(0)]
-            val c = lin[(i + 1).coerceAtMost(count - 1)]
-            smooth[i] = 0.25f * a + 0.5f * lin[i] + 0.25f * c
-        }
-        return count
-    }
-
-    private fun updateTempo() {
-        val count = linearize()
-        val w = minOf(count, (TEMPO_WINDOW * fps).toInt())
-        if (w < 2 * lagMax + 8 || silent) return
-        val start = count - w
-        var mean = 0f
-        for (i in start until count) mean += lin[i]
-        mean /= w
-        var zero = 0f
-        for (i in start until count) zero += (lin[i] - mean) * (lin[i] - mean)
-        if (zero <= 1e-9f) return
-        for (lag in 1 until acf.size) {
-            var s = 0f
-            for (i in start + lag until count) s += (lin[i] - mean) * (lin[i - lag] - mean)
-            acf[lag] = s / (w - lag) / (zero / w)
-        }
-        var best = -1
-        var bestScore = -Float.MAX_VALUE
-        for (lag in lagMin..lagMax) {
-            val sc = prior[lag] * (acf[lag] + 0.5f * acf[2 * lag]).coerceAtLeast(0f)
-            tempoScore[lag] = tempoScore[lag] * TEMPO_MEMORY + sc * (1f - TEMPO_MEMORY)
-            if (tempoScore[lag] > bestScore) { bestScore = tempoScore[lag]; best = lag }
-        }
-        tempoStrength = acf[best].coerceAtLeast(0f)
-        if (best < 0 || bestScore <= 0f) return
-        // sub-frame: the comb over the last seconds, periods within a frame of the best lag
-        var p = best.toDouble()
-        var pScore = -1f
-        var q = best - 1.0
-        while (q <= best + 1.0 + 1e-9) {
-            val s = combBest(q, count, (COMB_BEATS * 1.5).toInt())
-            if (s > pScore) { pScore = s; p = q }
-            q += 0.1
-        }
-        periodFrames = p
-    }
-
-    /** The best comb score over all offsets for period [p] (frames) with [beats] teeth. */
-    private fun combBest(p: Double, count: Int, beats: Int): Float {
-        var best = 0f
-        val n = kotlin.math.ceil(p).toInt()
-        for (phi in 0 until n) {
-            val s = comb(p, phi.toDouble(), count, beats)
-            if (s > best) best = s
-        }
-        return best
-    }
-
-    /** Comb score: the smoothed onset strength at the newest - [phi] - k [p] frames, weights decaying with k. */
-    private fun comb(p: Double, phi: Double, count: Int, beats: Int): Float {
-        var s = 0f
-        // the newest tooth counts half: its beat may be a single, maybe stray, onset
-        var wt = 0.5f
-        for (k in 0 until beats) {
-            val pos = count - 1 - phi - k * p
-            if (pos < 0) break
-            val i = pos.toInt()
-            val f = (pos - i).toFloat()
-            val a = smooth[i]
-            val b = if (i + 1 < count) smooth[i + 1] else a
-            s += wt * (a + (b - a) * f)
-            wt = if (k == 0) COMB_DECAY else wt * COMB_DECAY
-        }
-        return s
-    }
-
-    private fun updatePhase() {
-        val p = periodFrames
-        if (p <= 0.0) return
-        val count = linearize()
-        if (count < p * 3) return
-        val n = kotlin.math.ceil(p).toInt()
-        var best = 0
-        var sum = 0f
-        for (phi in 0 until n) {
-            val s = comb(p, phi.toDouble(), count, COMB_BEATS)
-            phaseScore[phi] = s
-            sum += s
-            if (s > phaseScore[best]) best = phi
-        }
-        val mean = sum / n
-        confidence = if (mean > 1e-9f) (phaseScore[best] - mean) / mean else 0f
-        // parabola through the best offset and its neighbours (wrapping around the period)
-        val a = phaseScore[(best - 1 + n) % n]
-        val b = phaseScore[best]
-        val c = phaseScore[(best + 1) % n]
-        val den = a - 2f * b + c
-        val off = if (abs(den) > 1e-9f) (0.5f * (a - c) / den).coerceIn(-0.5f, 0.5f) else 0f
-        val measured = frameTime - (best + off) / fps
-        val period = p / fps
-        trackBeat(measured, period)
-    }
-
-    private fun trackBeat(measured: Double, period: Double) {
-        val now = frameTime
-        // a new tempo: start over once it has held for a moment (not on a glitch where the music changes)
-        val changed = clockPeriod > 0.0 && abs(period - clockPeriod) / clockPeriod > RELOCK_TEMPO_CHANGE
-        if (changed) { if (tempoChangeSince.isNaN()) tempoChangeSince = now } else tempoChangeSince = Double.NaN
-        if (clockPeriod <= 0.0 || (changed && now - tempoChangeSince > RELOCK_TEMPO_SECONDS)) {
-            tempoChangeSince = Double.NaN
-            clockPeriod = period
-            anchor = measured
-            anchorIndex = 0
-            epoch++
-            barAcc.fill(0f)
-            lastBarBeat = Long.MIN_VALUE
-        } else {
-            val k = ((measured - anchor) / clockPeriod).roundToLong()
-            val err = measured - (anchor + k * clockPeriod)
-            // keep the anchor at the latest beat, so the period's error does not add up
-            anchor += k * clockPeriod
-            anchorIndex += k
-            if (abs(err) <= OUTLIER * clockPeriod) {
-                anchor += PHASE_GAIN * err
-                // the period follows the tempo estimate only while the beats agree with the clock
-                if (confidence > LOCK_CONFIDENCE && tempoStrength > STEADY_PERIODICITY) clockPeriod += (period - clockPeriod) * PERIOD_GAIN
-                outlierSince = Double.NaN
-            } else {
-                // off the clock (off-beats in a breakdown?): run on, unless it stays so for long
-                if (outlierSince.isNaN()) outlierSince = now
-                if (now - outlierSince > RELOCK_PHASE_SECONDS) {
-                    anchor = measured
-                    outlierSince = Double.NaN
-                }
-            }
-        }
-        // lock with hysteresis
-        if (confidence > LOCK_CONFIDENCE && tempoStrength > LOCK_PERIODICITY && !silent) {
-            doubtSince = Double.NaN
-            if (confidentSince.isNaN()) confidentSince = now
-            if (now - confidentSince > LOCK_SECONDS) locked = true
-        } else {
-            confidentSince = Double.NaN
-            if (doubtSince.isNaN()) doubtSince = now
-            if (silent || now - doubtSince > UNLOCK_SECONDS) locked = false
-        }
-        // bars: accumulate bass minus mids at each beat (once per beat, when it has passed)
-        val last = anchorIndex + floor((now - 0.05 - anchor) / clockPeriod).toLong()
-        if (last > lastBarBeat) {
-            lastBarBeat = last
-            val at = anchor + (last - anchorIndex) * clockPeriod
-            val back = ((frameTime - at) * fps).toInt()
-            var acc = -Float.MAX_VALUE
-            for (d in back - 3..back + 3) {
-                if (d < 0 || d >= minOf(frames, odfLen.toLong()) - 1) continue
-                acc = maxOf(acc, accentRing[(((frames - 1 - d) % odfLen + odfLen) % odfLen).toInt()])
-            }
-            if (acc > -Float.MAX_VALUE) {
-                val slot = Math.floorMod(last, 4L).toInt()
-                for (s in 0 until 4) barAcc[s] *= 0.97f
-                barAcc[slot] += acc
-                var bestSlot = 0
-                for (s in 1 until 4) if (barAcc[s] > barAcc[bestSlot] * 1.1f) bestSlot = s
-                if (barAcc[bestSlot] > barAcc[downbeat] * 1.15f) downbeat = bestSlot
-            }
-        }
-    }
-
     /** Copies the current results into [out]. */
     fun publish(out: MusicState) {
         out.streamTime = frameTime
@@ -540,19 +339,19 @@ class MusicAnalyzer(
         out.silent = silent
         out.onsets = onsets
         out.lastOnset = lastOnset
-        out.locked = locked && clockPeriod > 0.0
-        out.period = clockPeriod
-        out.bpm = if (clockPeriod > 0.0) (60.0 / clockPeriod).toFloat() else 0f
-        out.anchor = anchor
-        out.anchorIndex = anchorIndex
-        out.epoch = epoch
-        out.confidence = confidence
-        out.periodicity = tempoStrength
-        out.downbeat = downbeat
+        val t = tracker
+        out.locked = t.locked && t.period > 0.0
+        out.period = t.period
+        out.bpm = if (t.period > 0.0) (60.0 / t.period).toFloat() else 0f
+        out.anchor = t.anchor
+        out.anchorIndex = t.anchorIndex
+        out.epoch = t.epoch
+        out.confidence = t.confidence
+        out.periodicity = t.periodicity
+        out.downbeat = t.downbeat
         out.triggers = detector.triggers
         out.lastTrigger = detector.lastTrigger
         out.triggerStrength = detector.lastTriggerStrength
-        out.agreement = agreement
         bandsOut.copyInto(out.bands)
     }
 
@@ -563,17 +362,13 @@ class MusicAnalyzer(
     val triggerFull: Float get() = detector.fullPart
     val triggers: Long get() = detector.triggers
     internal val beatDetector: BeatDetector get() = detector
+    /** The tempo tracker's onset strength of the last hop (for plots). */
+    internal val onsetStrength: Float get() = onsetNow
     val lastTrigger: Double get() = detector.lastTrigger
 
     companion object {
         /** Samples of the short spectrum for the beat triggers. */
         const val FAST_FFT = 512
-        /** With a tempo, triggers are at least this part of a beat apart. */
-        const val REFRACTORY_BEATS = 0.3
-        /** A trigger this close to a clock beat (s) agrees with it. */
-        const val AGREE_WINDOW = 0.07
-        /** Per beat, how fast [MusicState.agreement] follows. */
-        const val AGREE_RATE = 0.15f
         const val BANDS = 16
         const val SPECTRUM_LO_HZ = 45f
         const val SPECTRUM_HI_HZ = 14000f
@@ -587,39 +382,25 @@ class MusicAnalyzer(
         const val MID_WEIGHT = 0.6f
         const val HIGH_WEIGHT = 0.3f
         const val ODF_MEAN_RATE = 0.1f
-        const val ODF_SECONDS = 8.0
+        /** Onset strength for the tempo: bands, their range, how long their mean is, the floor of the log and the lag of the rise. */
+        const val ODF_BANDS = 24
+        const val ODF_LO_HZ = 40f
+        const val ODF_HI_HZ = 11000f
+        const val ODF_REF_SECONDS = 3.0
+        const val ODF_FLOOR = 2f
+        const val ODF_LAG = 2
+        /** The beat phase listens below this: hi-hats often play on the off-beats. */
+        const val PHASE_TOP_HZ = 4000f
 
         /** Where the flux of an attack peaks relative to the window centre, s (measured on synthetic attacks). */
         const val ONSET_DELAY = 0.003
 
+        /** Where the tempo's onset strength peaks relative to the window centre, s (measured on synthetic beats). */
+        const val TEMPO_ONSET_DELAY = 0.0
+
         const val MIN_ONSET_GAP = 0.06
         /** Onsets reach at least this part of the recent maximum onset strength. */
         const val ONSET_FLOOR = 0.15f
-        const val MIN_BPM = 70.0
-        const val MAX_BPM = 180.0
-        const val PRIOR_BPM = 120.0
-        const val PRIOR_OCTAVES = 0.6
-        const val TEMPO_WINDOW = 6.0
-        const val TEMPO_MEMORY = 0.75f
-        const val TEMPO_EVERY = 48L
-        const val PHASE_EVERY = 2L
-        const val COMB_BEATS = 8
-        const val COMB_DECAY = 0.85f
-        const val PHASE_GAIN = 0.08
-        const val PERIOD_GAIN = 0.01
-        /** The period follows the tempo estimate only while the onsets are at least this periodic (not while the music changes). */
-        const val STEADY_PERIODICITY = 0.3f
-        const val RELOCK_TEMPO_CHANGE = 0.04
-        const val RELOCK_TEMPO_SECONDS = 0.75
-        /** Phase measurements further off the clock than this part of a beat are not followed … */
-        const val OUTLIER = 0.2
-        /** … unless they stay so for this long (then the clock jumps to them). */
-        const val RELOCK_PHASE_SECONDS = 4.0
-        const val LOCK_CONFIDENCE = 0.8f
-        const val LOCK_PERIODICITY = 0.25f
-        const val LOCK_SECONDS = 1.0
-        const val UNLOCK_SECONDS = 2.5
-
         const val SILENCE_DB = -56f
         const val SILENCE_SECONDS = 1.0
         const val REF_FLOOR_DB = -56f
@@ -656,6 +437,7 @@ class MusicState {
     var anchorIndex = 0L
     /** Changes when the clock starts over (a new tempo): beat indices of different epochs do not match. */
     var epoch = 0
+    /** How sure the beat clock is, 0..1 (see [BeatTracker.confidence]). */
     var confidence = 0f
     /** How periodic the onsets are at the tempo (0..1). */
     var periodicity = 0f
@@ -667,8 +449,6 @@ class MusicState {
     var lastTrigger = Double.NEGATIVE_INFINITY
     /** The last trigger's strength relative to the recent strongest (0..1). */
     var triggerStrength = 0f
-    /** How many of the last clock beats had a trigger near them (0..1, ~ the last 6 beats). */
-    var agreement = 0f
     val bands = FloatArray(MusicAnalyzer.BANDS)
 
     /** Stream time of beat [n]. */
@@ -687,7 +467,7 @@ class MusicState {
         anchor = o.anchor; anchorIndex = o.anchorIndex; epoch = o.epoch; confidence = o.confidence
         periodicity = o.periodicity
         downbeat = o.downbeat
-        triggers = o.triggers; lastTrigger = o.lastTrigger; triggerStrength = o.triggerStrength; agreement = o.agreement
+        triggers = o.triggers; lastTrigger = o.lastTrigger; triggerStrength = o.triggerStrength
         o.bands.copyInto(bands)
     }
 }

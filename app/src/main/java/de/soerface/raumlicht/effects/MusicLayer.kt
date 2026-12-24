@@ -11,8 +11,9 @@ import kotlin.math.floor
  *   effects get [Effect.trigger] (and are told they are beat-driven, so Ripple drops its timed
  *   rings); [BeatMode.STEP] effects move their effect time in steps: one beat's worth of time,
  *   eased in over [STEP_EASE], then they stand still until the next beat.
- * - **Tempo** ([MusicReaction.TEMPO]): the effect's round ([Effect.cycleSeconds]) takes 1, 2, 4
- *   or 8 beats, and its phase is pulled towards the beat count (a Spin turn starts on the bar);
+ * - **Tempo** ([MusicReaction.TEMPO]): the effect's round ([Effect.cycleSeconds]) takes a bar
+ *   (4 beats), 2 beats, a beat, half or a quarter of a beat, and its phase is pulled towards the
+ *   beat count (a Spin turn starts on the bar, a Breathe on the beat);
  *   effects without a round run at bpm/120 times their speed.
  * - **Bass/volume → size** via [Modulations.apply]; **→ brightness** via [brightness].
  * - **Highs → sparkle** ([sparkle]): single LEDs flash white with the hi-hats, fading in 80 ms.
@@ -60,8 +61,8 @@ internal class MusicLayer(n: Int) {
             if (cycle.isFinite() && cycle > 0.0) {
                 val lockedRate = cycle / (per * inputs.beatPeriod)
                 // where in its round the beat count says it should be, and where it is
-                val beatInCycle = if (per <= 4) Math.floorMod(inputs.beatInBar, per) else (Math.floorMod(inputs.bars, 2L) * 4 + inputs.beatInBar).toInt()
-                val want = (beatInCycle + inputs.beatPhase) / per.toDouble()
+                val beats = inputs.beatInBar + inputs.beatPhase.toDouble()
+                val want = beats / per - floor(beats / per)
                 val have = time / cycle - floor(time / cycle)
                 var err = want - have
                 err -= floor(err + 0.5)
