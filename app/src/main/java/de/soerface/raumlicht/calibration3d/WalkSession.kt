@@ -35,6 +35,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -291,6 +294,31 @@ class WalkSession(
         captureJob = scope.launch { runCapture() }
     }
 
+    /**
+     * The X on the capture progress: stops the running capture (only while the patterns run,
+     * not while a view is analysed). Its frames are thrown away, no view is added, the strip goes
+     * back to the status animation, and the auto-capture waits until the phone has moved.
+     */
+    fun cancelCapture() {
+        if (_state.value.phase != WalkPhase.CAPTURING) return
+        val job = captureJob ?: return
+        queuedCapture = false
+        scope.launch {
+            job.cancelAndJoin()
+            capturing = false
+            resetCounter = true
+            movedSinceCapture = false
+            autoCapture.reset()
+            _state.update {
+                it.copy(
+                    phase = WalkPhase.WALK, error = null, message = "Capture cancelled.", holdStill = false, stripLost = false,
+                    captureQueued = false, captureFrame = 0, captureTotal = 0,
+                )
+            }
+            startStatusStream()
+        }
+    }
+
     /** Continues with views saved earlier (re-adds them in order). */
     suspend fun restore(saved: List<ViewObservation>) {
         if (saved.isEmpty()) return
@@ -370,7 +398,7 @@ class WalkSession(
     @Volatile private var capturing = false
 
     /** Test hook: called when a view starts being analysed. */
-    internal var onAnalysing: (() -> Unit)? = null
+    internal var onAnalysing: (suspend () -> Unit)? = null
 
     private suspend fun stopStatusStream() {
         statusJob?.cancelAndJoin()
@@ -430,13 +458,33 @@ class WalkSession(
             moving = stability == Stability.MOVING,
             needyInView = s0.needyInView,
             firstView = firstView,
-            // without having moved since the last capture, this is the same spot
-            minAngleToViews = if (!movedSinceCapture && !firstView) 0.0 else angle,
+            minAngleToViews = angle,
+            // without having moved since the last capture (also a failed one), this is the same spot
+            samePlace = !movedSinceCapture,
         )
         val auto = autoCapture.update(now / 1_000_000, input)
         val (hint, text, directive) = hint(s0, input, auto)
         _state.update { it.copy(stability = stability, speed = speed, auto = auto, minAngleToViews = angle, hint = hint, hintText = text, guidance = directive) }
-        if (auto.phase == AutoPhase.FIRE) captureNow()
+        // the auto-capture stays FIRE until the capture is analysed (finishCapture resets it):
+        // act on the change to FIRE only, and never queue (that was issue #6's second capture
+        // at the same spot right after the first, queued while the first one was analysed)
+        if (auto.phase == AutoPhase.FIRE) {
+            if (!fireHandled) {
+                fireHandled = true
+                autoCaptureNow()
+            }
+        } else {
+            fireHandled = false
+        }
+    }
+
+    /** [AutoPhase.FIRE] was acted on (until the auto-capture leaves it). */
+    private var fireHandled = false
+
+    /** The auto-capture fired: capture now if nothing runs (unlike [captureNow], never queued). */
+    private fun autoCaptureNow() {
+        if (_state.value.busy || captureJob?.isActive == true) return
+        captureJob = scope.launch { runCapture() }
     }
 
     private fun minAngle(): Double? {
@@ -454,7 +502,7 @@ class WalkSession(
             return Triple(
                 WalkHint.FIRST_VIEW,
                 "Stand where you see most of the strip and capture the first view. Afterwards the strip itself shows what is still missing." +
-                    if (s.autoEnabled && n >= config.auto.minLedsFirstView) " Hold still – it captures by itself." else "",
+                    if (s.autoEnabled && n >= config.auto.minLedsFirstView && !input.samePlace) " Hold still – it captures by itself." else "",
                 null,
             )
         }
@@ -480,29 +528,38 @@ class WalkSession(
         if (_state.value.busy) return
         _state.update { it.copy(phase = WalkPhase.CAPTURING, error = null, message = null, holdStill = false, captureFrame = 0, captureQueued = false) }
         capturing = true
+        // a new attempt at this spot: the auto-capture waits for the phone to move (also if it fails)
+        movedSinceCapture = false
         stopStatusStream()
         var attempt = 0
         while (true) {
+            var linkJob: Job? = null
+            var locked = false
+            fun release() {
+                linkJob?.cancel()
+                linkJob = null
+                if (locked) camera.unlock()
+                locked = false
+            }
+            try {
             val orientation = sensors.orientation()
             val start = clock()
             val runner = CalibrationRunner(output, camera, config.decoder.copy(colorPatterns = colorPatterns, refineMissing = refineMissing, stripBreaks = stripBreaks, waitForSlowestDevice = stripBreaks.isNotEmpty()), clock, sensors.motion.takeIf { it.available }, config.motion, link)
             runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
             _state.update { it.copy(captureTotal = runner.totalFrames) }
-            val linkJob = link?.let { l -> scope.launch { l.run() } }
+            linkJob = link?.let { l -> scope.launch { l.run() } }
             val outcome = try {
                 output.show(runner.patterns.frame(runner.patterns.steps.first()))
+                locked = true
                 camera.lock()
                 delay(300)
                 withContext(work) {
                     runner.capture { p -> _state.update { it.copy(captureFrame = p.frame, captureTotal = p.total, holdStill = p.holdStill, stripLost = p.stripLost) } }
                 }
             } catch (e: CancellationException) {
-                linkJob?.cancel()
-                camera.unlock()
                 throw e
             } catch (e: Exception) {
-                linkJob?.cancel()
-                camera.unlock()
+                release()
                 finishCapture(error = e.message ?: e.toString(), details = details(runner, null, null))
                 return
             }
@@ -516,19 +573,15 @@ class WalkSession(
                         runner.refineMissing(outcome, decoded) { f, t -> _state.update { it.copy(captureFrame = base + f, captureTotal = base + t) } }
                     }
                 } catch (e: CancellationException) {
-                    linkJob?.cancel()
-                    camera.unlock()
                     throw e
                 } catch (e: Exception) {
                     RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}")
                 }
-                linkJob?.cancel()
-                camera.unlock()
+                release()
                 analyse(runner, outcome, orientation, start, clock(), refine?.result ?: decoded, refine)
                 return
             }
-            linkJob?.cancel()
-            camera.unlock()
+            release()
             when (outcome) {
                 is CaptureOutcome.Aborted -> {
                     // shaking is not a reason to give up on this spot: wait for a steady moment, go again
@@ -544,6 +597,11 @@ class WalkSession(
                 is CaptureOutcome.Completed -> analyse(runner, outcome, orientation, start, clock())
             }
             return
+            } catch (e: CancellationException) {
+                // cancelled (the X, or the walk paused): hand the camera back
+                release()
+                throw e
+            }
         }
     }
 
@@ -590,16 +648,20 @@ class WalkSession(
                 return
             }
             val intrinsics = camera.intrinsics(result.reference)
+            currentCoroutineContext().ensureActive()
             val id = synchronized(observations) { nextId++ }
             val obs = ViewObservation.fromCalibration(id, result, intrinsics, gravity, orientation?.let { Quaternion.fromMatrix(it) })
-            val update = recLock.withLock { withContext(reconstruction) { reconstructor.addView(obs) } }
-            synchronized(observations) {
-                observations += obs
-                orientation?.let { orientations[id] = it }
+            // once the view goes in, the reconstruction and the list of views must agree
+            val update = withContext(NonCancellable) {
+                val u = recLock.withLock { withContext(reconstruction) { reconstructor.addView(obs) } }
+                synchronized(observations) {
+                    observations += obs
+                    orientation?.let { orientations[id] = it }
+                }
+                u
             }
             applyUpdate(update, showMessages = true)
             refreshGuide()
-            movedSinceCapture = false
             val misfits = misfitIndices(obs.detections, strips = strips)
             finishCapture(error = null, details = details(runner, decodeMs, update) + refineLine + "\nView ${id + 1}: ${obs.detections.size} LEDs found, " +
                 "$misfits far from their strip neighbours (likely decoded wrong)" +

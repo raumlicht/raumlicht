@@ -77,6 +77,11 @@ data class AutoCaptureInput(
     val firstView: Boolean,
     /** Smallest angle to an earlier view's direction, degrees; null if unknown (no rotation sensor or no views). */
     val minAngleToViews: Double?,
+    /**
+     * The phone has not moved since the last capture attempt (also a failed or cancelled one,
+     * which left no view to measure the angle against): the same spot, blocks like [AutoBlocker.TOO_CLOSE].
+     */
+    val samePlace: Boolean = false,
 )
 
 /**
@@ -111,6 +116,7 @@ class AutoCapture(val config: AutoCaptureConfig = AutoCaptureConfig()) {
         !i.enabled -> AutoBlocker.DISABLED
         !i.steady -> AutoBlocker.MOVING
         i.needyInView < (if (i.firstView) config.minLedsFirstView else config.minNeedyInView) -> AutoBlocker.TOO_FEW_NEEDY
+        i.samePlace -> AutoBlocker.TOO_CLOSE
         !i.firstView && i.minAngleToViews != null && i.minAngleToViews < config.minAngleDegrees -> AutoBlocker.TOO_CLOSE
         else -> null
     }

@@ -140,6 +140,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
             ui = ui,
             onBack = onDone,
             onCapture = { vm.session?.captureNow() },
+            onCancelCapture = { vm.session?.cancelCapture() },
             onAuto = { vm.session?.setAutoEnabled(it) },
             onRemove = { id -> vm.session?.removeView(id) },
             onRetry = { vm.session?.retryLastView() },
@@ -190,6 +191,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
                 ui = ui,
                 onBack = onDone,
                 onCapture = { vm.session?.captureNow() },
+            onCancelCapture = { vm.session?.cancelCapture() },
                 onAuto = { vm.session?.setAutoEnabled(it) },
                 onRemove = { id -> vm.session?.removeView(id) },
                 onRetry = { vm.session?.retryLastView() },
@@ -224,6 +226,8 @@ fun Walk3DScreen(
     onBack: () -> Unit,
     onCapture: () -> Unit,
     onAuto: (Boolean) -> Unit,
+    /** The X on the capture progress. */
+    onCancelCapture: () -> Unit = {},
     onRemove: (Int) -> Unit,
     onRetry: () -> Unit,
     onFinish: () -> Unit,
@@ -261,7 +265,7 @@ fun Walk3DScreen(
                     .background(Color.Black),
             ) {
                 camera()
-                PreviewOverlay(state)
+                PreviewOverlay(state, onCancelCapture)
             }
             demoControl?.invoke()
             StatusBar(state)
@@ -290,7 +294,7 @@ fun Walk3DScreen(
 
 /** Chips with the counters, the countdown ring and the capture progress over the preview. */
 @Composable
-private fun PreviewOverlay(state: WalkState) {
+private fun PreviewOverlay(state: WalkState, onCancel: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         // one row, so the two chips can never run into each other
         Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -315,7 +319,14 @@ private fun PreviewOverlay(state: WalkState) {
         when (state.phase) {
             WalkPhase.CAPTURING -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CountdownRing(if (state.captureTotal == 0) 0f else state.captureFrame.toFloat() / state.captureTotal, Modifier.size(72.dp), color = Color.White)
+                    // the X in the ring cancels the capture
+                    Box(
+                        Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = "Cancel capture", onClick = onCancel),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CountdownRing(if (state.captureTotal == 0) 0f else state.captureFrame.toFloat() / state.captureTotal, Modifier.fillMaxSize(), color = Color.White)
+                        Text("✕", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                    }
                     Text(
                         when {
                             state.stripLost -> "Lost connection to the strip – reconnecting…"

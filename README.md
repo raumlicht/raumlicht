@@ -365,7 +365,9 @@ or "3D map" in the map screen's menu. Walk around the setup with the phone; betw
 one angle only, dim green = located. When the phone is steady for a second at a new spot
 (at least 15° from earlier views) with at least 3 blinking/pulsing LEDs in view, a short
 countdown runs and the view is captured by itself (toggle "Auto-capture", or "Capture now").
-The camera keeps running; the next spot can be chosen while the view is analysed. Finish when
+The camera keeps running; the next spot can be chosen while the view is analysed. After a
+capture the next one waits until the phone has moved to a new spot. The X in the capture
+progress ring cancels a running capture (no view is added). Finish when
 everything is located (or "Finish anyway"), check the 3D model (drag to orbit, pinch to zoom)
 and save. In demo mode a virtual camera walks around a simulated tree: drag around the ring
 under the preview. Details: `docs/3d-mapping.md`, "As built: phase 2a".

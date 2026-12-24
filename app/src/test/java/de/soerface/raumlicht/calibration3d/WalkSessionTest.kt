@@ -161,6 +161,61 @@ class WalkSessionTest {
     }
 
     /**
+     * Issue #6: on a phone the analysis takes a while (here 2 s of virtual time); the
+     * auto-capture fired before it must not start a second capture at the same spot right after
+     * (it did: the fired state was still there while the view was analysed and queued another
+     * "capture now"). Standing still afterwards: exactly one capture.
+     */
+    @Test
+    fun noSecondCaptureAtTheSameSpotWhileTheViewIsAnalysed() = runTest {
+        val r = rig()
+        val s = r.session
+        s.onAnalysing = { kotlinx.coroutines.delay(2_000) }
+        var captures = 0
+        var wasCapturing = false
+        s.start()
+        advanceUntil(30_000) {
+            val c = s.state.value.phase == WalkPhase.CAPTURING
+            if (c && !wasCapturing) captures++
+            wasCapturing = c
+            false
+        }
+        val st = s.state.value
+        s.stop()
+        assertEquals("captures (${st.error})", 1, captures)
+        assertEquals(1, st.viewCount)
+    }
+
+    /**
+     * The X on the capture progress: the capture stops, no view is added, the strip shows the
+     * status animation again, and the auto-capture does not start again at the same spot;
+     * after walking on it captures as usual.
+     */
+    @Test
+    fun cancelARunningCapture() = runTest {
+        val r = rig()
+        val s = r.session
+        s.start()
+        assertTrue(advanceUntil(30_000) { s.state.value.phase == WalkPhase.CAPTURING && s.state.value.captureFrame >= 3 })
+        s.cancelCapture()
+        assertTrue(advanceUntil(2_000) { s.state.value.phase == WalkPhase.WALK })
+        assertEquals(0, s.state.value.viewCount)
+        assertEquals("Capture cancelled.", s.state.value.message)
+        // back to the status animation (dim white before the first view), nothing more captured here
+        advanceUntil(500) { false }
+        assertEquals(StatusAnimation.WHITE_DIM, r.device.leds.value[0])
+        var captured = false
+        advanceUntil(8_000) { captured = captured || s.state.value.phase != WalkPhase.WALK; false }
+        assertTrue("captured again at the same spot", !captured)
+        assertEquals(AutoBlocker.TOO_CLOSE, s.state.value.auto.blocker)
+        // walking on: captures again
+        r.walk.walkTo(30.0)
+        assertTrue(advanceUntil(30_000) { s.state.value.viewCount == 1 && s.state.value.phase == WalkPhase.WALK })
+        assertNull(s.state.value.error)
+        s.stop()
+    }
+
+    /**
      * During a capture only calibration patterns may reach the strip: a status frame (red blink,
      * amber pulse) between two patterns would be decoded as a pattern and scramble the LED
      * indices. Captures while walking, also with a manual capture right after an auto one.

@@ -377,9 +377,23 @@ Plain Kotlin in `calibration3d` (JVM-tested), Android glue in `ui/calibration3d`
   1 s, ≥ 3 needy LEDs in view (first view: ≥ 10 LEDs), ≥ 15° from every earlier view's
   direction (rotation vector; unknown = not blocking), then a 1.2 s countdown with one
   haptic tick. "Moving" (not "slight movement") or the scene no longer qualifying cancels it.
-  Additionally the phone must have moved (gyro ≥ 140 px/s once) since the last capture, so it
-  never captures twice at the same spot, also without a rotation sensor. On by default, a
-  toggle, and "Capture now".
+  Additionally the phone must have moved (gyro ≥ 140 px/s once) since the last capture
+  attempt (counted from its start; a failed or cancelled attempt counts too), so it never
+  captures twice at the same spot, also without a rotation sensor. Movement while the view is
+  analysed counts. On by default, a toggle, and "Capture now".
+  Bug fixed after 0.1.106 (issue #6, "a new round starts right after a capture at the same
+  spot"): `AutoCapture` stays in FIRE until the capture is analysed, and the walk called
+  "Capture now" on every tick in FIRE; while the view was analysed that call was *queued*, so
+  a second capture started right after the first at the same spot. It did not show in the
+  JVM tests, where the analysis takes no virtual time. Now the walk acts only on the change to
+  FIRE and an auto-capture is never queued (only a tapped "Capture now" is);
+  `WalkSessionTest.noSecondCaptureAtTheSameSpotWhileTheViewIsAnalysed` lets the analysis take
+  2 s.
+- **Cancel:** the capture progress ring has an X (`WalkSession.cancelCapture`, only while the
+  patterns run, not while a view is analysed): the capture job is cancelled (camera unlocked,
+  link monitor stopped), its frames are dropped, no view is added, the strip goes back to the
+  status animation and the auto-capture waits until the phone has moved. No shake gesture
+  (shaking already restarts a capture, see the shake retries).
 - **`WalkSession`:** runs the status stream, the preview loop and the auto-capture loop. A
   capture stops the status stream, runs the normal `CalibrationRunner` (with motion re-takes)
   with `CalibrationConfig(minFoundFraction = 0.05)`, restarts the status stream, decodes,
