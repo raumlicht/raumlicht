@@ -502,6 +502,22 @@ include some green LEDs in the picture."
 - Details shows per view how many LEDs lie far from their strip neighbours
   (`misfitIndices`): a clean view has 0; a view with wrong bits has several.
 
+### Experimental: look again for missed LEDs per view (issue #6)
+
+With "Experimental detection" and "Look again for missed LEDs" on, every view runs the 2D
+calibration's second look (`RefineMissing`, README "Calibration") right after its capture, before
+the view is analysed: `WalkSession.captureOnce` decodes while the phone still points at the spot,
+the LEDs the view missed in gaps of up to 16 between found ones (and up to 4 beyond the found
+ends) blink in a short code of their own while the found ones stay dark except the dim blue
+anchors, and the recovered LEDs go into the view's `ViewObservation` like any other detection.
+The phase stays CAPTURING (the status animation is off until the second look is done; the
+progress counts on past the capture's frames); then the camera is unlocked and the view
+analysed. Long gaps (the back of the tree) are left out: those LEDs cannot be seen from there.
+`Refine3DViewTest` (the demo tree from six sides, 15 % of the LEDs partly hidden by 65-92 %):
+found 91.7 % -> 97.3 % of the LEDs each view can see, none wrong, 14 -> 20.5 frames per view
+(it looks for 9-21 LEDs per view, most of them hidden behind the tree, and finds 2-6). In the
+whole walk (`WalkSessionTest.walkWithTheSecondLookForMissedLeds`) every view still links.
+
 ## Several strips (rooms)
 
 A room's strips are one reconstruction over the room-global LED index (the devices one after

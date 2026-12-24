@@ -201,8 +201,12 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   prior (LEDs with nearby indices must be near each other relative to the median spacing).
   The every-4th-LED frames then refine each position from its isolated glow (fixes bloom between
   neighbours) and find LEDs the decoding missed; the rest are interpolated along the strip.
-- **Experimental: colour patterns** (switch "Experimental: colour patterns (faster)" on the
-  Frame step and in the 3D walk; off by default). Three code bits per frame, one in each of the
+- **Experimental detection** (issue #6): one switch "Experimental detection" on the Frame step
+  and in the 3D walk, off by default (then the capture is exactly the one described above);
+  when on, two check boxes: "Colour patterns (fewer frames)" and "Look again for missed LEDs",
+  both on by default. The setting is kept (DataStore). Details of each below; comparison at the
+  end of this list.
+- **Experimental: colour patterns** (part of "Experimental detection"). Three code bits per frame, one in each of the
   LEDs' red, green and blue channels: all on (white), all off, the three primaries (every LED
   red, green, blue), then ceil(bits / 3) colour frames (3 for 150 LEDs): 8 frames instead of 11,
   no all-on again. The camera delivers colour frames only then (YUV_420_888 converted to RGB at
@@ -226,7 +230,7 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   | noise 8 | fast gray | 100.0 (100.0) | 0.10 | 0.55 | 0 | 11.0 | 1.8 |  |
   | noise 8 | colour | 100.0 (100.0) | 0.15 | 0.55 | 0 | 10.0 | 1.7 | 1/4 |
   | bloom | fast gray | 100.0 (100.0) | 0.18 | 1.00 | 0 | 11.8 | 2.1 |  |
-  | bloom | colour | 100.0 (100.0) | 0.30 | 1.45 | 0 | 12.8 | 2.3 | 2/4 |
+  | bloom | colour | 100.0 (100.0) | 0.30 | 1.45 | 0 | 13.3 | 2.3 | 2/4 |
   | bright room | fast gray | 100.0 (100.0) | 0.10 | 0.41 | 0 | 11.0 | 1.8 |  |
   | bright room | colour | 100.0 (100.0) | 0.18 | 0.56 | 0 | 10.0 | 1.7 | 1/4 |
   | dark room | fast gray | 100.0 (100.0) | 0.10 | 0.54 | 0 | 11.0 | 1.8 |  |
@@ -254,6 +258,92 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   slightly larger error (0.15 against 0.10 px). Untested on real phones so far (chroma noise,
   real LED spectra). The demo renders colour while the switch is on; the 3D demo walk does not
   (it falls back to the grayscale frames).
+- **Two-channel stage** (colour patterns): a strongly coloured room light (a red or blue LED
+  lamp), a clipping or a noisy channel makes one colour useless while the other two are fine.
+  After the last colour frame the runner measures, per channel, how many LED core pixels would
+  still be undecided without it (`ColorBits.Info.undecidedWithout`). If too many are undecided
+  (> 25 %) but dropping the worst channel leaves at most 15 %, the bits that channel carried are
+  shown again in the other two (`PatternStep.ColorRepair`, two bits per frame: 2 frames for 150
+  LEDs) and every pixel is decoded from the two good channels (globally per channel: simple and
+  robust; per pixel a bad channel can be confidently wrong). Only if that does not help either,
+  or two channels are bad, the 8 grayscale bit frames follow as before. Strong red light: 10
+  frames instead of 16, blue: 9 (the dense S-curve falls back to grayscale either way).
+- **Experimental: look again for missed LEDs** (`RefineMissing`, part of "Experimental
+  detection"). Right after the capture (the camera keeps running; "Checking for missed LEDs…",
+  then "Looking again for missed LEDs"), the capture is decoded and the LEDs it missed get a
+  short code of their own: missed LEDs in gaps of up to 16 between found ones and up to 4
+  beyond each found end of a strip (longer gaps are most likely out of sight, e.g. the back of
+  a tree), at most 30, shortest gaps first (`RefinePlan`). Frames: those LEDs on, off, and one
+  per bit of the Gray code of 1..n: 2 + ceil(log2(n + 1)) frames (6 for 12 LEDs), at twice the
+  LED level (partly hidden LEDs show more). Every found LED stays dark, so a dim LED no longer
+  drowns in its neighbours' glow, except up to 6 **anchor LEDs** far from the missed ones (at
+  least 4 spacings), lit dim blue in every frame: where they show up against where the capture
+  found them gives each frame's shift (compensated; that also covers the phone moving between
+  the capture and the second look), and if they disagree among themselves by more than 1.5 px
+  (the phone turned) or are not where expected, the sequence is taken again once, then given up
+  (nothing merged). The first frame waits for the found LEDs to go dark (that shows the strip
+  follows and measures the latency); the others wait 1.25 times the slowest latency, and a frame
+  that differs from the next is replaced by it. A decoded LED is merged only if it fits between
+  its nearest found neighbours by index (the strip prior of the decoder) and does not sit on a
+  found LED; the rest are interpolated again. The Check step says "Experimental second look: k
+  of the n missed LEDs found", the Details "Refine missing LEDs: looked for n, found k, …".
+  In the 3D walk it runs per view, before the view is analysed (the status animation stays off
+  until then). The colour patterns are not used for the second look: the LEDs it is for are the
+  dimmest, where chroma noise hurts most. The simulation has partly hidden LEDs for it
+  (`VirtualCameraConfig.dimmed`: 8-30 % of their light), and strong red / blue room light
+  (`ColorCameraConfig.RED_LIGHT`, `BLUE_LIGHT`).
+- **Comparison** (`DetectionComparisonTest`, through the whole runner, all four layouts with
+  `SIM_STUDY=1`; 11 of 150 LEDs partly hidden, 3 fully hidden and not counted; time = simulated
+  capture incl. the second look; colour decoding: how the colour captures ended):
+
+  | condition | mode | found % (min) | wrong % | mean err px | frames | time s | colour decoding |
+  |---|---|---|---|---|---|---|---|
+  | partly hidden | default | 93.5 (93.2) | 0.0 | 0.10 | 11.0 | 1.8 |  |
+  | partly hidden | colour (gray fallback only) | 93.5 (93.2) | 0.0 | 0.14 | 10.0 | 1.7 | colour 3/4, gray 1/4 |
+  | partly hidden | colour + 2-channel | 93.5 (93.2) | 0.0 | 0.14 | 10.0 | 1.7 | colour 3/4, gray 1/4 |
+  | partly hidden | default + refine | 99.7 (98.6) | 0.0 | 0.10 | 17.0 | 3.3 |  |
+  | partly hidden | colour + 2-channel + refine | 99.5 (98.0) | 0.0 | 0.14 | 16.0 | 3.2 | colour 3/4, gray 1/4 |
+  | partly hidden + bloom | default | 94.9 (93.2) | 0.2 | 0.20 | 11.8 | 2.1 |  |
+  | partly hidden + bloom | colour (gray fallback only) | 94.7 (93.2) | 0.0 | 0.33 | 12.8 | 2.3 | gray 2/4, colour 2/4 |
+  | partly hidden + bloom | colour + 2-channel | 94.4 (93.2) | 0.0 | 0.33 | 13.3 | 2.3 | gray 2/4, colour 2/4 |
+  | partly hidden + bloom | default + refine | 99.5 (98.6) | 0.2 | 0.21 | 17.8 | 3.6 |  |
+  | partly hidden + bloom | colour + 2-channel + refine | 99.3 (97.3) | 0.2 | 0.33 | 19.3 | 3.8 | gray 2/4, colour 2/4 |
+  | partly hidden + shake | default | 93.5 (93.2) | 0.0 | 0.10 | 11.0 | 1.8 |  |
+  | partly hidden + shake | colour (gray fallback only) | 93.5 (93.2) | 0.0 | 0.15 | 10.0 | 1.7 | colour 3/4, gray 1/4 |
+  | partly hidden + shake | colour + 2-channel | 93.5 (93.2) | 0.0 | 0.15 | 10.0 | 1.7 | colour 3/4, gray 1/4 |
+  | partly hidden + shake | default + refine | 99.7 (98.6) | 0.0 | 0.11 | 17.0 | 3.3 |  |
+  | partly hidden + shake | colour + 2-channel + refine | 99.7 (98.6) | 0.0 | 0.15 | 16.0 | 3.2 | colour 3/4, gray 1/4 |
+  | red room light | default | 100.0 (100.0) | 0.0 | 0.13 | 11.0 | 1.8 |  |
+  | red room light | colour (gray fallback only) | 100.0 (100.0) | 0.2 | 0.14 | 16.0 | 2.7 | gray 4/4 |
+  | red room light | colour + 2-channel | 100.0 (100.0) | 0.2 | 0.17 | 11.5 | 1.9 | 2-ch (red) 3/4, gray 1/4 |
+  | red room light | default + refine | 100.0 (100.0) | 0.0 | 0.13 | 11.0 | 1.8 |  |
+  | red room light | colour + 2-channel + refine | 100.0 (100.0) | 0.2 | 0.17 | 11.5 | 1.9 | 2-ch (red) 3/4, gray 1/4 |
+  | blue room light | default | 100.0 (100.0) | 0.0 | 0.12 | 11.0 | 1.8 |  |
+  | blue room light | colour (gray fallback only) | 100.0 (100.0) | 0.0 | 0.12 | 16.0 | 2.7 | gray 4/4 |
+  | blue room light | colour + 2-channel | 100.0 (100.0) | 0.0 | 0.17 | 10.8 | 1.8 | 2-ch (blue) 3/4, gray 1/4 |
+  | blue room light | default + refine | 100.0 (100.0) | 0.0 | 0.12 | 11.0 | 1.8 |  |
+  | blue room light | colour + 2-channel + refine | 100.0 (100.0) | 0.0 | 0.17 | 10.8 | 1.8 | 2-ch (blue) 3/4, gray 1/4 |
+  | red light + partly hidden + shake | default | 94.7 (93.9) | 0.0 | 0.15 | 11.0 | 1.8 |  |
+  | red light + partly hidden + shake | colour (gray fallback only) | 94.9 (93.9) | 0.0 | 0.15 | 16.0 | 2.7 | gray 4/4 |
+  | red light + partly hidden + shake | colour + 2-channel | 94.2 (93.2) | 0.0 | 0.20 | 11.5 | 1.9 | 2-ch (red) 3/4, gray 1/4 |
+  | red light + partly hidden + shake | default + refine | 99.5 (98.0) | 0.0 | 0.15 | 17.0 | 3.3 |  |
+  | red light + partly hidden + shake | colour + 2-channel + refine | 99.7 (98.6) | 0.0 | 0.20 | 17.5 | 3.5 | 2-ch (red) 3/4, gray 1/4 |
+
+  Default and colour patterns miss the partly hidden LEDs alike (with 8-30 % of their light
+  they are lost in the glow their neighbours spill onto them, or too weak against the others);
+  the second look finds them for 6 more frames (~1.5 s), also after the view drifted 18-25 px
+  since the capture (shake). What it still misses: in the dense S-curve (LEDs 3.8 px apart) one
+  or two of three dim LEDs in a row (their light mixes into other codes; the strip-order check
+  drops those). Strong red or blue room light: the two-channel stage takes 9-11 frames where
+  the colour patterns took 16 (the dense S-curve still falls back to grayscale, as without
+  coloured light). In the 3D walk (`Refine3DViewTest`: the demo tree from six sides, 15 % of the
+  LEDs partly hidden) a view finds 97.3 % of the LEDs it can see instead of 91.7 %, none
+  wrong, for 6-7 more frames per view (14 -> 20.5; it looks for 9-21 LEDs per view, most of
+  them behind the tree, and finds 2-6).
+  Images (default left, everything experimental right; green found, cyan found by the second
+  look, red circle missed, magenta wrong): `app/build/effects3d/detection-*.png` (not
+  committed). Untested on real phones: real exposure, LED spectra and room lights may need
+  other limits.
 - Result: `LedMap` with normalized x/y per LED, a confidence and an `estimated` flag, stored as
   JSON in the app's files (`ledmaps/<room key>.json`), with the reference photo as a small
   grayscale JPEG next to it (`ledmaps/<room key>.jpg`).
@@ -775,7 +865,8 @@ app/src/main/java/de/soerface/raumlicht/
   rooms/                       rooms and devices, room-global LED addressing, room maps (pure Kotlin)
   discovery/                   WLED finder: sweep, mDNS, node lists, MAC de-duplication
   calibration/                 camera calibration: patterns, registration, decoder, LedMap;
-                               DeviceIdentifier (which device is where), MapMerge (one strip again)
+                               DeviceIdentifier (which device is where), MapMerge (one strip again),
+                               RefineMissing (experimental second look for missed LEDs)
   calibration/sim/             virtual camera (tests and demo mode)
   data/                        rooms (JSON), LED maps and paint (JSON files), old host setting (DataStore)
   ui/                          Compose screens, navigation, theme; DeviceViewModel owns the open room
