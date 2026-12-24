@@ -1,0 +1,37 @@
+Raumlicht steuert LED-Streifen mit WLED – nicht nach Pixelnummer, sondern dort, wo die LEDs im Raum tatsächlich hängen.
+
+Richte die Handykamera auf deine Streifen: Raumlicht lässt die LEDs in kurzen Mustern blinken und lernt in wenigen Sekunden, wo jede einzelne LED sitzt. Danach siehst du deine Streifen als Karte in ihrer echten Form und kannst darauf malen oder Effekte abspielen, die sich durch den Raum bewegen.
+
+WLED FINDEN UND RÄUME ANLEGEN
+• Der WLED-Finder sucht die Geräte in deinem WLAN (mDNS und Netzwerk-Scan), oder du gibst die IP-Adresse ein
+• Räume mit beliebig vielen Streifen: alle Streifen eines Raums teilen sich eine Karte, Effekte laufen über alle hinweg
+• „Welcher Streifen ist wo?“: jeder Streifen blinkt seinen eigenen Code, die Kamera ordnet sie zu
+
+EINMESSEN MIT DER KAMERA
+• 2D: Handy ruhig halten, ein paar Sekunden warten, fertig
+• 3D: für Weihnachtsbaum, Regal oder Raumecke einmal um den Aufbau herumgehen; die LEDs zeigen selbst, welche noch fehlen
+• Einzelne Streifen neu einmessen oder hinzufügen, ohne den ganzen Raum neu zu machen
+
+MALEN UND EFFEKTE
+• Auf der Karte malen: Pinsel, Antippen und „Licht“, das deinem Finger folgt
+• Effekte, die die Form kennen: Sweep, Ripple, Rainbow, Breathe, Plasma, Spectrum und mehr; mit 3D-Karte echte Richtungen im Raum sowie Spin, Rain und Fire
+• Pfad-Effekt: zeichne einen Weg durch den Raum, mit eigener Farbe und Geschwindigkeit an jedem Punkt
+• Eigene Farben und Paletten, Farbkorrektur, damit die Streifen aussehen wie der Bildschirm
+
+PRESETS, PLAYLISTS UND MUSIK
+• Effekte mit allen Einstellungen als Preset speichern; Presets passen sich an, wenn du neu einmisst
+• Playlists mit Überblendungen, auf Wunsch gemischt
+• „Auf Musik reagieren“: Beat, Bass und Höhen über das Mikrofon – live auf dem Handy ausgewertet, nichts wird aufgenommen, gespeichert oder gesendet
+• Läuft im Hintergrund und bei ausgeschaltetem Bildschirm weiter, mit Steuerung in der Benachrichtigung
+
+ALLES BLEIBT BEI DIR
+• Kein Konto, keine Werbung, keine Analyse
+• Die App spricht nur mit deinen WLED-Geräten im lokalen Netz (DDP-Echtzeitstream)
+• Sicherung: alles als eine Datei exportieren und wieder importieren, z. B. für ein neues Handy
+
+KEIN STREIFEN ZUR HAND?
+Demo-Räume simulieren WLED-Streifen samt Kamera – auch einen 3D-Raum mit Baum, Spirale und Regal. So kannst du Einmessen, Effekte, Presets und Playlists ohne Hardware ausprobieren.
+
+Voraussetzung: LED-Streifen mit WLED (https://kno.wled.ge) im selben WLAN. Die App ist derzeit auf Englisch.
+
+Raumlicht ist ein unabhängiges Projekt und steht in keiner Verbindung zum WLED-Projekt.

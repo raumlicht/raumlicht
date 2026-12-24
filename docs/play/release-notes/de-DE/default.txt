@@ -1,0 +1,1 @@
+Erste Version im Play Store: LED-Streifen per Kamera einmessen (2D und 3D), auf der Karte malen, Effekte im Raum, Presets, Playlists und Musikreaktion. Für WLED.

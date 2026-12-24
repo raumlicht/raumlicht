@@ -1,0 +1,37 @@
+Raumlicht controls LED strips running WLED – not by pixel number, but by where the LEDs actually are in your room.
+
+Point your phone camera at your strips: Raumlicht blinks the LEDs in short patterns and learns within seconds where every single LED is. Then you see your strips as a map in their real shape, paint on it, or play effects that move through the room.
+
+FIND WLED AND SET UP ROOMS
+• The WLED finder scans your Wi-Fi (mDNS and a network sweep), or enter an IP address
+• Rooms with any number of strips: all strips of a room share one map, effects span all of them
+• "Which strip is where?": every strip blinks its own code and the camera tells them apart
+
+CAMERA CALIBRATION
+• 2D: hold the phone still for a few seconds, done
+• 3D: for a Christmas tree, a shelf or a room corner, walk around it once; the LEDs show you which ones are still missing
+• Recalibrate or add a single strip without redoing the whole room
+
+PAINTING AND EFFECTS
+• Paint on the map: brush, tap, and "Light" that follows your finger
+• Shape-aware effects: Sweep, Ripple, Rainbow, Breathe, Plasma, Spectrum and more; with a 3D map real directions in the room plus Spin, Rain and Fire
+• Path effect: draw a path through the room, with its own colour and speed at every point
+• Custom colours and palettes, colour correction so the strips look like the screen
+
+PRESETS, PLAYLISTS AND MUSIC
+• Save effects with all their settings as presets; presets follow along when you recalibrate
+• Playlists with crossfades, optionally shuffled
+• "React to music": beat, bass and highs from the microphone – analysed live on the phone, nothing is recorded, stored or sent
+• Keeps playing in the background and with the screen off, controlled from the notification
+
+EVERYTHING STAYS WITH YOU
+• No account, no ads, no analytics
+• The app only talks to your WLED devices on the local network (DDP realtime stream)
+• Backup: export everything as one file and import it again, e.g. on a new phone
+
+NO STRIP AT HAND?
+Demo rooms simulate WLED strips, camera included – also a 3D room with a tree, a helix and a shelf. Try calibration, effects, presets and playlists without any hardware.
+
+Requires LED strips running WLED (https://kno.wled.ge) on the same Wi-Fi.
+
+Raumlicht is an independent project and is not affiliated with the WLED project.

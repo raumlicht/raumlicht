@@ -17,12 +17,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Run inside the nix dev shell (JDK, Android SDK).
-if [[ -z "${IN_NIX_SHELL:-}" ]]; then
+# Run inside the nix dev shell (JDK, Android SDK) where nix is available. Without nix (the
+# Forgejo CI container, .forgejo/workflows/play.yml) JDK 21 and ANDROID_HOME must be set up
+# already; RAUMLICHT_NO_NIX=1 skips the nix dev shell on purpose.
+if [[ -z "${IN_NIX_SHELL:-}" && -z "${RAUMLICHT_NO_NIX:-}" ]] && command -v nix >/dev/null; then
   exec env -u LD_LIBRARY_PATH nix develop -c "$0" "$@"
 fi
 
 die() { echo "error: $*" >&2; exit 1; }
+
+command -v keytool >/dev/null || die "keytool not found: needs a JDK (nix develop, or JDK 21 on PATH)"
+[[ -n "${ANDROID_HOME:-}${ANDROID_SDK_ROOT:-}" || -f local.properties ]] || die "no Android SDK: set ANDROID_HOME (or sdk.dir in local.properties)"
 
 setting() {
   local name="$1" value="${!1:-}"
@@ -62,6 +67,10 @@ version_name="0.1.$count-$short"
 mkdir -p build/play
 out="build/play/raumlicht-$version_name.aab"
 cp "$aab" "$out"
+# For CI: the bundle's path and version as step outputs.
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  { echo "aab=$out"; echo "version_code=$count"; echo "version_name=$version_name"; } >> "$GITHUB_OUTPUT"
+fi
 echo
 echo "Bundle for Google Play: $out"
 echo "  versionCode $count, versionName $version_name"

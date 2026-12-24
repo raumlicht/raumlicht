@@ -1,0 +1,139 @@
+# Build the signed Android App Bundle and upload it to Google Play (docs/play-release.md, "CI").
+#
+# Runs on a tag push (v*: internal track, rolled out) or by hand (Actions > Google Play > Run
+# workflow: track, status, upload on/off). Needs the repository secrets PLAY_UPLOAD_KEYSTORE_B64,
+# PLAY_UPLOAD_KEYSTORE_PASSWORD, PLAY_UPLOAD_KEY_ALIAS, PLAY_UPLOAD_KEY_PASSWORD and (to upload)
+# PLAY_SERVICE_ACCOUNT_JSON.
+#
+# Tags: the defaults for a tag push can be changed with the repository variables PLAY_TAG_TRACK
+# (default internal) and PLAY_TAG_STATUS (default completed).
+name: Google Play
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "Play track (alpha = closed testing, beta = open testing)"
+        type: choice
+        default: internal
+        options: [internal, alpha, beta, production]
+      status:
+        description: "completed = roll out now; draft = prepare, roll out in the Play Console"
+        type: choice
+        default: completed
+        options: [completed, draft]
+      upload:
+        description: "Upload to Google Play (off: only build the signed bundle)"
+        type: boolean
+        default: true
+
+jobs:
+  play:
+    # RUNNER LABEL: "docker" is the forgejo-runner default for running jobs in containers.
+    # Change it to a label your runner has (Settings > Actions > Runners shows the labels).
+    runs-on: docker
+    # Any Debian trixie image with Node (for actions/checkout) works; JDK 21 and the Android SDK
+    # are installed below, so the runner itself needs nothing but Docker (no nix).
+    container:
+      image: node:22-trixie
+    timeout-minutes: 60
+    env:
+      ANDROID_CMDLINE_TOOLS: "17093898"                               # commandlinetools-linux-<n>_latest.zip
+      ANDROID_CMDLINE_TOOLS_SHA1: "004febf4fc1c08a429c3a8bb9811ce5b48c69652"
+      # Keep in sync with compileSdk / buildToolsVersion (app/build.gradle.kts, flake.nix).
+      ANDROID_PACKAGES: "platforms;android-37.0 build-tools;37.0.0"
+      TRACK: ${{ github.event.inputs.track || vars.PLAY_TAG_TRACK || 'internal' }}
+      STATUS: ${{ github.event.inputs.status || vars.PLAY_TAG_STATUS || 'completed' }}
+      UPLOAD: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.upload }}
+    steps:
+      - name: Check secrets
+        env:
+          PLAY_UPLOAD_KEYSTORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_B64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          missing=""
+          names="PLAY_UPLOAD_KEYSTORE_B64 PLAY_UPLOAD_KEYSTORE_PASSWORD PLAY_UPLOAD_KEY_ALIAS PLAY_UPLOAD_KEY_PASSWORD"
+          [ "$UPLOAD" = "true" ] && names="$names PLAY_SERVICE_ACCOUNT_JSON"
+          for n in $names; do
+            [ -n "$(printenv "$n")" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (Settings > Actions > Secrets; see docs/play-release.md)"
+            exit 1
+          fi
+          echo "Track: $TRACK, status: $STATUS, upload: $UPLOAD"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # versionCode = commit count: needs the full history
+
+      - name: Install JDK 21 and the Android SDK
+        run: |
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends openjdk-21-jdk-headless unzip python3 openssl git curl ca-certificates >/dev/null
+          java_home="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          sdk="$HOME/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          curl -fsSL -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS}_latest.zip"
+          echo "$ANDROID_CMDLINE_TOOLS_SHA1  /tmp/cmdline-tools.zip" | sha1sum -c -
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+          mv /tmp/cmdline-tools/cmdline-tools "$sdk/cmdline-tools/latest"
+          rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
+          export JAVA_HOME="$java_home"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" $ANDROID_PACKAGES >/dev/null
+          {
+            echo "JAVA_HOME=$java_home"
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+          } >> "$GITHUB_ENV"
+          git config --global --add safe.directory "$PWD"
+          java -version
+
+      - name: Build the signed bundle
+        id: build
+        env:
+          PLAY_UPLOAD_KEYSTORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_B64 }}
+          RAUMLICHT_UPLOAD_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          RAUMLICHT_UPLOAD_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          RAUMLICHT_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          RAUMLICHT_NO_NIX: "1"
+        run: |
+          set -eu
+          keydir="$(mktemp -d)"   # outside the checkout, so the tree stays clean
+          printf '%s' "$PLAY_UPLOAD_KEYSTORE_B64" | base64 -d > "$keydir/upload.jks"
+          echo "$keydir" > /tmp/raumlicht-keydir
+          export RAUMLICHT_UPLOAD_KEYSTORE="$keydir/upload.jks"
+          scripts/build-play-bundle.sh
+
+      - name: Upload to Google Play
+        if: env.UPLOAD == 'true'
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 scripts/play-upload.py "${{ steps.build.outputs.aab }}" \
+            --track "$TRACK" --status "$STATUS" \
+            --version-code "${{ steps.build.outputs.version_code }}" \
+            --release-name "${{ steps.build.outputs.version_name }}" \
+            --release-notes docs/play/release-notes
+
+      - name: Keep the bundle as an artifact
+        if: success()
+        continue-on-error: true
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: raumlicht-${{ steps.build.outputs.version_name }}
+          path: ${{ steps.build.outputs.aab }}
+          retention-days: 30
+
+      - name: Remove the upload key
+        if: always()
+        run: |
+          if [ -f /tmp/raumlicht-keydir ]; then rm -rf "$(cat /tmp/raumlicht-keydir)" /tmp/raumlicht-keydir; fi
