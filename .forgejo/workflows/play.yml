@@ -87,8 +87,10 @@ jobs:
           mv /tmp/cmdline-tools/cmdline-tools "$sdk/cmdline-tools/latest"
           rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
           export JAVA_HOME="$java_home"
-          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
-          "$sdk/cmdline-tools/latest/bin/sdkmanager" $ANDROID_PACKAGES >/dev/null
+          # Since cmdline-tools 17093898, sdkmanager accepts the licenses itself and no longer
+          # reads them from stdin: `yes | sdkmanager --licenses` dies of SIGPIPE (exit 141).
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" $ANDROID_PACKAGES </dev/null >/dev/null
+          test -f "$sdk/licenses/android-sdk-license"
           {
             echo "JAVA_HOME=$java_home"
             echo "ANDROID_HOME=$sdk"
