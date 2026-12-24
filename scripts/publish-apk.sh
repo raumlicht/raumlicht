@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build the release APK (optimized, not debuggable, signed with the public key in keystore/)
-# and publish it as the rolling "latest" release on Forgejo.
+# Build the release APK (optimized, not debuggable, signed with the public key in keystore/,
+# never with a configured Play upload key) and publish it as the rolling "latest" release on
+# Forgejo, as raumlicht-latest.apk and raumlicht-<sha>.apk. For the move from the old app id it
+# is also uploaded as ledstrip-latest.apk (same file), so old links keep working.
 #
 #   scripts/publish-apk.sh            # build + publish
 #   SKIP_BUILD=1 scripts/publish-apk.sh   # publish the APK that is already built
@@ -33,7 +35,7 @@ if ! git merge-base --is-ancestor "$sha" origin/main; then
 fi
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
-  ./gradlew --console=plain assembleRelease
+  ./gradlew --console=plain -Praumlicht.debugSigning=true assembleRelease
 fi
 apk="app/build/outputs/apk/release/app-release.apk"
 [[ -f "$apk" ]] || { echo "error: $apk not found" >&2; exit 1; }
@@ -65,12 +67,12 @@ body="$(jq -n --arg tag "$TAG" --arg sha "$sha" --arg v "$version_name" --arg sh
   tag_name: $tag,
   target_commitish: $sha,
   name: "Latest build (\($v))",
-  body: "Rolling release build (R8 optimized, not debuggable) of commit \($short), version \($v).\n\nInstall `ledstrip-latest.apk` (or the identical `ledstrip-\($short).apk`). Signed with the public key in `keystore/` (the same as the debug builds), so it installs over any earlier build.",
+  body: "Raumlicht, rolling release build (R8 optimized, not debuggable) of commit \($short), version \($v).\n\nInstall `raumlicht-latest.apk` (or the identical `raumlicht-\($short).apk`; `ledstrip-latest.apk` is the same file under its old name). Signed with the public key in `keystore/` (the same as the debug builds), so it installs over any earlier Raumlicht build.\n\nComing from the old \"LED Strip\" app (de.soerface.ledstrip)? Raumlicht is a separate app: update it to its last build (release `ledstrip-final`), export a backup there (menu on the rooms screen), install Raumlicht, import it.",
   prerelease: true
 }')"
 release_id="$(api -X POST -H 'Content-Type: application/json' -d "$body" "$API/repos/$REPO/releases" | jq -er .id)"
 
-for name in "ledstrip-$short.apk" "ledstrip-latest.apk"; do
+for name in "raumlicht-$short.apk" "raumlicht-latest.apk" "ledstrip-latest.apk"; do
   api -X POST -F "attachment=@$apk;type=application/vnd.android.package-archive" \
     "$API/repos/$REPO/releases/$release_id/assets?name=$name" >/dev/null
 done
@@ -78,5 +80,6 @@ done
 web="${API%/api/v1}/$REPO"
 echo "Published $version_name"
 echo "  $web/releases/tag/$TAG"
-echo "  $web/releases/download/$TAG/ledstrip-latest.apk"
-echo "  $web/releases/download/$TAG/ledstrip-$short.apk"
+echo "  $web/releases/download/$TAG/raumlicht-latest.apk"
+echo "  $web/releases/download/$TAG/raumlicht-$short.apk"
+echo "  $web/releases/download/$TAG/ledstrip-latest.apk (same file, old name)"

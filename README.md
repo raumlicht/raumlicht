@@ -643,10 +643,30 @@ version are refused. Code: `data/Backup.kt` (tested in `BackupTest`).
 
 The latest build of `main` is published as the rolling pre-release
 [`latest`](https://code.soerface.de/soerface/ledstripapp/releases/tag/latest):
-[ledstrip-latest.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/latest/ledstrip-latest.apk).
+[raumlicht-latest.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/latest/raumlicht-latest.apk)
+(for now also under its old name `ledstrip-latest.apk`, so old links keep working).
 The version shown at the bottom of the app (`0.1.<commit count>-<sha>`) tells which commit it is.
 It is a **release build** (R8 optimized, not debuggable): debuggable builds run largely
 interpreted on recent Android versions, which made the calibration ~50x slower on a Pixel 8a.
+
+## Moving to Raumlicht
+
+The app was called "LED Strip" (`de.soerface.ledstrip`) until build 0.1.95. **Raumlicht**
+(`de.soerface.raumlicht`) is, for Android, a different app: it installs next to the old one and
+starts empty. To take your rooms, calibrations, paintings, paths, presets, colours and settings
+along:
+
+1. Update the old app to its last build,
+   [ledstrip-0.1.95-759fe7ec.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/ledstrip-final/ledstrip-0.1.95-759fe7ec.apk)
+   (release [`ledstrip-final`](https://code.soerface.de/soerface/ledstripapp/releases/tag/ledstrip-final);
+   it installs over earlier LED Strip builds).
+2. In the old app: **⋮** on the rooms screen > **Export backup…**, save the file (e.g. to Downloads).
+3. Install Raumlicht ([raumlicht-latest.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/latest/raumlicht-latest.apk)).
+4. In Raumlicht: **⋮** > **Import backup…**, pick the file, confirm. The app restarts with your rooms.
+5. Check that everything is there, then uninstall the old "LED Strip".
+
+The same backup moves the app to another phone, or from a Forgejo build to the Google Play
+version later (they are signed differently and do not install over each other).
 
 ## Build
 
@@ -699,7 +719,9 @@ scripts/publish-apk.sh
 
 Builds the release APK of the current (clean, pushed) `HEAD`, deletes the previous `latest`
 release and tag on code.soerface.de, recreates them at `HEAD` and uploads the APK as
-`ledstrip-<sha>.apk` and `ledstrip-latest.apk`. Needs a Forgejo token with write access to the
+`raumlicht-<sha>.apk` and `raumlicht-latest.apk`, and (for the move from the old name) also as
+`ledstrip-latest.apk`. It always signs with the public debug key, even if a Play upload key is
+configured. Needs a Forgejo token with write access to the
 repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
 (default `/run/secrets/soerface_forgejo_token`).
 
