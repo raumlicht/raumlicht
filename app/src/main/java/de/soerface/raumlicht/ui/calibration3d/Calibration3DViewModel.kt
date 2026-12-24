@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.soerface.raumlicht.calibration.CameraFrame
 import de.soerface.raumlicht.calibration.ExperimentalDetection
+import de.soerface.raumlicht.calibration.ExperimentalDetectionSetting
 import de.soerface.raumlicht.data.SettingsRepository
 import de.soerface.raumlicht.calibration.GrayImage
 import de.soerface.raumlicht.calibration.MotionMonitor
@@ -78,12 +79,8 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
     val monitor = MotionMonitor()
     private val sensor = MotionSensor(application, monitor, orientationSensors = true)
     private val settings = SettingsRepository(application)
-
-    init {
-        viewModelScope.launch {
-            runCatching { settings.experimentalDetection.first() }.getOrNull()?.let { setDetection(it, persist = false) }
-        }
-    }
+    /** The saved experimental detection; applied to [_ui] and the session at the end of the constructor. */
+    private val detection = ExperimentalDetectionSetting(viewModelScope, { settings.experimentalDetection.first() }, settings::setExperimentalDetection)
 
     private var capture: CameraCapture? = null
     private var camera3D: Camera3D? = null
@@ -179,13 +176,14 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
     }
 
     /** The experimental detection for the next captures (kept for the next calibrations). */
-    fun setDetection(d: ExperimentalDetection, persist: Boolean = true) {
+    fun setDetection(d: ExperimentalDetection) = detection.set(d)
+
+    private fun applyDetection(d: ExperimentalDetection) {
         _session.value?.let {
             it.colorPatterns = d.useColorPatterns
             it.refineMissing = d.useRefineMissing
         }
         _ui.update { it.copy(detection = d) }
-        if (persist) viewModelScope.launch { runCatching { settings.setExperimentalDetection(d) } }
     }
 
     /** Throws away all views and starts again. */
@@ -236,6 +234,11 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
 
     fun stop() {
         _session.value?.stop()
+    }
+
+    // last in the constructor: every field above exists when the (saved) setting arrives
+    init {
+        viewModelScope.launch { detection.value.collect { applyDetection(it) } }
     }
 
     override fun onCleared() {
