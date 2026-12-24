@@ -160,7 +160,7 @@ fun MusicSection(
                 Text(
                     "To light up on the beat, the app listens through the microphone and works out the beat, the tempo and how loud bass and highs are. " +
                         "Nothing is recorded, stored or sent. The microphone is on only while an effect plays with \"React to music\" on (a red dot shows it), " +
-                        "also with the screen off while a playlist plays.",
+                        "also in the background and with the screen off while the effect keeps playing (the notification shows it).",
                 )
             },
             confirmButton = { TextButton(onClick = { explain = false; launcher.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Continue") } },

@@ -372,6 +372,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             while (isActive) {
                 updateMusic()
+                syncPlayback()
                 delay(250)
             }
         }
@@ -419,7 +420,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     init {
         PlaybackBridge.controls = object : PlaybackBridge.Controls {
             override fun next() = nextInPlaylist()
-            override fun stop() = stopPlaylist()
+            override fun stop() = stopOutput()
             override fun hold() = toggleHold()
         }
     }
@@ -666,6 +667,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         _paths.value = PathUiState()
         presetKey = null
         _presets.value = PresetsUiState()
+        syncPlayback()
     }
 
     /**
@@ -1580,6 +1582,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         playing = entries
         val first = r.start(nowSeconds(), wanted.takeIf { from > 0 || !list.shuffle })
         if (!playEntry(first, list.fadeSeconds)) return
+        syncPlayback()
         playlistJob = viewModelScope.launch {
             while (isActive) {
                 delay(250)
@@ -1589,7 +1592,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 if (i >= 0) playEntry(i, _presets.value.saved.playlist.fadeSeconds)
             }
         }
-        PlaybackService.start(getApplication())
     }
 
     /** Shows entry [i] of [playing]; entries that cannot play here are skipped. False if none can (the playlist stops). */
@@ -1646,7 +1648,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         runner = null
         playing = emptyList()
         if (_presets.value.playing || _presets.value.held) _presets.update { it.copy(playingEntry = -1, entryEndsAt = 0, held = false, barsLeft = -1) }
-        PlaybackBridge.status.value = null
+        syncPlayback()
     }
 
     /** The playlist was edited while playing: go on with the new one from the entry playing. */
@@ -1767,17 +1769,85 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun setPlaylistBars(bars: Int) = changePresets { it.copy(playlist = it.playlist.copy(bars = bars.coerceAtLeast(0))) }
 
     /** What the notification shows. */
-    private fun publishPlayback() {
+    private fun publishPlayback() = syncPlayback()
+
+    /**
+     * What streams to the LEDs now, for the foreground service and its notification: the
+     * playlist, an effect, or a painting with something lit (null: nothing; the service stops).
+     * Starts the service when something starts streaming (the app is in the foreground then).
+     */
+    private fun syncPlayback() {
+        val room = _state.value.session?.label ?: ""
         val st = _presets.value
-        val entry = st.saved.playlist.entries.getOrNull(st.playingEntry) ?: return
-        val name = st.saved.preset(entry.presetId)?.name ?: return
-        PlaybackBridge.status.value = PlaybackBridge.Status(
-            room = _state.value.session?.label ?: "",
-            preset = name,
-            endsAt = st.entryEndsAt,
-            held = st.held,
-            bars = if (st.barsLeft >= 0) st.saved.playlist.bars else 0,
-        )
+        val entry = st.saved.playlist.entries.getOrNull(st.playingEntry)
+        val effect = effectPlayer?.takeIf { it.playing && _effects.value.mode == MapMode.EFFECTS }
+        val paint = paintSession?.takeIf { it.streaming && _effects.value.mode == MapMode.PAINT && it.painter.painted().any { c -> c != 0 } }
+        val next = when {
+            runner != null && entry != null -> PlaybackBridge.Status(
+                kind = PlaybackBridge.Kind.PLAYLIST,
+                room = room,
+                title = st.saved.preset(entry.presetId)?.name ?: "Playlist",
+                endsAt = st.entryEndsAt,
+                held = st.held,
+                bars = if (st.barsLeft >= 0) st.saved.playlist.bars else 0,
+            )
+            effect != null -> PlaybackBridge.Status(
+                kind = PlaybackBridge.Kind.EFFECT,
+                room = room,
+                title = st.activePreset?.let { id -> st.saved.preset(id)?.name } ?: _effects.value.kind.label,
+            )
+            paint != null && _state.value.pattern == null -> PlaybackBridge.Status(PlaybackBridge.Kind.PAINT, room, "Painting")
+            else -> null
+        }
+        val before = PlaybackBridge.status.value
+        if (next == before) return
+        PlaybackBridge.status.value = next
+        if (next != null && before == null) PlaybackService.start(getApplication())
+    }
+
+    /** Whether something streams to the LEDs (an effect, the playlist, a painting). */
+    val streaming: Boolean get() {
+        syncPlayback()
+        return PlaybackBridge.status.value != null
+    }
+
+    /**
+     * Stop from the notification: the playlist, the effect and the painting stop and the strips
+     * go back to WLED (its own effect). Without the app on screen the room is closed too.
+     */
+    fun stopOutput() {
+        stopPlaylist()
+        effectPlayer?.stop()
+        paintSession?.stop()
+        patternJob?.cancel()
+        patternJob = null
+        if (_effects.value.mode == MapMode.EFFECTS) {
+            _effects.update { it.copy(mode = MapMode.PAINT) }
+            updateDisplaySource()
+            scheduleSave()
+        }
+        _state.update { it.copy(pattern = null) }
+        output?.release()
+        syncPlayback()
+        if (!uiOpen) disconnect()
+    }
+
+    /** The activity is there (created) or gone (finished): without it, a room that streams nothing is closed. */
+    private var uiOpen = false
+
+    fun uiOpened() {
+        uiOpen = true
+    }
+
+    fun uiClosed() {
+        uiOpen = false
+        syncPlayback()
+        if (!streaming) {
+            disconnect()
+            engine?.stop()
+            engine = null
+            PlaybackBridge.micActive.value = false
+        }
     }
 
     private fun scheduleSave() {

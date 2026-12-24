@@ -3,24 +3,30 @@ package de.soerface.ledstrip.playlist
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * Between the playlist (in the activity's ViewModel, which owns the DDP output) and the
- * foreground service that keeps the process running with the screen off: what plays (null: the
- * playlist stopped, the service goes away) and the notification's buttons.
+ * Between the ViewModel (process-scoped: it owns the open room, its DDP output and what plays on
+ * it) and the foreground service that keeps the process running in the background and with the
+ * screen off: what is streaming to the LEDs (null: nothing, the service goes away) and the
+ * notification's buttons.
  */
 object PlaybackBridge {
+    enum class Kind { PLAYLIST, EFFECT, PAINT }
+
     data class Status(
+        val kind: Kind,
         val room: String,
-        val preset: String,
-        /** When the preset playing ends ([android.os.SystemClock.elapsedRealtime] millis). */
-        val endsAt: Long,
-        /** "Hold": the playlist stays on this preset. */
+        /** What plays: the preset, the effect, or "Painting". */
+        val title: String,
+        /** When the playlist entry playing ends ([android.os.SystemClock.elapsedRealtime] millis), 0 if not a playlist. */
+        val endsAt: Long = 0,
+        /** Playlist "Hold": it stays on this preset. */
         val held: Boolean = false,
-        /** Switching by bars of the music: every this many (0: by time). */
+        /** Playlist switching by bars of the music: every this many (0: by time). */
         val bars: Int = 0,
     )
 
     interface Controls {
         fun next()
+        /** Stops all output (playlist, effect, painting) and hands the strips back to WLED. */
         fun stop()
         /** Toggles "Hold" (stay on the preset playing). */
         fun hold()

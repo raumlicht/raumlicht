@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -56,8 +57,10 @@ private val PRE_ROOM = setOf(Routes.ROOMS, Routes.ROOM, Routes.FINDER, Routes.ID
 @Composable
 fun LedStripNavHost() {
     val navController = rememberNavController()
-    // Created here (outside the NavHost), so they are scoped to the activity and shared by all screens.
-    val deviceViewModel: DeviceViewModel = viewModel()
+    // The room's ViewModel lives in the process (it keeps playing without the activity, see AppScope);
+    // the rooms' one is created here (outside the NavHost), scoped to the activity, shared by all screens.
+    val app = LocalContext.current.applicationContext as android.app.Application
+    val deviceViewModel: DeviceViewModel = remember(app) { de.soerface.ledstrip.AppScope.deviceViewModel(app) }
     val roomsViewModel: RoomsViewModel = viewModel()
     val state by deviceViewModel.state.collectAsStateWithLifecycle()
     val sessionId = state.session?.id
@@ -74,6 +77,11 @@ fun LedStripNavHost() {
         navController.popBackStack(Routes.ROOMS, inclusive = false)
         Unit
     }
+    // back from the room's screen: to the rooms; the room stays open (and keeps playing) if it streams
+    val leave = {
+        if (deviceViewModel.streaming) navController.popBackStack(Routes.ROOMS, inclusive = false) else disconnect()
+        Unit
+    }
     val calibrate = { navController.navigate(Routes.CALIBRATE) }
     val calibrate3D = { navController.navigate(Routes.calibrate3D()) }
     val map3D = { navController.navigate(if (state.ledMap3D != null) Routes.MAP_3D else Routes.calibrate3D()) }
@@ -86,6 +94,7 @@ fun LedStripNavHost() {
                 deviceViewModel = deviceViewModel,
                 onRoomSetup = { navController.navigate(Routes.room(it)) },
                 onFinder = { navController.navigate(Routes.finder(it)) },
+                onOpenCurrent = { navController.navigate(Routes.DEVICE) { popUpTo(Routes.ROOMS) } },
             )
         }
         composable(Routes.ROOM) { entry ->
@@ -140,6 +149,7 @@ fun LedStripNavHost() {
                 MapRoute(
                     viewModel = deviceViewModel,
                     onDisconnect = disconnect,
+                    onBack = leave,
                     onCalibrate = calibrate,
                     onTests = { navController.navigate(Routes.TEST) },
                     onMap3D = map3D,

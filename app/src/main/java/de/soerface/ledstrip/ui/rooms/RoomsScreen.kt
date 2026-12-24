@@ -56,9 +56,12 @@ fun RoomsRoute(
     deviceViewModel: DeviceViewModel,
     onRoomSetup: (String) -> Unit,
     onFinder: (String?) -> Unit,
+    /** Back to the room that is open (and playing). */
+    onOpenCurrent: () -> Unit = {},
 ) {
     val data by roomsViewModel.rooms.collectAsStateWithLifecycle()
     val device by deviceViewModel.state.collectAsStateWithLifecycle()
+    val playing by de.soerface.ledstrip.playlist.PlaybackBridge.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val (gate, denied) = rememberNetworkGate()
@@ -67,7 +70,8 @@ fun RoomsRoute(
     var deleting by remember { mutableStateOf<Room?>(null) }
 
     val open: (Room) -> Unit = { r ->
-        if (r.devices.isEmpty()) onRoomSetup(r.id)
+        if (device.session?.roomId == r.id && device.session?.soloDeviceId == null) onOpenCurrent()
+        else if (r.devices.isEmpty()) onRoomSetup(r.id)
         else if (r.demo) deviceViewModel.openRoom(r.id)
         else gate { deviceViewModel.openRoom(r.id) }
     }
@@ -78,6 +82,26 @@ fun RoomsRoute(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val rooms = data?.rooms.orEmpty()
+            val now = playing
+            if (now != null && device.session != null) {
+                androidx.compose.material3.Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Playing: ${now.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            Text(device.session?.label ?: "", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        }
+                        androidx.compose.material3.TextButton(onClick = onOpenCurrent) { Text("Open") }
+                        androidx.compose.material3.TextButton(onClick = { deviceViewModel.stopOutput(); deviceViewModel.disconnect() }) { Text("Stop") }
+                    }
+                }
+            }
             if (data != null && rooms.isEmpty()) {
                 Text("Welcome", style = MaterialTheme.typography.titleLarge)
                 Text(

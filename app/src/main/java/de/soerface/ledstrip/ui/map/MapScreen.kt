@@ -115,7 +115,7 @@ interface MapInput {
 }
 
 @Composable
-fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}, onRoom: () -> Unit = {}) {
+fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () -> Unit = onDisconnect, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}, onRoom: () -> Unit = {}) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val paint by viewModel.paint.collectAsStateWithLifecycle()
     val geometry by viewModel.geometry.collectAsStateWithLifecycle()
@@ -164,7 +164,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
             override fun stop() = viewModel.stopPlaylist()
         }
     }
-    BackHandler(onBack = onDisconnect)
+    BackHandler(onBack = onBack)
     val pathActions = remember(viewModel) {
         object : PathActions {
             override fun select(id: String) = viewModel.selectPath(id)

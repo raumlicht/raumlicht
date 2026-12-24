@@ -23,12 +23,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the playlist running with the screen off: a foreground service (type mediaPlayback, and
- * microphone while the music reaction listens) with
- * the notification "LED Strip: playing <preset>" (Hold, Next, Stop) and a partial wake lock, so the
- * CPU keeps computing frames. The frames themselves come from the ViewModel (see
+ * Keeps the LEDs going in the background and with the screen off, whenever something streams to
+ * them (a playlist, an effect, a painting): a foreground service (type mediaPlayback, and
+ * microphone while the music reaction listens) with the notification "LED Strip: <what plays>"
+ * (Stop; for a playlist also Hold/Resume and Next) and a partial wake lock, so the CPU keeps
+ * computing frames. The frames themselves come from the process-scoped ViewModel (see
  * [PlaybackBridge]); its output keeps the Wi-Fi lock and the DDP keep-alive. The service stops
- * when the playlist stops.
+ * when nothing streams any more.
  */
 class PlaybackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -39,10 +40,12 @@ class PlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
+        // the channel of older versions (playlist only)
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel("playlist") != null) nm.deleteNotificationChannel("playlist")
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Playlist", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Shown while a playlist plays on the LEDs"
+                NotificationChannel(CHANNEL, "Playing on the LEDs", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Shown while the app streams an effect, a playlist or a painting to the LEDs"
                     setShowBadge(false)
                 },
             )
@@ -63,7 +66,7 @@ class PlaybackService : Service() {
             return START_NOT_STICKY
         }
         if (wakeLock == null) {
-            wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ledstrip:playlist").apply {
+            wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ledstrip:playback").apply {
                 setReferenceCounted(false)
                 acquire(MAX_WAKE_MILLIS)
             }
@@ -121,29 +124,36 @@ class PlaybackService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun notification(s: PlaybackBridge.Status?): Notification =
-        NotificationCompat.Builder(this, CHANNEL)
+    private fun notification(s: PlaybackBridge.Status?): Notification {
+        val playlist = s?.kind == PlaybackBridge.Kind.PLAYLIST
+        val where = s?.room?.takeIf { it.isNotBlank() }
+        val text = when (s?.kind) {
+            PlaybackBridge.Kind.PLAYLIST -> (where?.let { "Playlist in $it" } ?: "Playlist") +
+                (if (s.held) " · holding this preset" else if (s.bars > 0) " · every ${s.bars} bars" else "")
+            PlaybackBridge.Kind.EFFECT -> where?.let { "Effect in $it" } ?: "Effect"
+            PlaybackBridge.Kind.PAINT -> where?.let { "Painted in $it" } ?: "Painted"
+            null -> ""
+        } + if (PlaybackBridge.micActive.value) " · listening to the music" else ""
+        val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_playlist)
-            .setContentTitle(if (s != null) "LED Strip: playing ${s.preset}" else "LED Strip")
-            .setContentText(
-                (s?.room?.takeIf { it.isNotBlank() }?.let { "Playlist in $it" } ?: "Playlist") +
-                    (if (s?.held == true) " · holding this preset" else if ((s?.bars ?: 0) > 0) " · every ${s?.bars} bars" else "") +
-                    if (PlaybackBridge.micActive.value) " · listening to the music" else "",
-            )
+            .setContentTitle(if (s != null) "LED Strip: ${s.title}" else "LED Strip")
+            .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openApp())
-            .addAction(0, if (s?.held == true) "Resume" else "Hold", action(ACTION_HOLD, 3))
-            .addAction(0, "Next", action(ACTION_NEXT, 1))
-            .addAction(0, "Stop", action(ACTION_STOP, 2))
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
+        if (playlist) {
+            b.addAction(0, if (s?.held == true) "Resume" else "Hold", action(ACTION_HOLD, 3))
+            b.addAction(0, "Next", action(ACTION_NEXT, 1))
+        }
+        b.addAction(0, "Stop", action(ACTION_STOP, 2))
+        return b.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
+    }
 
     companion object {
-        private const val CHANNEL = "playlist"
+        private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 17
         private const val ACTION_NEXT = "de.soerface.ledstrip.playlist.NEXT"
         private const val ACTION_STOP = "de.soerface.ledstrip.playlist.STOP"
@@ -152,13 +162,16 @@ class PlaybackService : Service() {
         /** The wake lock's safety timeout: a long evening of playlist. */
         private const val MAX_WAKE_MILLIS = 12L * 60 * 60 * 1000
 
-        /** Starts the service (the playlist was started from the app, in the foreground). */
-        fun start(context: Context) {
-            try {
-                ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
-            } catch (e: Exception) {
-                // not allowed right now (app in the background): the playlist plays while the app is visible
-            }
+        /**
+         * Starts the service, or updates its types (the microphone). Works while the app is in
+         * the foreground (Android 12+ does not allow it from the background; the activity calls
+         * it again when it comes back); false if not allowed now.
+         */
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 }
