@@ -1,7 +1,9 @@
 package de.soerface.raumlicht.calibration3d
 
 import de.soerface.raumlicht.calibration.CalibrationConfig
+import de.soerface.raumlicht.calibration.CalibrationResult
 import de.soerface.raumlicht.calibration.CalibrationRunner
+import de.soerface.raumlicht.calibration.RefineOutcome
 import de.soerface.raumlicht.calibration.CaptureAbort
 import de.soerface.raumlicht.wled.StripLinkMonitor
 import de.soerface.raumlicht.calibration.CameraFrame
@@ -205,6 +207,9 @@ class WalkSession(
 
     /** Experimental colour patterns for the next captures (see [CalibrationConfig.colorPatterns]). */
     @Volatile var colorPatterns: Boolean = false
+
+    /** Experimental: after each view's capture, look again for the LEDs it missed ([CalibrationConfig.refineMissing]). */
+    @Volatile var refineMissing: Boolean = false
 
     private val _preview = MutableStateFlow<CameraFrame?>(null)
     /** The latest live frame (the demo mode shows it as the preview). */
@@ -480,7 +485,7 @@ class WalkSession(
         while (true) {
             val orientation = sensors.orientation()
             val start = clock()
-            val runner = CalibrationRunner(output, camera, config.decoder.copy(colorPatterns = colorPatterns, stripBreaks = stripBreaks, waitForSlowestDevice = stripBreaks.isNotEmpty()), clock, sensors.motion.takeIf { it.available }, config.motion, link)
+            val runner = CalibrationRunner(output, camera, config.decoder.copy(colorPatterns = colorPatterns, refineMissing = refineMissing, stripBreaks = stripBreaks, waitForSlowestDevice = stripBreaks.isNotEmpty()), clock, sensors.motion.takeIf { it.available }, config.motion, link)
             runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
             _state.update { it.copy(captureTotal = runner.totalFrames) }
             val linkJob = link?.let { l -> scope.launch { l.run() } }
@@ -499,6 +504,27 @@ class WalkSession(
                 linkJob?.cancel()
                 camera.unlock()
                 finishCapture(error = e.message ?: e.toString(), details = details(runner, null, null))
+                return
+            }
+            if (outcome is CaptureOutcome.Completed && refineMissing) {
+                // decode now, while the phone still points here, and look again for the LEDs
+                // this view missed; the status stream stays off
+                val decoded = withContext(work) { runner.decode(outcome, System.currentTimeMillis()) }
+                val base = runner.totalFrames
+                val refine = if (!decoded.success) null else try {
+                    withContext(work) {
+                        runner.refineMissing(outcome, decoded) { f, t -> _state.update { it.copy(captureFrame = base + f, captureTotal = base + t) } }
+                    }
+                } catch (e: CancellationException) {
+                    linkJob?.cancel()
+                    camera.unlock()
+                    throw e
+                } catch (e: Exception) {
+                    RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}")
+                }
+                linkJob?.cancel()
+                camera.unlock()
+                analyse(runner, outcome, orientation, start, clock(), refine?.result ?: decoded, refine)
                 return
             }
             linkJob?.cancel()
@@ -539,7 +565,12 @@ class WalkSession(
         }
     }
 
-    private suspend fun analyse(runner: CalibrationRunner, outcome: CaptureOutcome.Completed, orientation: Mat3?, start: Long, end: Long) {
+    private suspend fun analyse(
+        runner: CalibrationRunner, outcome: CaptureOutcome.Completed, orientation: Mat3?, start: Long, end: Long,
+        /** Already decoded (and refined), else decoded here. */
+        decoded: CalibrationResult? = null,
+        refine: RefineOutcome? = null,
+    ) {
         _state.update { it.copy(phase = WalkPhase.ANALYSING, holdStill = false, stripLost = false) }
         onAnalysing?.invoke()
         capturing = false
@@ -547,13 +578,14 @@ class WalkSession(
         val gravity = sensors.gravityCam(start - config.gravityLeadMillis * 1_000_000, end)
         try {
             val t0 = System.nanoTime()
-            val result = withContext(work) { runner.decode(outcome, System.currentTimeMillis()) }
+            val result = decoded ?: withContext(work) { runner.decode(outcome, System.currentTimeMillis()) }
             val decodeMs = (System.nanoTime() - t0) / 1_000_000
+            val refineLine = refine?.let { "\n" + it.summary() } ?: ""
             if (!result.success) {
                 finishCapture(
                     error = if (result.stats.found == 0) "No LEDs found in this view. Point the phone at the strip and try again."
                     else "Only ${result.stats.found} LEDs found in this view – too few to use. Point the phone at the strip and try again.",
-                    details = details(runner, decodeMs, null),
+                    details = details(runner, decodeMs, null) + refineLine,
                 )
                 return
             }
@@ -569,7 +601,7 @@ class WalkSession(
             refreshGuide()
             movedSinceCapture = false
             val misfits = misfitIndices(obs.detections, strips = strips)
-            finishCapture(error = null, details = details(runner, decodeMs, update) + "\nView ${id + 1}: ${obs.detections.size} LEDs found, " +
+            finishCapture(error = null, details = details(runner, decodeMs, update) + refineLine + "\nView ${id + 1}: ${obs.detections.size} LEDs found, " +
                 "$misfits far from their strip neighbours (likely decoded wrong)" +
                 (if (gravity == null) ", no gravity" else "") + (if (orientation == null) ", no rotation sensor" else ""))
         } catch (e: CancellationException) {

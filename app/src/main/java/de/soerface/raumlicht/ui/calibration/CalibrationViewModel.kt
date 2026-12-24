@@ -10,6 +10,9 @@ import de.soerface.raumlicht.calibration.CalibrationResult
 import de.soerface.raumlicht.calibration.CalibrationRunner
 import de.soerface.raumlicht.calibration.FrameSource
 import de.soerface.raumlicht.calibration.CaptureOutcome
+import de.soerface.raumlicht.calibration.ExperimentalDetection
+import de.soerface.raumlicht.calibration.RefineOutcome
+import de.soerface.raumlicht.data.SettingsRepository
 import de.soerface.raumlicht.calibration.GrayImage
 import de.soerface.raumlicht.calibration.MotionConfig
 import de.soerface.raumlicht.calibration.MotionProbe
@@ -26,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,13 +63,22 @@ data class CalibrationUiState(
     val details: String? = null,
     /** Set by the screen: the motion sensor sends no data, the image alone judges motion. */
     val motionNote: String? = null,
-    /** Experimental: colour patterns (3 bits per frame, fewer frames). */
-    val colorPatterns: Boolean = false,
+    /** The experimental detection (colour patterns, refine missing LEDs); off by default. */
+    val detection: ExperimentalDetection = ExperimentalDetection(),
+    /** Refine missing LEDs: the camera still runs; decoding, then the second look (frame of total, 0 while decoding). */
+    val refining: Boolean = false,
+    val refineFrame: Int = 0,
+    val refineTotal: Int = 0,
+    /** What the refine step did, null if it did not run. */
+    val refine: RefineOutcome? = null,
     /** Calibrating only this strip (index in the room), placed into the saved map; null: the whole room. */
     val only: Int? = null,
     /** With [only]: the new capture merged into the saved map. */
     val merge: MapMerge.Result? = null,
-)
+) {
+    /** Experimental colour patterns for this capture. */
+    val colorPatterns: Boolean get() = detection.useColorPatterns
+}
 
 /** A strip of the room, for recalibrating only it. */
 data class RecalibrationTarget(val device: Int, val label: String, val range: IntRange, val inMap: Boolean)
@@ -83,15 +96,27 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     /** Several strips (a room): where each begins in the LED index; empty for one. */
     var stripBreaks: List<Int> = emptyList()
 
-    val config: CalibrationConfig get() = baseConfig.copy(
-        colorPatterns = _state.value.colorPatterns,
+    val config: CalibrationConfig get() = _state.value.detection.applyTo(baseConfig).copy(
         stripBreaks = stripBreaks,
         waitForSlowestDevice = stripBreaks.isNotEmpty(),
         // one strip of a room: the others need not all be in the picture
         minFoundFraction = if (_state.value.only != null) 0.05f else baseConfig.minFoundFraction,
     )
 
-    fun setColorPatterns(on: Boolean) = _state.update { it.copy(colorPatterns = on) }
+    private val settings = SettingsRepository(application)
+
+    init {
+        viewModelScope.launch {
+            val saved = runCatching { settings.experimentalDetection.first() }.getOrNull() ?: return@launch
+            _state.update { if (it.step == CalibrationStep.FRAME) it.copy(detection = saved) else it }
+        }
+    }
+
+    /** Switches the experimental detection (kept for the next calibrations). */
+    fun setDetection(d: ExperimentalDetection) {
+        _state.update { it.copy(detection = d) }
+        viewModelScope.launch { runCatching { settings.setExperimentalDetection(d) } }
+    }
 
     /** The saved room map (in the room's order) and which LEDs it covers: makes [targets] possible. */
     var base: Pair<LedMap, BooleanArray>? = null
@@ -158,10 +183,11 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         if (job?.isActive == true) return
         output = out
-        val runner = CalibrationRunner(out, source, config, motion = motion, motionConfig = motionConfig, link = link)
+        val cfg = config
+        val runner = CalibrationRunner(out, source, cfg, motion = motion, motionConfig = motionConfig, link = link)
         runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
         _state.update {
-            CalibrationUiState(step = CalibrationStep.CAPTURE, totalFrames = runner.totalFrames, stability = it.stability, speed = it.speed, colorPatterns = it.colorPatterns)
+            CalibrationUiState(step = CalibrationStep.CAPTURE, totalFrames = runner.totalFrames, stability = it.stability, speed = it.speed, detection = it.detection, only = it.only)
         }
         deviceInfo = ""
         job = viewModelScope.launch {
@@ -185,14 +211,42 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                         showFramingFrame(out)
                     }
                     is CaptureOutcome.Completed -> {
-                        linkJob?.cancel()
-                        val details = details(runner, diagnostics)
-                        _state.update { it.copy(captured = true, stripLost = false, analysing = true, holdStill = false, reference = outcome.reference, details = details) }
-                        onCaptured()
-                        showFramingFrame(out)
-                        val decodeStart = System.nanoTime()
-                        val result = withContext(Dispatchers.Default) { runner.decode(outcome, System.currentTimeMillis()) }
-                        val decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
+                        var details = details(runner, diagnostics)
+                        val refineOn = cfg.refineMissing
+                        val result: CalibrationResult
+                        val decodeMs: Long
+                        var refine: RefineOutcome? = null
+                        if (refineOn) {
+                            // Refine missing LEDs: the camera keeps running; decode, then look
+                            // again for the LEDs the capture missed
+                            _state.update { it.copy(refining = true, refineFrame = 0, refineTotal = 0, stripLost = false, holdStill = false, reference = outcome.reference, details = details) }
+                            val decodeStart = System.nanoTime()
+                            val decoded = withContext(Dispatchers.Default) { runner.decode(outcome, System.currentTimeMillis()) }
+                            decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
+                            refine = try {
+                                withContext(Dispatchers.Default) {
+                                    runner.refineMissing(outcome, decoded) { f, t -> _state.update { it.copy(refineFrame = f, refineTotal = t) } }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}")
+                            }
+                            result = refine.result
+                            details += "\n" + refine.summary()
+                            linkJob?.cancel()
+                            _state.update { it.copy(captured = true, refining = false, analysing = true, details = details, refine = refine) }
+                            onCaptured()
+                            showFramingFrame(out)
+                        } else {
+                            linkJob?.cancel()
+                            _state.update { it.copy(captured = true, stripLost = false, analysing = true, holdStill = false, reference = outcome.reference, details = details) }
+                            onCaptured()
+                            showFramingFrame(out)
+                            val decodeStart = System.nanoTime()
+                            result = withContext(Dispatchers.Default) { runner.decode(outcome, System.currentTimeMillis()) }
+                            decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
+                        }
                         val target = _state.value.only?.let { d -> targets.firstOrNull { it.device == d } }
                         val b = base
                         val merge = if (target != null && b != null && result.map != null && result.map.ledCount == b.first.ledCount) {
@@ -211,7 +265,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Exception) {
                 if (deviceInfo.isEmpty()) deviceInfo = withContext(Dispatchers.Default) { describeDevice() }
                 _state.update {
-                    it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false, details = details(runner, diagnostics))
+                    it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false, refining = false, details = details(runner, diagnostics))
                 }
             } finally {
                 linkJob?.cancel()
@@ -237,7 +291,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     fun retry() {
         job?.cancel()
         indicator.reset()
-        _state.value = CalibrationUiState(colorPatterns = _state.value.colorPatterns, only = _state.value.only)
+        _state.value = CalibrationUiState(detection = _state.value.detection, only = _state.value.only)
         output?.let { showFramingPattern(it) }
     }
 

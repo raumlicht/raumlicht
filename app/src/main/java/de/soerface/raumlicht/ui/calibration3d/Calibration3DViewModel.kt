@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.soerface.raumlicht.calibration.CameraFrame
+import de.soerface.raumlicht.calibration.ExperimentalDetection
+import de.soerface.raumlicht.data.SettingsRepository
 import de.soerface.raumlicht.calibration.GrayImage
 import de.soerface.raumlicht.calibration.MotionMonitor
 import de.soerface.raumlicht.calibration.MotionProbe
@@ -58,9 +60,11 @@ data class Calibration3DUi(
     /** Demo: orbit angles (degrees) of the captured views, for the walk ring. */
     val demoViewAngles: List<Double> = emptyList(),
     val demo: Boolean = false,
-    /** Experimental colour patterns for the captures. */
-    val colorPatterns: Boolean = false,
-)
+    /** The experimental detection for the captures (colour patterns, refine missing LEDs). */
+    val detection: ExperimentalDetection = ExperimentalDetection(),
+) {
+    val colorPatterns: Boolean get() = detection.useColorPatterns
+}
 
 /**
  * The 3D calibration walk on the phone: owns the [WalkSession], the motion sensors and, in demo
@@ -73,6 +77,13 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
     val frames = StreamFrameSource()
     val monitor = MotionMonitor()
     private val sensor = MotionSensor(application, monitor, orientationSensors = true)
+    private val settings = SettingsRepository(application)
+
+    init {
+        viewModelScope.launch {
+            runCatching { settings.experimentalDetection.first() }.getOrNull()?.let { setDetection(it, persist = false) }
+        }
+    }
 
     private var capture: CameraCapture? = null
     private var camera3D: Camera3D? = null
@@ -157,7 +168,8 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         val link = linkFactory()
         val session = if (w != null) WalkSession(ledCount, out, w, w, viewModelScope, link = link, streamInfo = streamInfo, stripBreaks = stripBreaks)
         else WalkSession(ledCount, out, PhoneCamera(), PhoneSensors(), viewModelScope, link = link, streamInfo = streamInfo, stripBreaks = stripBreaks)
-        session.colorPatterns = _ui.value.colorPatterns
+        session.colorPatterns = _ui.value.detection.useColorPatterns
+        session.refineMissing = _ui.value.detection.useRefineMissing
         _session.value = session
         _ui.update { it.copy(screen = Screen3D.WALK, result = null, restored = restore.size) }
         viewModelScope.launch {
@@ -166,10 +178,14 @@ class Calibration3DViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    /** Experimental colour patterns for the next captures. */
-    fun setColorPatterns(on: Boolean) {
-        _session.value?.colorPatterns = on
-        _ui.update { it.copy(colorPatterns = on) }
+    /** The experimental detection for the next captures (kept for the next calibrations). */
+    fun setDetection(d: ExperimentalDetection, persist: Boolean = true) {
+        _session.value?.let {
+            it.colorPatterns = d.useColorPatterns
+            it.refineMissing = d.useRefineMissing
+        }
+        _ui.update { it.copy(detection = d) }
+        if (persist) viewModelScope.launch { runCatching { settings.setExperimentalDetection(d) } }
     }
 
     /** Throws away all views and starts again. */

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import de.soerface.raumlicht.calibration.ExperimentalDetection
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -33,6 +34,23 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[COLOR_CORRECTION] = on }
     }
 
+    /** The calibration's experimental detection (see [ExperimentalDetection]); off by default. */
+    val experimentalDetection: Flow<ExperimentalDetection> = context.dataStore.data.map {
+        ExperimentalDetection(
+            enabled = it[DETECTION_ENABLED] ?: false,
+            colorPatterns = it[DETECTION_COLOR] ?: true,
+            refineMissing = it[DETECTION_REFINE] ?: true,
+        )
+    }
+
+    suspend fun setExperimentalDetection(d: ExperimentalDetection) {
+        context.dataStore.edit {
+            it[DETECTION_ENABLED] = d.enabled
+            it[DETECTION_COLOR] = d.colorPatterns
+            it[DETECTION_REFINE] = d.refineMissing
+        }
+    }
+
     /** The settings for a backup. */
     suspend fun snapshot(): BackupSettings {
         val p = context.dataStore.data.first()
@@ -52,5 +70,8 @@ class SettingsRepository(private val context: Context) {
         val HOST = stringPreferencesKey("wled_host")
         val MUSIC_LATENCY = intPreferencesKey("music_latency_ms")
         val COLOR_CORRECTION = booleanPreferencesKey("color_correction")
+        val DETECTION_ENABLED = booleanPreferencesKey("experimental_detection")
+        val DETECTION_COLOR = booleanPreferencesKey("experimental_detection_color")
+        val DETECTION_REFINE = booleanPreferencesKey("experimental_detection_refine")
     }
 }

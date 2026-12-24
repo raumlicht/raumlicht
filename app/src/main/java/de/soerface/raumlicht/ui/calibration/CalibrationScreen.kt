@@ -74,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.soerface.raumlicht.calibration.CalibrationResult
+import de.soerface.raumlicht.calibration.ExperimentalDetection
 import de.soerface.raumlicht.calibration.GrayImage
 import de.soerface.raumlicht.calibration.Stability
 import de.soerface.raumlicht.calibration.MotionMonitor
@@ -172,7 +173,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             targets = vm.targets,
             onOnly = vm::setOnly,
             onShake = demo::shake,
-            onColorPatterns = vm::setColorPatterns,
+            onDetection = vm::setDetection,
             camera = {
                 preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             },
@@ -261,7 +262,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                 onSave = save,
             targets = vm.targets,
             onOnly = vm::setOnly,
-                onColorPatterns = vm::setColorPatterns,
+                onDetection = vm::setDetection,
                 camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
             )
         }
@@ -331,7 +332,7 @@ fun CalibrationScreen(
     onRetry: () -> Unit,
     onSave: (de.soerface.raumlicht.calibration.LedMap) -> Unit,
     onShake: (() -> Unit)? = null,
-    onColorPatterns: ((Boolean) -> Unit)? = null,
+    onDetection: ((ExperimentalDetection) -> Unit)? = null,
     /** Strips that can be recalibrated alone (a room with a saved map), else empty. */
     targets: List<RecalibrationTarget> = emptyList(),
     onOnly: (Int?) -> Unit = {},
@@ -372,7 +373,7 @@ fun CalibrationScreen(
                 }
             }
             when (state.step) {
-                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onColorPatterns, targets, onOnly)
+                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onDetection, targets, onOnly)
                 CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
                 CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave)
             }
@@ -407,7 +408,7 @@ private fun FramePanel(
     demo: Boolean,
     onStart: () -> Unit,
     onShake: (() -> Unit)?,
-    onColorPatterns: ((Boolean) -> Unit)?,
+    onDetection: ((ExperimentalDetection) -> Unit)?,
     targets: List<RecalibrationTarget>,
     onOnly: (Int?) -> Unit,
 ) {
@@ -451,7 +452,7 @@ private fun FramePanel(
         state.motionNote?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = Amber)
         }
-        onColorPatterns?.let { ColorPatternsSwitch(state.colorPatterns, it) }
+        onDetection?.let { ExperimentalDetectionSettings(state.detection, it) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             StabilityChip(state.stability, onShake)
             Spacer(Modifier.weight(1f))
@@ -477,6 +478,26 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
             Text("All pictures taken – you can put the phone down.", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Working out where each LED is. This takes a few seconds.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    if (state.refining) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (state.refineTotal == 0) "Checking for missed LEDs…" else "Looking again for missed LEDs: ${state.refineFrame}/${state.refineTotal}",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                StabilityChip(state.stability, onShake)
+            }
+            if (state.refineTotal == 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Amber)
+            else LinearProgressIndicator(progress = { state.refineFrame.toFloat() / state.refineTotal }, modifier = Modifier.fillMaxWidth(), color = Amber)
+            Text(
+                "Experimental: only the LEDs the camera missed blink now; a few found ones glow dim blue. Keep the camera still.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -580,6 +601,9 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
                     )
                     append("Filled dots were seen. Colors run from LED 0 (red) along the strip; check they follow it.")
                     if (result.stats.saturation > 0.4f) append(" The LEDs look overexposed; a darker room may give a better map.")
+                    result.stats.refineTried?.let { tried ->
+                        append(" Experimental second look: ${result.stats.recovered} of the $tried missed LEDs found.")
+                    }
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -596,16 +620,32 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
     }
 }
 
-/** The switch for the experimental colour patterns (2D and 3D). */
+/**
+ * The experimental detection (2D and 3D): one switch, off by default (then the capture is the
+ * default one); when on, its two parts can be switched separately.
+ */
 @Composable
-fun ColorPatternsSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "Experimental: colour patterns (faster)",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
+fun ExperimentalDetectionSettings(detection: ExperimentalDetection, onChange: (ExperimentalDetection) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Experimental detection",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).clickable { onChange(detection.copy(enabled = !detection.enabled)) },
+            )
+            androidx.compose.material3.Switch(checked = detection.enabled, onCheckedChange = { onChange(detection.copy(enabled = it)) })
+        }
+        if (detection.enabled) {
+            @Composable
+            fun Option(label: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+                Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = onToggle)
+                    Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).clickable { onToggle(!checked) })
+                }
+            }
+            Option("Colour patterns (fewer frames)", detection.colorPatterns) { onChange(detection.copy(colorPatterns = it)) }
+            Option("Look again for missed LEDs", detection.refineMissing) { onChange(detection.copy(refineMissing = it)) }
+        }
     }
 }
 

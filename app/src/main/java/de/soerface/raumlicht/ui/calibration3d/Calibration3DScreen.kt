@@ -150,7 +150,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
                 bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             },
             demoControl = demoWalk?.let { dw -> { DemoWalkControl(dw, ui.demoViewAngles) } },
-            onColorPatterns = vm::setColorPatterns,
+            onDetection = { vm.setDetection(it) },
         )
     } else {
         CameraPermissionGate(onBack = onDone) {
@@ -197,7 +197,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
                 onStartOver = vm::startOver,
                 camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
                 demoControl = null,
-                onColorPatterns = vm::setColorPatterns,
+                onDetection = { vm.setDetection(it) },
             )
         }
     }
@@ -230,7 +230,7 @@ fun Walk3DScreen(
     onStartOver: () -> Unit,
     camera: @Composable () -> Unit,
     demoControl: (@Composable () -> Unit)?,
-    onColorPatterns: ((Boolean) -> Unit)? = null,
+    onDetection: ((de.soerface.raumlicht.calibration.ExperimentalDetection) -> Unit)? = null,
 ) {
     val view = LocalView.current
     LaunchedEffect(state.auto.ticks) {
@@ -281,7 +281,7 @@ fun Walk3DScreen(
                     )
                 }
             }
-            onColorPatterns?.let { de.soerface.raumlicht.ui.calibration.ColorPatternsSwitch(ui.colorPatterns, it) }
+            onDetection?.let { de.soerface.raumlicht.ui.calibration.ExperimentalDetectionSettings(ui.detection, it) }
             ViewList(state, onRemove, onRetry)
             FinishRow(state, ui, onFinish)
         }

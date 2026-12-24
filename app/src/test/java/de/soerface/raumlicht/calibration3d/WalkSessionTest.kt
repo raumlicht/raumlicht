@@ -112,6 +112,25 @@ class WalkSessionTest {
         s.stop()
     }
 
+    /** Experimental: every view looks again for the LEDs it missed before it is analysed; the walk works as before. */
+    @Test
+    fun walkWithTheSecondLookForMissedLeds() = runTest {
+        val r = rig()
+        val s = r.session
+        s.refineMissing = true
+        s.start()
+        for ((k, az) in listOf(0.0, 40.0, 80.0).withIndex()) {
+            r.walk.walkTo(az)
+            val captured = advanceUntil(40_000) { s.state.value.viewCount == k + 1 && s.state.value.phase == WalkPhase.WALK }
+            val st = s.state.value
+            assertTrue("no capture at $az°: ${st.error}", captured)
+            assertNull(st.error)
+            assertTrue(st.details, st.details!!.contains("Refine missing LEDs"))
+        }
+        assertTrue(s.state.value.views.all { it.linked })
+        s.stop()
+    }
+
     @Test
     fun staysAtTheSameSpotAfterACapture() = runTest {
         val r = rig()
