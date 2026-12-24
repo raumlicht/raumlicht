@@ -44,9 +44,9 @@ class MusicReactionTest {
     }
 
     @Test
-    fun beatsFireTheLatencyAheadOfTheBeat() {
+    fun clockFillsInBeatsTheLatencyAheadWhileItAgrees() {
         val r = MusicReactor().apply { latency = 0.08 }
-        val s = clock(120.0)
+        val s = clock(120.0).apply { agreement = 1f }
         val fired = ArrayList<Double>()
         var seen = 0L
         var t = 1.0
@@ -55,23 +55,51 @@ class MusicReactionTest {
             if (r.inputs.beats != seen) { seen = r.inputs.beats; fired.add(t) }
             t += 0.02
         }
-        // beats at 1.5, 2.0, … fire at the first frame at or after 80 ms (+ half a frame) before them
+        // no triggers heard: beats at 1.5, 2.0, … are filled in at the first frame at or after 80 ms (+ half a frame) before them
         assertEquals(8, fired.size)
         for ((k, f) in fired.withIndex()) {
             val beat = 1.5 + 0.5 * k
             assertTrue("beat $beat fired at $f", f >= beat - 0.09 - 1e-9 && f < beat - 0.09 + 0.02)
         }
+        // a clock that does not agree with what is heard fills in nothing
+        val q = MusicReactor()
+        val s2 = clock(120.0).apply { agreement = 0.3f }
+        t = 1.0
+        while (t < 5.0) { q.update(t, s2, on = true); t += 0.02 }
+        assertEquals(0L, q.inputs.beats)
     }
 
     @Test
-    fun endToEndBeatsLightUpOnTheBeat() {
-        // audio blocks (10 ms) and frames (20 ms) interleaved as in the app; the light shows [latency] after its frame
+    fun triggersFireAtOnceWithoutATempo() {
+        val r = MusicReactor()
+        val s = MusicState().apply { silent = false }
+        var t = 0.0
+        repeat(10) { r.update(t, s, on = true); t += 0.02 }
+        assertEquals(0L, r.inputs.beats)
+        // a kick heard 3 ms ago: the very next frame fires, no clock needed
+        s.triggers = 1; s.lastTrigger = t - 0.003
+        r.update(t, s, on = true)
+        assertEquals(1L, r.inputs.beats)
+        assertTrue(r.inputs.beating && !r.inputs.locked)
+        assertEquals(1f, r.inputs.beat, 1e-6f)
+        // a second trigger 60 ms later is the same beat (refractory), one 300 ms later is the next
+        t += 0.06; s.triggers = 2; s.lastTrigger = t
+        r.update(t, s, on = true)
+        assertEquals(1L, r.inputs.beats)
+        t += 0.24; s.triggers = 3; s.lastTrigger = t
+        r.update(t, s, on = true)
+        assertEquals(2L, r.inputs.beats)
+    }
+
+    @Test
+    fun endToEndBeatsLightUpAsTheyAreHeard() {
+        // audio blocks (10 ms) and frames (20 ms) interleaved as in the app
         for (bpm in listOf(90.0, 124.0, 150.0)) {
             val beat = SyntheticBeat(bpm = bpm, noise = 0.05)
             val sr = beat.sampleRate
             val a = MusicAnalyzer(sr)
             val st = MusicState()
-            val r = MusicReactor().apply { latency = 0.06 }
+            val r = MusicReactor()
             val buf = ShortArray(480)
             var pos = 0L
             var seen = 0L
@@ -82,17 +110,21 @@ class MusicReactionTest {
                     beat.render(buf, 0, pos, buf.size); a.process(buf, 0, buf.size); pos += buf.size
                 }
                 a.publish(st)
+                st.clockOffset = 0.0
                 r.update(now, st, on = true)
-                if (r.inputs.beats != seen) { seen = r.inputs.beats; if (now > 10 && now < 29.5) shown.add(now + r.latency) }
+                if (r.inputs.beats != seen) { seen = r.inputs.beats; shown.add(now) }
             }
-            val truth = beat.beats(10.0 + r.latency, 29.5 + r.latency)
-            val errors = shown.map { s -> truth.minByOrNull { abs(it - s) }!!.let { s - it } }
-            for ((s, e) in shown.zip(errors)) if (abs(e) > 0.05) println("  shown %.3f error %+.1f ms".format(s, e * 1000))
-            println("%.0f BPM end to end: %d beats shown for %d true, light minus beat: mean %+.1f ms, max |e| %.1f ms (frames of 20 ms)"
-                .format(bpm, shown.size, truth.size, errors.average() * 1000, errors.maxOf { abs(it) } * 1000))
-            assertEquals(truth.size, shown.size)
-            // the frame nearest to the beat lights (±10 ms), plus the clock's error
-            assertTrue(errors.all { abs(it) < 0.025 })
+            val truth = beat.beats(0.0, 29.9)
+            // each true beat: the frame that fired for it (within 45 ms after it)
+            val delays = truth.mapNotNull { b -> shown.firstOrNull { it >= b - 0.02 && it <= b + 0.045 }?.let { it - b } }
+            val extra = shown.count { s -> truth.none { s >= it - 0.02 && s <= it + 0.045 } }
+            println("%.0f BPM end to end: %d of %d beats shown (first at %.0f ms), %d extra; frame minus beat: mean %+.1f ms, max %.1f ms (frames 20 ms apart, audio blocks 10 ms); %d by trigger, %d filled in by the clock"
+                .format(bpm, delays.size, truth.size, (shown.first() - truth.first()) * 1000, extra, delays.average() * 1000, delays.maxOf { it } * 1000, r.triggerBeats, r.clockBeats))
+            // a beat may be missed before the tempo is locked (no fill-in yet), none after
+            assertTrue(delays.size >= truth.size - 2)
+            assertEquals(0, extra)
+            // the first beat too: the first frame after it was heard
+            assertTrue(shown.first() - truth.first() < 0.045)
         }
     }
 
@@ -129,7 +161,7 @@ class MusicReactionTest {
     /** Drives [p] for [seconds] at 50 fps with [inputs] beating at [bpm] (beat 0 at t = 0); [each] after every frame. */
     private fun drive(p: EffectPlayer, inputs: ModInputs, bpm: Double, seconds: Double, each: (Double) -> Unit = {}) {
         val period = 60.0 / bpm
-        inputs.apply { live = 1f; locked = true; this.bpm = bpm.toFloat(); beatPeriod = period }
+        inputs.apply { live = 1f; locked = true; beating = true; this.bpm = bpm.toFloat(); beatPeriod = period }
         p.inputs = inputs
         var t = 0.0
         while (t < seconds) {

@@ -45,7 +45,7 @@ class MusicImagesTest {
         val sr = beat.sampleRate
         val analyzer = MusicAnalyzer(sr)
         val st = MusicState()
-        val reactor = MusicReactor().apply { latency = 0.06 }
+        val reactor = MusicReactor()
         val top = (0 until 150).maxBy { space.y[it] }
         val ripple = EffectPlayer(space, NullOutput(space.size), CoroutineScope(Dispatchers.Unconfined)).apply {
             effect = RippleEffect()
@@ -103,7 +103,7 @@ class MusicImagesTest {
         gr.color = Color(0x16, 0x16, 0x1A)
         gr.fillRect(0, 0, img.width, img.height)
         val amber = Color(0xFF, 0xB5, 0x47)
-        Render3D.label(gr, "Music reaction: synthetic beat 124 BPM, 2 bars (after 10 s of lock-in), frames 40 ms after each eighth; latency 60 ms", 8, 20, amber)
+        Render3D.label(gr, "Music reaction: synthetic beat 124 BPM, 2 bars (after 10 s of lock-in), frames 40 ms after each eighth; beats as heard (latency 0)", 8, 20, amber)
         val cam = Render3D.camera(g, cellW, cellH, turn = 0.45, pitch = 0.25)
         val barLen = 4 * period
         for (r in 0 until rows) {

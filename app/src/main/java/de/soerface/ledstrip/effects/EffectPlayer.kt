@@ -201,7 +201,7 @@ class EffectPlayer(
     /** Renders the current time into [out] (no allocation; for benchmarks and the images). */
     internal fun renderInto(out: IntArray) {
         if (flashTest) {
-            val v = if (inputs.locked && inputs.live > 0f) inputs.beat else 0f
+            val v = if (inputs.live > 0f) inputs.beat else 0f
             out.fill(scaleColor(0xFFFFFF, v * v))
             return
         }

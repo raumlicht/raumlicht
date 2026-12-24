@@ -255,6 +255,8 @@ data class MusicUiState(
     /** Audio is being analysed (an effect plays with music on). */
     val listening: Boolean = false,
     val locked: Boolean = false,
+    /** Beats are coming (heard in the last seconds). */
+    val beating: Boolean = false,
     val bpm: Float = 0f,
     val level: Float = 0f,
     val silent: Boolean = true,
@@ -1682,6 +1684,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 listening = listening,
                 locked = listening && reactor.inputs.locked,
+                beating = listening && reactor.inputs.beating,
                 bpm = if (listening) st.bpm else 0f,
                 level = if (listening) st.level else 0f,
                 silent = !listening || st.silent,

@@ -44,6 +44,7 @@ class MusicAnalyzer(
     val sampleRate: Int,
     val fftSize: Int = 1024,
     val hop: Int = if (sampleRate > 30000) 256 else 128,
+    tuning: BeatDetector.Tuning = BeatDetector.Tuning(),
 ) {
     /** Analysis frames per second. */
     val fps: Double = sampleRate.toDouble() / hop
@@ -58,6 +59,22 @@ class MusicAnalyzer(
         private set
     private val re = FloatArray(fftSize)
     private val im = FloatArray(fftSize)
+    // --- the short spectrum for the beat triggers (newest FAST_FFT samples)
+    private val fastN = minOf(FAST_FFT, fftSize)
+    private val fastFft = Fft(fastN)
+    private val fastWindow = FloatArray(fastN) { (0.5 - 0.5 * cos(2.0 * PI * it / fastN)).toFloat() }
+    private val fastRe = FloatArray(fastN)
+    private val fastIm = FloatArray(fastN)
+    private val fastMag = FloatArray(fastN / 2 + 1)
+    /** Reactive beat triggers (see [BeatDetector]). */
+    private val detector = BeatDetector(sampleRate.toDouble() / hop, sampleRate.toFloat() / fastN, fastN / 2 + 1, tuning)
+    /** Recent trigger times (stream s), for the agreement with the beat clock. */
+    private val recentTriggers = DoubleArray(8) { Double.NEGATIVE_INFINITY }
+    private var recentPos = 0
+    /** How well the triggers agree with the beat clock (0..1, see [MusicState.agreement]). */
+    private var agreement = 0f
+    private var agreeBeat = Long.MIN_VALUE
+    private var agreeEpoch = -1
     private val nBins = fftSize / 2 + 1
     private val logMag = FloatArray(nBins)
     private val prevLog = FloatArray(nBins)
@@ -69,6 +86,8 @@ class MusicAnalyzer(
     private val midHi = binOf(MID_HI_HZ)
     private val highHi = binOf(HIGH_HI_HZ).coerceAtMost(nBins)
     private val lowFluxHi = binOf(LOW_FLUX_HZ).coerceAtLeast(bassLo + 1)
+    /** Top bin of the beat triggers' low (kick) band in the long spectrum. */
+    private val lowTop = ((140f / binHz).toInt()).coerceAtLeast(1)
 
     /** Spectrum bands: bins [bandLo], [bandHi) per band, log-spaced, at least one bin each. */
     private val bandLo = IntArray(BANDS)
@@ -269,6 +288,46 @@ class MusicAnalyzer(
         // --- tempo and beat
         if (frames % TEMPO_EVERY == 0L) updateTempo()
         if (frames % PHASE_EVERY == 0L) updatePhase()
+
+        // --- reactive beat triggers, from the newest samples only (less delay than the long window)
+        val off = fftSize - fastN
+        for (i in 0 until fastN) {
+            fastRe[i] = ring[(ringPos + off + i) % fftSize] * fastWindow[i]
+            fastIm[i] = 0f
+        }
+        fastFft.forward(fastRe, fastIm)
+        val fastNorm = 4f / fastN
+        for (k in fastMag.indices) fastMag[k] = sqrt(fastRe[k] * fastRe[k] + fastIm[k] * fastIm[k]) * fastNorm
+        detector.refractory = if (locked && clockPeriod > 0.0) maxOf(BeatDetector.MIN_REFRACTORY, REFRACTORY_BEATS * clockPeriod) else BeatDetector.MIN_REFRACTORY
+        val now = samples / sampleRate.toDouble()
+        var lowE = 0f
+        for (k in 1..lowTop) lowE += power[k]
+        if (detector.process(fastMag, lowE, now, levelDb < SILENCE_DB)) {
+            recentTriggers[recentPos] = now
+            recentPos = (recentPos + 1) % recentTriggers.size
+        }
+        updateAgreement()
+    }
+
+    /** Each beat of the clock, once it has passed: was there a trigger near it? (an average over the last beats). */
+    private fun updateAgreement() {
+        if (clockPeriod <= 0.0) { agreement = 0f; return }
+        if (epoch != agreeEpoch) {
+            agreeEpoch = epoch
+            agreeBeat = Long.MIN_VALUE
+            agreement = 0f
+        }
+        val now = samples / sampleRate.toDouble()
+        val due = anchorIndex + floor((now - AGREE_WINDOW - anchor) / clockPeriod).toLong()
+        if (agreeBeat == Long.MIN_VALUE) { agreeBeat = due; return }
+        while (agreeBeat < due) {
+            agreeBeat++
+            val at = anchor + (agreeBeat - anchorIndex) * clockPeriod
+            var hit = false
+            for (t in recentTriggers) if (abs(t - at) <= AGREE_WINDOW) hit = true
+            if (!silent) agreement += ((if (hit) 1f else 0f) - agreement) * AGREE_RATE
+        }
+        if (silent) agreement = 0f
     }
 
     /** Auto-gain reference: jumps up to the level, sinks slowly ([REF_RELEASE_DB] dB/s), not below [REF_FLOOR_DB]. */
@@ -490,10 +549,31 @@ class MusicAnalyzer(
         out.confidence = confidence
         out.periodicity = tempoStrength
         out.downbeat = downbeat
+        out.triggers = detector.triggers
+        out.lastTrigger = detector.lastTrigger
+        out.triggerStrength = detector.lastTriggerStrength
+        out.agreement = agreement
         bandsOut.copyInto(out.bands)
     }
 
+    /** Onset strength, threshold and strongest of the beat triggers' last hop (for plots and tests). */
+    val triggerStrength: Float get() = detector.strength
+    val triggerThreshold: Float get() = detector.threshold
+    val triggerBass: Float get() = detector.bassPart
+    val triggerFull: Float get() = detector.fullPart
+    val triggers: Long get() = detector.triggers
+    internal val beatDetector: BeatDetector get() = detector
+    val lastTrigger: Double get() = detector.lastTrigger
+
     companion object {
+        /** Samples of the short spectrum for the beat triggers. */
+        const val FAST_FFT = 512
+        /** With a tempo, triggers are at least this part of a beat apart. */
+        const val REFRACTORY_BEATS = 0.3
+        /** A trigger this close to a clock beat (s) agrees with it. */
+        const val AGREE_WINDOW = 0.07
+        /** Per beat, how fast [MusicState.agreement] follows. */
+        const val AGREE_RATE = 0.15f
         const val BANDS = 16
         const val SPECTRUM_LO_HZ = 45f
         const val SPECTRUM_HI_HZ = 14000f
@@ -581,6 +661,14 @@ class MusicState {
     var periodicity = 0f
     /** Beat n starts a bar if (n - downbeat) mod 4 == 0. */
     var downbeat = 0
+    /** Reactive beat triggers so far ([BeatDetector]): a new value = a beat heard just now. */
+    var triggers = 0L
+    /** Stream time the last trigger was detected, s. */
+    var lastTrigger = Double.NEGATIVE_INFINITY
+    /** The last trigger's strength relative to the recent strongest (0..1). */
+    var triggerStrength = 0f
+    /** How many of the last clock beats had a trigger near them (0..1, ~ the last 6 beats). */
+    var agreement = 0f
     val bands = FloatArray(MusicAnalyzer.BANDS)
 
     /** Stream time of beat [n]. */
@@ -599,6 +687,7 @@ class MusicState {
         anchor = o.anchor; anchorIndex = o.anchorIndex; epoch = o.epoch; confidence = o.confidence
         periodicity = o.periodicity
         downbeat = o.downbeat
+        triggers = o.triggers; lastTrigger = o.lastTrigger; triggerStrength = o.triggerStrength; agreement = o.agreement
         o.bands.copyInto(bands)
     }
 }

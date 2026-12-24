@@ -18,7 +18,8 @@ import kotlin.math.floor
  * - **Highs → sparkle** ([sparkle]): single LEDs flash white with the hi-hats, fading in 80 ms.
  * - **Palette per bar**: the palette steps on every 1, 2 or 4 bars.
  *
- * All of it fades with [ModInputs.live]; beats and tempo act only while the clock is locked.
+ * All of it fades with [ModInputs.live]; beats act while they come ([ModInputs.beating]), the
+ * tempo only while the beat clock is locked.
  * Allocates nothing per frame (except the modulated [EffectParams] copy).
  */
 internal class MusicLayer(n: Int) {
@@ -72,7 +73,8 @@ internal class MusicLayer(n: Int) {
         }
         val beat = Modulations.find(mods, ModSource.BEAT, ModTarget.TRIGGER)
         val mode = if (beat != null) effect.beatMode(p) else BeatMode.NONE
-        val driven = clock && live > 0.5f
+        // beats fire as they are heard: effects follow them while they come (no tempo needed)
+        val driven = inputs.beating && live > 0.5f && inputs.beatPeriod > 0.0
         effect.setBeatDriven(driven && mode == BeatMode.TRIGGER)
         // a new beat?
         val newBeat = seenBeats != Long.MIN_VALUE && inputs.beats != seenBeats

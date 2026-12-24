@@ -125,18 +125,24 @@ fun MusicSection(
             Reactions(kind, params, onParams)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Latency ${music.latencyMs} ms · sync test",
+                    "Advanced: beat sync" + if (music.latencyMs > 0) " · ${music.latencyMs} ms" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { settingsOpen = !settingsOpen }) { Text(if (settingsOpen) "Hide" else "Adjust") }
+                TextButton(onClick = { settingsOpen = !settingsOpen }) { Text(if (settingsOpen) "Hide" else "Show") }
             }
             if (settingsOpen) {
+                Text(
+                    "Beats fire the moment they are heard. Once the tempo is steady, beats the microphone misses are filled in from it; " +
+                        "Latency makes those come that much earlier (for a slow Wi-Fi or strip). 0 is right for most setups.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 LabeledSlider("Latency", music.latencyMs.toFloat(), { actions.latency((it / 5).roundToInt() * 5) }, 0f..300f, "${music.latencyMs} ms")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Sync test: the LEDs flash white on every beat. Move Latency until the flashes land on the kick (more = earlier).",
+                        "Beat test: the LEDs flash white on every beat.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -180,13 +186,14 @@ private fun MusicStatus(music: MusicUiState) {
             !music.listening -> "starts with the effect"
             music.silent -> "quiet: plays as set"
             music.locked -> "${music.bpm.roundToInt()} BPM"
+            music.beating -> "on the beat"
             else -> "listening for the beat…"
         }
         Text(
             (if (music.micActive) "Mic · " else if (music.listening) "Demo beat · " else "") + what,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (music.locked) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (music.locked) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (music.locked || music.beating) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (music.locked || music.beating) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (music.listening) {
             Box(Modifier.width(48.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {

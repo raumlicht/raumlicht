@@ -74,10 +74,12 @@ enum class MusicReaction(val label: String, val source: ModSource, val target: M
 class ModInputs(var level: Float = 0f, var bass: Float = 0f, var beat: Float = 0f) {
     var live = 0f
     var highs = 0f
-    /** The beat clock runs (a tempo was found): beats, tempo and phase are valid. */
+    /** The beat clock runs (a tempo was found): tempo, phase and bars are valid. */
     var locked = false
+    /** Beats are coming (one in the last seconds, or the clock runs): beat-driven effects follow them. */
+    var beating = false
     var bpm = 0f
-    /** Seconds per beat (0 without a tempo). */
+    /** Seconds per beat (the tempo's, else the last interval between beats; 0 before any). */
     var beatPeriod = 0.0
     /** Beats so far; it changes on each beat. */
     var beats = 0L
@@ -101,7 +103,7 @@ class ModInputs(var level: Float = 0f, var bass: Float = 0f, var beat: Float = 0
     }
 
     fun copyFrom(o: ModInputs) {
-        level = o.level; bass = o.bass; beat = o.beat; live = o.live; highs = o.highs; locked = o.locked
+        level = o.level; bass = o.bass; beat = o.beat; live = o.live; highs = o.highs; locked = o.locked; beating = o.beating
         bpm = o.bpm; beatPeriod = o.beatPeriod; beats = o.beats; bars = o.bars; beatInBar = o.beatInBar
         beatPhase = o.beatPhase
         o.bands.copyInto(bands)
