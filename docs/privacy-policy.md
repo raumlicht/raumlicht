@@ -1,7 +1,7 @@
 # Datenschutzerklärung für Raumlicht / Privacy policy for Raumlicht
 
-<!-- Before publishing: replace {{DEVELOPER_NAME}} and {{CONTACT_EMAIL}} (also in
-     privacy-policy.html), and set the date. Hosting: docs/play-release.md, "Privacy policy". -->
+<!-- Keep in sync with privacy-policy.html; update the date on changes. Hosting:
+     docs/play-release.md, "Privacy policy". -->
 
 Stand / Last updated: 2026-12-24
 
@@ -10,7 +10,7 @@ Stand / Last updated: 2026-12-24
 ## Deutsch
 
 Raumlicht (`de.soerface.raumlicht`) ist eine Android-App, mit der du LED-Streifen steuerst, auf
-denen WLED läuft. Verantwortlich: {{DEVELOPER_NAME}}, E-Mail: {{CONTACT_EMAIL}}.
+denen WLED läuft. Verantwortlich: Sören Wegener, E-Mail: support@soerface.de.
 
 **Kurz:** Raumlicht hat kein Konto, keine Werbung, keine Analyse- oder Tracking-Dienste und
 keinen eigenen Server. Wir erhalten keine Daten von dir. Die App spricht nur mit deinen
@@ -44,8 +44,9 @@ WLED-Geräten in deinem lokalen Netzwerk.
   wählst, z. B. im Handyspeicher oder in einem Cloud-Speicher deiner Wahl. Wohin die Datei geht,
   bestimmst du; für diesen Ort gelten die Bedingungen seines Anbieters.
 - **Android-Sicherung.** Wenn du die Sicherung von Android (z. B. Google-Sicherung) eingeschaltet
-  hast, kann Android die Daten der App wie bei anderen Apps in deinem Sicherungskonto sichern.
-  Das steuerst du in den Android-Einstellungen; wir erhalten diese Daten nicht.
+  hast, kann Android die Daten der App wie bei anderen Apps in deinem Sicherungskonto sichern
+  (ohne die Kalibrierungsfotos: die schließt die App davon aus, auch bei der Übertragung auf ein
+  neues Handy). Das steuerst du in den Android-Einstellungen; wir erhalten diese Daten nicht.
 
 ### Weitergabe
 
@@ -73,14 +74,14 @@ Die App richtet sich nicht an Kinder.
 ### Änderungen und Kontakt
 
 Ändert sich diese Erklärung, steht die neue Fassung unter derselben Adresse. Fragen:
-{{CONTACT_EMAIL}}.
+support@soerface.de.
 
 Raumlicht ist ein unabhängiges Projekt und steht in keiner Verbindung zum WLED-Projekt.
 
 ## English
 
 Raumlicht (`de.soerface.raumlicht`) is an Android app for controlling LED strips that run WLED.
-Responsible: {{DEVELOPER_NAME}}, email: {{CONTACT_EMAIL}}.
+Responsible: Sören Wegener, email: support@soerface.de.
 
 **In short:** Raumlicht has no account, no ads, no analytics or tracking services and no server of
 its own. We receive no data from you. The app only talks to your WLED devices on your local
@@ -112,7 +113,8 @@ network.
   photos) as one ZIP file wherever you choose in Android's file picker, e.g. phone storage or a
   cloud drive of your choice. You decide where the file goes; that place's provider's terms apply.
 - **Android backup.** If you have turned on Android's backup (e.g. Google backup), Android may back
-  up the app's data to your backup account like that of other apps. You control this in Android's
+  up the app's data to your backup account like that of other apps (without the calibration
+  photos: the app leaves them out, also when moving to a new phone). You control this in Android's
   settings; we do not receive this data.
 
 ### Sharing
@@ -139,6 +141,6 @@ The app is not directed at children.
 ### Changes and contact
 
 If this policy changes, the new version is published at the same address. Questions:
-{{CONTACT_EMAIL}}.
+support@soerface.de.
 
 Raumlicht is an independent project and is not affiliated with the WLED project.
