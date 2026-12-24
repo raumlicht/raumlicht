@@ -13,6 +13,8 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.dialog
+import de.soerface.raumlicht.ui.calibration.RecalibrateDialog
 import androidx.navigation.compose.rememberNavController
 import de.soerface.raumlicht.ui.calibration.CalibrationRoute
 import de.soerface.raumlicht.ui.calibration3d.Calibration3DRoute
@@ -40,13 +42,19 @@ object Routes {
     const val TEST = "test"
     const val CALIBRATE = "calibrate"
     /** The 3D calibration walk (continues the saved 3D map's views, if any). */
-    const val CALIBRATE_3D = "calibrate3d?redo={redo}"
+    const val CALIBRATE_3D = "calibrate3d?redo={redo}&fresh={fresh}"
+    /** "Recalibrate": choose 2D, 3D add views or 3D start over. */
+    const val RECALIBRATE = "recalibrate"
     /** The saved 3D map, read-only. */
     const val MAP_3D = "map3d"
 
     fun room(id: String) = "room/$id"
-    /** The 3D walk; [redo]: a device whose LEDs are located anew (its old detections dropped). */
-    fun calibrate3D(redo: String? = null) = if (redo == null) "calibrate3d" else "calibrate3d?redo=$redo"
+    /**
+     * The 3D walk; [redo]: a device whose LEDs are located anew (its old detections dropped);
+     * [fresh]: start over without the saved 3D map's views (it stays saved until the new one is).
+     */
+    fun calibrate3D(redo: String? = null, fresh: Boolean = false) =
+        "calibrate3d?fresh=$fresh" + (redo?.let { "&redo=$it" } ?: "")
     fun finder(roomId: String?) = if (roomId == null) "finder" else "finder?room=$roomId"
     fun identify(roomId: String?, finder: Boolean) = "identify?finder=$finder" + (roomId?.let { "&room=$it" } ?: "")
 }
@@ -83,6 +91,7 @@ fun RaumlichtNavHost() {
         Unit
     }
     val calibrate = { navController.navigate(Routes.CALIBRATE) }
+    val recalibrate = { navController.navigate(Routes.RECALIBRATE) }
     val calibrate3D = { navController.navigate(Routes.calibrate3D()) }
     val map3D = { navController.navigate(if (state.ledMap3D != null) Routes.MAP_3D else Routes.calibrate3D()) }
     val roomSetup = { state.session?.roomId?.let { navController.navigate(Routes.room(it)) }; Unit }
@@ -150,13 +159,14 @@ fun RaumlichtNavHost() {
                     viewModel = deviceViewModel,
                     onDisconnect = disconnect,
                     onBack = leave,
-                    onCalibrate = calibrate,
+                    onCalibrate = recalibrate,
                     onTests = { navController.navigate(Routes.TEST) },
                     onMap3D = map3D,
+                    onCalibrate3D = calibrate3D,
                     onRoom = roomSetup,
                 )
             } else {
-                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate, on3D = map3D, onRoom = roomSetup, backLabel = "Close")
+                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate, on3D = map3D, onRoom = roomSetup, backLabel = "Close", onRecalibrate = recalibrate, onCalibrate3D = calibrate3D)
             }
         }
         composable(Routes.TEST) {
@@ -166,16 +176,22 @@ fun RaumlichtNavHost() {
                 onCalibrate = calibrate,
                 backLabel = "Back",
                 on3D = map3D,
+                onRecalibrate = recalibrate,
+                onCalibrate3D = calibrate3D,
                 onRoom = roomSetup,
             )
         }
         composable(
             Routes.CALIBRATE_3D,
-            arguments = listOf(navArgument("redo") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            arguments = listOf(
+                navArgument("redo") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("fresh") { type = NavType.BoolType; defaultValue = false },
+            ),
         ) { entry ->
             Calibration3DRoute(
                 deviceViewModel = deviceViewModel,
                 redoDevice = entry.arguments?.getString("redo"),
+                fresh = entry.arguments?.getBoolean("fresh") ?: false,
                 onDone = { navController.popBackStack(Routes.DEVICE, inclusive = false) },
             )
         }
@@ -185,6 +201,15 @@ fun RaumlichtNavHost() {
                 onBack = { navController.popBackStack() },
                 onAddViews = calibrate3D,
                 onRedo = { navController.navigate(Routes.calibrate3D(it)) },
+            )
+        }
+        dialog(Routes.RECALIBRATE) {
+            RecalibrateDialog(
+                can2D = deviceViewModel.canCalibrate,
+                has3D = state.ledMap3D != null,
+                onDismiss = { navController.popBackStack() },
+                on2D = { navController.navigate(Routes.CALIBRATE) { popUpTo(Routes.RECALIBRATE) { inclusive = true } } },
+                on3D = { fresh -> navController.navigate(Routes.calibrate3D(fresh = fresh)) { popUpTo(Routes.RECALIBRATE) { inclusive = true } } },
             )
         }
         composable(Routes.CALIBRATE) {

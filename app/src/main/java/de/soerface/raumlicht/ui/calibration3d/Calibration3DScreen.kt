@@ -90,7 +90,7 @@ private val Panel = Color(0xFF1A1B1F)
 
 /** The 3D calibration: walk around and capture views, then check and save the 3D map. */
 @Composable
-fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, redoDevice: String? = null) {
+fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, redoDevice: String? = null, fresh: Boolean = false) {
     val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
     val session = deviceState.session
     if (session == null) {
@@ -108,7 +108,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
     val sim = if (session.demo) deviceViewModel.simulatedScene else null
     LaunchedEffect(output) {
         val out = output ?: return@LaunchedEffect
-        vm.setup(out, sim, deviceViewModel.loadSaved3D(redoDevice), deviceViewModel::linkMonitor, deviceViewModel::streamInfo, session.addressing.breaks.sorted())
+        vm.setup(out, sim, if (fresh) null else deviceViewModel.loadSaved3D(redoDevice), deviceViewModel::linkMonitor, deviceViewModel::streamInfo, session.addressing.breaks.sorted())
     }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val walk by vm.walkState.collectAsStateWithLifecycle()

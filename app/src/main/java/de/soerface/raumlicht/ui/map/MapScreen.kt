@@ -116,7 +116,7 @@ interface MapInput {
 }
 
 @Composable
-fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () -> Unit = onDisconnect, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}, onRoom: () -> Unit = {}) {
+fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () -> Unit = onDisconnect, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}, onRoom: () -> Unit = {}, onCalibrate3D: () -> Unit = onMap3D) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val paint by viewModel.paint.collectAsStateWithLifecycle()
     val geometry by viewModel.geometry.collectAsStateWithLifecycle()
@@ -248,6 +248,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
         onTests = onTests,
         onDisconnect = onDisconnect,
         onMap3D = onMap3D,
+        onCalibrate3D = onCalibrate3D,
         onRoom = onRoom,
         onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
         canCalibrate = viewModel.canCalibrate,
@@ -303,6 +304,8 @@ fun MapScreen(
     onTests: () -> Unit,
     onDisconnect: () -> Unit,
     onMap3D: () -> Unit = {},
+    /** The 3D calibration walk (continues the saved 3D map's views). */
+    onCalibrate3D: () -> Unit = onMap3D,
     onRoom: () -> Unit = {},
     /** Whole room (null) or one strip of it. */
     onView: (String?) -> Unit = {},
@@ -402,10 +405,8 @@ fun MapScreen(
                             DropdownMenuItem(text = { Text("Strips & room") }, onClick = { menu = false; onRoom() })
                             DropdownMenuItem(text = { Text("Device & tests") }, onClick = { menu = false; onTests() })
                             if (canCalibrate) DropdownMenuItem(text = { Text("Recalibrate") }, onClick = { menu = false; onCalibrate() })
-                            if (canCalibrate || state.ledMap3D != null) DropdownMenuItem(
-                                text = { Text(if (state.ledMap3D != null) "3D map" else "3D map (calibrate)") },
-                                onClick = { menu = false; onMap3D() },
-                            )
+                            if (state.ledMap3D != null) DropdownMenuItem(text = { Text("3D map") }, onClick = { menu = false; onMap3D() })
+                            if (canCalibrate || state.ledMap3D != null) DropdownMenuItem(text = { Text("3D calibration") }, onClick = { menu = false; onCalibrate3D() })
                             DropdownMenuItem(text = { Text("Close room") }, onClick = { menu = false; onDisconnect() })
                         }
                     }

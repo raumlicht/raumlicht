@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +56,10 @@ fun TestRoute(
     onCalibrate: () -> Unit,
     backLabel: String = "Close",
     on3D: (() -> Unit)? = null,
+    /** "Recalibrate" (a map exists): the choice of 2D or 3D; default: the 2D calibration. */
+    onRecalibrate: () -> Unit = onCalibrate,
+    /** The 3D calibration walk; default: [on3D]. */
+    onCalibrate3D: (() -> Unit)? = on3D,
     onRoom: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -69,6 +74,8 @@ fun TestRoute(
         onCalibrate = onCalibrate,
         backLabel = backLabel,
         on3D = on3D,
+        onRecalibrate = onRecalibrate,
+        onCalibrate3D = onCalibrate3D,
         onRoom = onRoom,
         onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
         onBlink = viewModel::blink,
@@ -87,6 +94,10 @@ fun TestScreen(
     onCalibrate: () -> Unit,
     backLabel: String = "Close",
     on3D: (() -> Unit)? = null,
+    /** "Recalibrate" (a map exists): the choice of 2D or 3D; default: the 2D calibration. */
+    onRecalibrate: () -> Unit = onCalibrate,
+    /** The 3D calibration walk; default: [on3D]. */
+    onCalibrate3D: (() -> Unit)? = on3D,
     onRoom: (() -> Unit)? = null,
     onView: (String?) -> Unit = {},
     onBlink: (String) -> Unit = {},
@@ -134,9 +145,10 @@ fun TestScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canCalibrate) OutlinedButton(onClick = onCalibrate) { Text("Recalibrate") }
-                    on3D?.let { OutlinedButton(onClick = it) { Text(if (state.ledMap3D != null) "3D map" else "3D calibration") } }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canCalibrate) OutlinedButton(onClick = onRecalibrate) { Text("Recalibrate") }
+                    if (state.ledMap3D != null) on3D?.let { OutlinedButton(onClick = it) { Text("3D map") } }
+                    onCalibrate3D?.let { OutlinedButton(onClick = it) { Text("3D calibration") } }
                 }
             } else if (!canCalibrate) {
                 Text(
@@ -156,7 +168,7 @@ fun TestScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onCalibrate) { Text("Calibrate") }
-                            on3D?.let { OutlinedButton(onClick = it) { Text(if (state.ledMap3D != null) "3D map" else "3D calibration") } }
+                            onCalibrate3D?.let { OutlinedButton(onClick = it) { Text("3D calibration") } }
                         }
                     }
                 }

@@ -310,7 +310,7 @@ private fun RoomCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (opening) CircularProgressIndicator(Modifier.size(24.dp).padding(end = 8.dp))
+            if (opening) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(24.dp)) // padding first: a square spinner turns around its centre
             Box {
                 TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 22.sp) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
