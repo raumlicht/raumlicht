@@ -38,7 +38,17 @@ data class RefineConfig(
     val maxShiftPx: Int = 64,
     /** Attempts if the anchors show that the phone moved too much. */
     val attempts: Int = 2,
-)
+    /**
+     * Only these LEDs may be looked for (the 3D walk: those that still need work, not those
+     * already located from other views); null: every missed one.
+     */
+    val only: Set<Int>? = null,
+    /** Of [only], these come first (the 3D walk: LEDs not seen in any view yet), then the shortest gaps. */
+    val preferred: Set<Int> = emptySet(),
+) {
+    /** Frames of one refine sequence at most ([maxLeds] LEDs): all on, all off, the code bits. */
+    val maxFrames: Int get() = 2 + CalibrationPatterns.bitsFor(maxLeds + 1)
+}
 
 /**
  * Which missed LEDs to look for again, and which found LEDs serve as anchors.
@@ -79,7 +89,15 @@ class RefinePlan(val leds: IntArray, val anchors: IntArray) {
                 if (after.isNotEmpty()) groups += (config.maxGap + after.size) to after
             }
             val chosen = ArrayList<Int>()
-            for ((_, g) in groups.sortedBy { it.first }) if (chosen.size + g.size <= config.maxLeds) chosen += g
+            val only = config.only
+            if (only == null) {
+                for ((_, g) in groups.sortedBy { it.first }) if (chosen.size + g.size <= config.maxLeds) chosen += g
+            } else {
+                // the 3D walk: single LEDs that still need work, the preferred first, then by gap
+                chosen += groups.flatMap { (pri, g) -> g.filter { it in only }.map { it to pri } }
+                    .sortedWith(compareBy({ if (it.first in config.preferred) 0 else 1 }, { it.second }, { it.first }))
+                    .take(config.maxLeds).map { it.first }
+            }
             if (chosen.isEmpty()) return null
             chosen.sort()
             val anchors = anchors(leds, found, chosen, spacingPx, config) ?: return null

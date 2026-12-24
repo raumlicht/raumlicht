@@ -532,6 +532,25 @@ found 91.7 % -> 97.3 % of the LEDs each view can see, none wrong, 14 -> 20.5 fra
 (it looks for 9-21 LEDs per view, most of them hidden behind the tree, and finds 2-6). In the
 whole walk (`WalkSessionTest.walkWithTheSecondLookForMissedLeds`) every view still links.
 
+**Only once most LEDs are located** (issue #6, tester: "the target count increases 14 -> 21
+while capturing, way too slowly"): running it on every view made every view 14 + 7 frames, and
+the extra frames were only discovered after the capture had seemingly finished. Now
+(`WalkSession.refinePlanFor`, `WalkConfig.refineAfterLocated`, `refineMaxLeds`):
+
+- Views stay short (14 frames) until at least 70 % of the LEDs are LOCATED (green). Early on,
+  the next views find the missing LEDs anyway.
+- From then on the second look only considers LEDs this view missed that still need work
+  (`RefineConfig.only`; LEDs already located from other views are left out): those not seen in
+  any view first (`RefineConfig.preferred`), then the ones seen in one view, each group by gap
+  length, at most 15 LEDs (2 + 4 = 6 frames).
+- Whether it runs is decided before the capture, so its frames are part of the count shown from
+  the start ("Capturing 3/20"); a shorter sequence (or none, nothing to look for) just ends
+  early, only a re-take adds frames. Details say "Refine missing LEDs: not yet (n of N located,
+  it starts at 70 %)" before.
+
+In the demo walk around the tree (`WalkSessionTest.walkWithTheSecondLookForMissedLeds`) views
+1-6 take 14 frames, from view 7 (114 of 150 located) 20 are announced and the count never grows.
+
 ## Several strips (rooms)
 
 A room's strips are one reconstruction over the room-global LED index (the devices one after

@@ -3,6 +3,7 @@ package de.soerface.raumlicht.calibration3d
 import de.soerface.raumlicht.calibration.CalibrationConfig
 import de.soerface.raumlicht.calibration.CalibrationResult
 import de.soerface.raumlicht.calibration.CalibrationRunner
+import de.soerface.raumlicht.calibration.RefineConfig
 import de.soerface.raumlicht.calibration.RefineOutcome
 import de.soerface.raumlicht.calibration.CaptureAbort
 import de.soerface.raumlicht.wled.StripLinkMonitor
@@ -104,6 +105,18 @@ data class WalkConfig(
     val tickMillis: Long = 50,
     /** Gravity is averaged from this long before the capture until its end. */
     val gravityLeadMillis: Long = 500,
+    /**
+     * Experimental refine step ([CalibrationConfig.refineMissing]) in the walk: only once this
+     * fraction of the LEDs is located (green); before, views stay short and the next views find
+     * the missing LEDs anyway (issue #6: every view took 14 + 7 frames).
+     */
+    val refineAfterLocated: Float = 0.7f,
+    /**
+     * The walk's refine step looks for at most this many LEDs of those this view missed that
+     * still need work (not seen yet first, then seen in one view): 2 + 4 = 6 frames, announced
+     * with the capture's frame count before it starts.
+     */
+    val refineMaxLeds: Int = 15,
 )
 
 enum class WalkPhase {
@@ -213,6 +226,32 @@ class WalkSession(
 
     /** Experimental: after each view's capture, look again for the LEDs it missed ([CalibrationConfig.refineMissing]). */
     @Volatile var refineMissing: Boolean = false
+
+    /**
+     * The refine step for the next capture ([WalkConfig.refineAfterLocated]): null if it does
+     * not run (switched off, or too few LEDs located yet), else its config, restricted to the
+     * LEDs that still need work.
+     */
+    internal fun refinePlanFor(s: WalkState): RefineConfig? {
+        if (!refineMissing) return null
+        val st = s.statuses ?: return null
+        val located = st.count { it == LedStatus.LOCATED }
+        if (located < config.refineAfterLocated * ledCount) return null
+        val only = st.indices.filter { st[it].needsWork }.toSet()
+        if (only.isEmpty()) return null
+        return config.decoder.refine.copy(
+            maxLeds = config.refineMaxLeds,
+            only = only,
+            preferred = only.filter { st[it] == LedStatus.UNSEEN }.toSet(),
+        )
+    }
+
+    /** Why the refine step does not run in the next capture (for the details), null if it does or is off. */
+    private fun refineSkipped(s: WalkState): String? {
+        if (!refineMissing) return null
+        val located = s.statuses?.count { it == LedStatus.LOCATED } ?: 0
+        return "Refine missing LEDs: not yet ($located of $ledCount located, it starts at %.0f %%)".format(100 * config.refineAfterLocated)
+    }
 
     private val _preview = MutableStateFlow<CameraFrame?>(null)
     /** The latest live frame (the demo mode shows it as the preview). */
@@ -531,6 +570,10 @@ class WalkSession(
         // a new attempt at this spot: the auto-capture waits for the phone to move (also if it fails)
         movedSinceCapture = false
         stopStatusStream()
+        // decided before the capture, so its frames are part of the announced count from the start
+        val refineConfig = refinePlanFor(_state.value)
+        val refineFrames = refineConfig?.maxFrames ?: 0
+        val refineNote = if (refineConfig == null) refineSkipped(_state.value) else null
         var attempt = 0
         while (true) {
             var linkJob: Job? = null
@@ -544,9 +587,13 @@ class WalkSession(
             try {
             val orientation = sensors.orientation()
             val start = clock()
-            val runner = CalibrationRunner(output, camera, config.decoder.copy(colorPatterns = colorPatterns, refineMissing = refineMissing, stripBreaks = stripBreaks, waitForSlowestDevice = stripBreaks.isNotEmpty()), clock, sensors.motion.takeIf { it.available }, config.motion, link)
+            val decoderConfig = config.decoder.copy(
+                colorPatterns = colorPatterns, refineMissing = refineConfig != null, refine = refineConfig ?: config.decoder.refine,
+                stripBreaks = stripBreaks, waitForSlowestDevice = stripBreaks.isNotEmpty(),
+            )
+            val runner = CalibrationRunner(output, camera, decoderConfig, clock, sensors.motion.takeIf { it.available }, config.motion, link)
             runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
-            _state.update { it.copy(captureTotal = runner.totalFrames) }
+            _state.update { it.copy(captureTotal = runner.totalFrames + refineFrames) }
             linkJob = link?.let { l -> scope.launch { l.run() } }
             val outcome = try {
                 output.show(runner.patterns.frame(runner.patterns.steps.first()))
@@ -554,7 +601,7 @@ class WalkSession(
                 camera.lock()
                 delay(300)
                 withContext(work) {
-                    runner.capture { p -> _state.update { it.copy(captureFrame = p.frame, captureTotal = p.total, holdStill = p.holdStill, stripLost = p.stripLost) } }
+                    runner.capture { p -> _state.update { it.copy(captureFrame = p.frame, captureTotal = p.total + refineFrames, holdStill = p.holdStill, stripLost = p.stripLost) } }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -563,14 +610,19 @@ class WalkSession(
                 finishCapture(error = e.message ?: e.toString(), details = details(runner, null, null))
                 return
             }
-            if (outcome is CaptureOutcome.Completed && refineMissing) {
+            if (outcome is CaptureOutcome.Completed && refineConfig != null) {
                 // decode now, while the phone still points here, and look again for the LEDs
                 // this view missed; the status stream stays off
                 val decoded = withContext(work) { runner.decode(outcome, System.currentTimeMillis()) }
                 val base = runner.totalFrames
                 val refine = if (!decoded.success) null else try {
                     withContext(work) {
-                        runner.refineMissing(outcome, decoded) { f, t -> _state.update { it.copy(captureFrame = base + f, captureTotal = base + t) } }
+                        // the announced total stays (a shorter sequence just ends early; only a re-take adds)
+                        var taken = 0
+                        runner.refineMissing(outcome, decoded) { _, _ ->
+                            taken++
+                            _state.update { it.copy(captureFrame = base + taken, captureTotal = maxOf(it.captureTotal, base + taken)) }
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -594,7 +646,7 @@ class WalkSession(
                     finishCapture(error = outcome.message, details = details(runner, null, null))
                     return
                 }
-                is CaptureOutcome.Completed -> analyse(runner, outcome, orientation, start, clock())
+                is CaptureOutcome.Completed -> analyse(runner, outcome, orientation, start, clock(), refineNote = refineNote)
             }
             return
             } catch (e: CancellationException) {
@@ -628,6 +680,8 @@ class WalkSession(
         /** Already decoded (and refined), else decoded here. */
         decoded: CalibrationResult? = null,
         refine: RefineOutcome? = null,
+        /** Why the refine step did not run, for the details. */
+        refineNote: String? = null,
     ) {
         _state.update { it.copy(phase = WalkPhase.ANALYSING, holdStill = false, stripLost = false) }
         onAnalysing?.invoke()
@@ -638,7 +692,7 @@ class WalkSession(
             val t0 = System.nanoTime()
             val result = decoded ?: withContext(work) { runner.decode(outcome, System.currentTimeMillis()) }
             val decodeMs = (System.nanoTime() - t0) / 1_000_000
-            val refineLine = refine?.let { "\n" + it.summary() } ?: ""
+            val refineLine = (refine?.summary() ?: refineNote)?.let { "\n" + it } ?: ""
             if (!result.success) {
                 finishCapture(
                     error = if (result.stats.found == 0) "No LEDs found in this view. Point the phone at the strip and try again."

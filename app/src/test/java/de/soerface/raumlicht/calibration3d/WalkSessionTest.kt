@@ -112,21 +112,49 @@ class WalkSessionTest {
         s.stop()
     }
 
-    /** Experimental: every view looks again for the LEDs it missed before it is analysed; the walk works as before. */
+    /**
+     * Experimental "second look" in the walk (issue #6): views stay short until 70 % of the LEDs
+     * are located; then each view looks again for the LEDs it missed that still need work, and
+     * the capture's frame count is announced in full before it starts (it never grows).
+     */
     @Test
     fun walkWithTheSecondLookForMissedLeds() = runTest {
         val r = rig()
         val s = r.session
         s.refineMissing = true
         s.start()
-        for ((k, az) in listOf(0.0, 40.0, 80.0).withIndex()) {
+        var refined = 0
+        for ((k, az) in listOf(0.0, 40.0, 80.0, 120.0, 160.0, 200.0, 240.0, 280.0, 320.0).withIndex()) {
+            val before = s.state.value
+            val located = before.statuses?.count { it == LedStatus.LOCATED } ?: 0
+            val refineDue = located >= 0.7 * 150
             r.walk.walkTo(az)
-            val captured = advanceUntil(40_000) { s.state.value.viewCount == k + 1 && s.state.value.phase == WalkPhase.WALK }
+            var announced = -1
+            var maxTotal = 0
+            val captured = advanceUntil(40_000) {
+                val st = s.state.value
+                if (st.phase == WalkPhase.CAPTURING && st.captureTotal > 0) {
+                    if (announced < 0) announced = st.captureTotal
+                    maxTotal = maxOf(maxTotal, st.captureTotal)
+                }
+                st.viewCount == k + 1 && st.phase == WalkPhase.WALK
+            }
             val st = s.state.value
+            println("view ${k + 1}: located before $located, announced $announced, max $maxTotal, ${st.details!!.lines().first { it.startsWith("Refine") }}")
             assertTrue("no capture at $az°: ${st.error}", captured)
             assertNull(st.error)
-            assertTrue(st.details, st.details!!.contains("Refine missing LEDs"))
+            assertEquals("the frame count grew during the capture", announced, maxTotal)
+            if (refineDue) {
+                refined++
+                assertEquals(14 + 6, announced)
+                assertTrue(st.details, !st.details!!.contains("Refine missing LEDs: not yet"))
+            } else {
+                assertEquals(14, announced)
+                assertTrue(st.details, st.details!!.contains("Refine missing LEDs: not yet"))
+            }
+            if (st.complete) break
         }
+        assertTrue("never reached 70 %", refined > 0)
         assertTrue(s.state.value.views.all { it.linked })
         s.stop()
     }

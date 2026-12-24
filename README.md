@@ -287,8 +287,10 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   its nearest found neighbours by index (the strip prior of the decoder) and does not sit on a
   found LED; the rest are interpolated again. The Check step says "Experimental second look: k
   of the n missed LEDs found", the Details "Refine missing LEDs: looked for n, found k, …".
-  In the 3D walk it runs per view, before the view is analysed (the status animation stays off
-  until then). The colour patterns are not used for the second look: the LEDs it is for are the
+  In the 3D walk it runs only once at least 70 % of the LEDs are located, and then only for
+  missed LEDs that still need work (not seen yet first, at most 15: 6 frames), announced with
+  the capture's frame count before it starts; it runs before the view is analysed (the status
+  animation stays off until then). See `docs/3d-mapping.md`. The colour patterns are not used for the second look: the LEDs it is for are the
   dimmest, where chroma noise hurts most. The simulation has partly hidden LEDs for it
   (`VirtualCameraConfig.dimmed`: 8-30 % of their light), and strong red / blue room light
   (`ColorCameraConfig.RED_LIGHT`, `BLUE_LIGHT`).

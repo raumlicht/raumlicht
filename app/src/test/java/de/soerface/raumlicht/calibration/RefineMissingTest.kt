@@ -49,6 +49,19 @@ class RefineMissingTest {
         assertEquals(listOf(20), other.leds.toList())
     }
 
+    /** The 3D walk: only LEDs that still need work, those not seen in any view first, capped. */
+    @Test
+    fun planRestrictedToLedsThatNeedWork() {
+        val missed = (0..2).toSet() + setOf(10, 11) + (40..59).toSet() + (95..99).toSet()
+        // 10, 11 are located from other views; 97 has never been seen; 0, 1, 2, 98 were seen once
+        val config = RefineConfig(maxLeds = 3, only = setOf(0, 1, 2, 97, 98), preferred = setOf(97))
+        val plan = RefinePlan.of(leds(100, missed), 10f, emptyList(), config)!!
+        // 97 first, then the (shorter) end gap before the first found LED: 0..2 (3 LEDs) beats 95..98 (4)
+        assertEquals(listOf(0, 1, 97), plan.leds.toList())
+        assertEquals(2 + 4, config.copy(maxLeds = 15).maxFrames)
+        assertNull(RefinePlan.of(leds(100, missed), 10f, emptyList(), config.copy(only = setOf(50, 70))))
+    }
+
     @Test
     fun patternsLightOnlyTheMissedLedsAndDimAnchors() {
         val plan = RefinePlan(intArrayOf(5, 6, 30), intArrayOf(15, 60))
