@@ -137,6 +137,10 @@ class CalibrationRunner(
     /** Frames of the current sequence (it may grow once the brightness of the LEDs is known). */
     val totalFrames: Int get() = steps.size
 
+    /** Slowest time from showing a pattern to the camera frame that showed it, in the last [capture]. */
+    var maxLatencyNanos = 0L
+        private set
+
     /** Where the time went (diagnostics), filled by [capture]. */
     val timings = CaptureTimings(motionConfig.retakeSpeed, motionConfig.maxRollDegrees)
 
@@ -154,6 +158,7 @@ class CalibrationRunner(
     suspend fun capture(onProgress: (CaptureProgress) -> Unit = {}): CaptureOutcome {
         patterns = CalibrationPatterns(output.ledCount, config)
         steps = patterns.steps
+        maxLatencyNanos = 0L
         var accepted = arrayOfNulls<Accepted>(steps.size)
         var reference: GrayImage? = null
         var referenceTime = 0L
@@ -442,16 +447,22 @@ class CalibrationRunner(
                     if (step == PatternStep.AllOff) ledMask = reference?.let { LedMask.of(it, image2) }
                     previous = raw
                     previousColor = frame.color
-                    if (step is PatternStep.ColorCode && step.frame == patterns.colorFrames - 1 && !patterns.grayFallback) {
-                        // can the camera tell the colours apart? if not, add the grayscale bit frames
+                    val lastColorCode = step is PatternStep.ColorCode && step.frame == patterns.colorFrames - 1 && patterns.repairChannel < 0
+                    val lastRepair = step is PatternStep.ColorRepair && step.frame == patterns.repairFrames - 1
+                    if ((lastColorCode || lastRepair) && !patterns.grayFallback) {
+                        // Can the camera tell the colours apart? If one channel is the trouble
+                        // (coloured room light, a clipping or noisy channel), show its bits again in
+                        // the other two (a few frames); else, or if that did not help either, add
+                        // the grayscale bit frames.
                         val info = colorQuality(accepted, steps)
-                        timings.noteColor(info?.undecidedFraction, info?.margins)
+                        timings.noteColor(info?.undecidedFraction, info?.margins, info?.undecidedWithout)
                         if (info == null || info.undecidedFraction > config.colorFallbackFraction) {
-                            patterns = patterns.with(grayFallback = true)
+                            val repair = if (lastColorCode && config.colorRepair && info != null) info.repairChannel(config.colorRepairMaxUndecided) else -1
+                            patterns = if (repair >= 0) patterns.with(repairChannel = repair) else patterns.with(grayFallback = true)
                             steps = patterns.steps
                             accepted = accepted.copyOf(steps.size)
                             timings.sequenceFrames = steps.size
-                            timings.colorFallback = true
+                            if (repair >= 0) timings.colorRepair = repair else timings.colorFallback = true
                             preShown = null
                         }
                     }
@@ -460,6 +471,7 @@ class CalibrationRunner(
                     if (!changed && k > 0) timings.unchangedFrames++
                     unchangedRun = if (!changed && k > 0) unchangedRun + 1 else 0
                     if (changed && k > 0) maxLatency = max(maxLatency, frame.timestampNanos - shownAt)
+                    maxLatencyNanos = maxLatency
                     gyroSpeed?.let { timings.addGyroSpeed(it) }
                     timings.addStep(
                         waitMs = ms(shownAt, gotFrame),
@@ -513,7 +525,7 @@ class CalibrationRunner(
     ): Boolean {
         val tol = CHANGE_TOLERANCE_PX
         // colour patterns: a change of colour at the same brightness shows in the channels
-        if (mask != null && previousColor != null && color != null && (step is PatternStep.Primary || step is PatternStep.ColorCode)) {
+        if (mask != null && previousColor != null && color != null && step.isColor) {
             return (mask.colorDifference(previousColor, color, shift, roll, tol) ?: 1f) >= CHANGED
         }
         return when {
@@ -543,7 +555,7 @@ class CalibrationRunner(
         mask: LedMask?, shift: Shift, roll: Float,
         colorA: ColorImage? = null, colorB: ColorImage? = null, previousColor: ColorImage? = null,
     ): Boolean {
-        if (mask != null && colorA != null && colorB != null && (step is PatternStep.Primary || step is PatternStep.ColorCode)) {
+        if (mask != null && colorA != null && colorB != null && step.isColor) {
             val next = mask.colorDifference(colorA, colorB, shift, roll, 1) ?: return true
             // colour frames: a frame exposed partly before the switch is unmixed into wrong
             // channels; it differs from the next one by a fair part of its own change
@@ -887,6 +899,13 @@ class CalibrationRunner(
         }
     }
 
+    /**
+     * Experimental: looks again for the LEDs [result] (decoded from [outcome]) missed, with a short
+     * sequence of their own ([RefineMissing]); the camera must still point where it did.
+     */
+    suspend fun refineMissing(outcome: CaptureOutcome.Completed, result: CalibrationResult, onProgress: (frame: Int, total: Int) -> Unit = { _, _ -> }): RefineOutcome =
+        RefineMissing(output, source, config, clock, motion, motionConfig).run(outcome, result, patterns.level, maxLatencyNanos, onProgress)
+
     fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0, hints: Map<PatternStep, Shift>? = null): CalibrationResult =
         CalibrationDecoder(output.ledCount, config).decode(captures, createdAtMillis, hints)
 
@@ -905,7 +924,7 @@ class CalibrationRunner(
         val colors = HashMap<PatternStep, ColorImage>()
         for ((i, st) in steps.withIndex()) {
             val a = accepted.getOrNull(i) ?: continue
-            if (st != PatternStep.AllOn && st != PatternStep.AllOff && st !is PatternStep.Primary && st !is PatternStep.ColorCode) continue
+            if (st != PatternStep.AllOn && st != PatternStep.AllOff && !st.isColor) continue
             val c = a.color ?: return null
             val s = a.shift?.takeIf { it.score >= config.minRegistrationScore && it.magnitude > 0.05f }
             gray[st] = if (s == null) a.image else a.image.shifted(s.dx, s.dy)

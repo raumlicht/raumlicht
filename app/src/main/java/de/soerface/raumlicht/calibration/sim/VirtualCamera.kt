@@ -43,6 +43,8 @@ data class VirtualCameraConfig(
     val flicker: Set<Int> = emptySet(),
     /** LED indices hidden from the camera (e.g. behind furniture). */
     val occluded: Set<Int> = emptySet(),
+    /** Partly hidden LEDs (behind a cable, a leaf, at a grazing angle): index to the fraction of their light that reaches the camera. */
+    val dimmed: Map<Int, Float> = emptyMap(),
     /** Std deviation of the random per-frame camera shift (hand shake), in pixels. */
     val jitterPx: Float = 0f,
     val seed: Long = 1,
@@ -80,6 +82,10 @@ data class ColorCameraConfig(
         val WARM = ColorCameraConfig(ambientTint = listOf(1.35f, 1f, 0.55f))
         /** Strongly coloured surroundings. */
         val COLOURED = ColorCameraConfig(backgroundHue = 0.6f)
+        /** A strongly red room light (an LED lamp set to red): the red channel is bright and clips. */
+        val RED_LIGHT = ColorCameraConfig(ambientTint = listOf(2.6f, 0.6f, 0.3f))
+        /** A strongly blue room light. */
+        val BLUE_LIGHT = ColorCameraConfig(ambientTint = listOf(0.3f, 0.7f, 2.8f))
     }
 }
 
@@ -249,7 +255,7 @@ class VirtualCamera(
                 (0.299f * (rgb shr 16 and 0xFF) + 0.587f * (rgb shr 8 and 0xFF) + 0.114f * (rgb and 0xFF)) / 255f
             }
             if (luma <= 0f) continue
-            val peak = weight * luma * c.ledBrightness * (ledGains?.getOrNull(i) ?: 1f) * (flicker?.get(i) ?: 1f)
+            val peak = weight * luma * c.ledBrightness * (ledGains?.getOrNull(i) ?: 1f) * (flicker?.get(i) ?: 1f) * (c.dimmed[i] ?: 1f)
             val (px0, py0) = positions[i]
             val px = cr * (px0 - cx0) - sr * (py0 - cy0) + cx0 + pose.dx
             val py = sr * (px0 - cx0) + cr * (py0 - cy0) + cy0 + pose.dy

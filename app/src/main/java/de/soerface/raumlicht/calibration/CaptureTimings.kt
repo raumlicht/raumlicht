@@ -68,6 +68,9 @@ class CaptureTimings(
     @Volatile var colorUndecided: Float? = null
     @Volatile var colorMargins: FloatArray? = null
     @Volatile var colorFallback = false
+    /** Colour patterns, two-channel stage: the channel whose bits were shown again in the other two, -1 none. */
+    @Volatile var colorRepair = -1
+    @Volatile var colorUndecidedWithout: FloatArray? = null
 
     @Volatile private var colorDecoding: String? = null
 
@@ -80,9 +83,10 @@ class CaptureTimings(
         }
     }
 
-    fun noteColor(undecided: Float?, margins: FloatArray?) {
+    fun noteColor(undecided: Float?, margins: FloatArray?, without: FloatArray? = null) {
         colorUndecided = undecided
         colorMargins = margins
+        colorUndecidedWithout = without
     }
 
     /** All-on measured at LED [level]: [saturation] = fraction of clipped LED pixels. */
@@ -149,10 +153,15 @@ class CaptureTimings(
             appendLine(line("retake", retake))
             appendLine(line("process", process))
             if (sequenceFrames > 0) appendLine("Sequence: $sequenceFrames frames" + if (brightness.isEmpty()) "" else " (${brightness.joinToString(" -> ")})")
-            if (colorUndecided != null || colorFallback) {
+            if (colorUndecided != null || colorFallback || colorRepair >= 0) {
                 val m = colorMargins?.let { ms -> " margins R/G/B " + ms.joinToString("/") { "%.2f".format(it) } } ?: ""
                 val u = colorUndecided?.let { "%.0f %% of LED pixels with an undecided channel".format(100 * it) } ?: "no colour frames"
-                appendLine("Colour patterns: $u$m" + if (colorFallback) " -> grayscale bit frames added" else "")
+                val wo = colorUndecidedWithout?.let { w -> ", without R/G/B " + w.joinToString("/") { "%.0f %%".format(100 * it) } } ?: ""
+                val then = buildString {
+                    if (colorRepair >= 0) append(" -> ${CalibrationDecoder.CHANNEL_NAMES[colorRepair]} bits repeated in the other channels")
+                    if (colorFallback) append(" -> grayscale bit frames added")
+                }
+                appendLine("Colour patterns: $u$m$wo$then")
             }
             colorDecoding?.let { appendLine(it) }
             appendLine("Retakes $retakes (gyro $retakesByGyro, image $retakesByImage), stale timeouts $staleTimeouts, unchanged $unchangedFrames, partial frames $partialFrames")

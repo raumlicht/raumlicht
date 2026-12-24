@@ -87,6 +87,25 @@ data class CalibrationConfig(
      */
     val colorFallbackFraction: Float = 0.25f,
     /**
+     * Colour patterns, two-channel stage: if one colour channel is what leaves the pixels
+     * undecided, show its bits again in the other two channels ([PatternStep.ColorRepair], 1-2
+     * frames) before falling back to the grayscale bit frames (8).
+     */
+    val colorRepair: Boolean = true,
+    /**
+     * The two-channel stage is taken if, without the worst channel, at most this fraction of the
+     * LED core pixels stays undecided (stricter than [colorFallbackFraction]: the repeated bits
+     * add to the other channels' load; if it still fails, the grayscale frames follow anyway).
+     */
+    val colorRepairMaxUndecided: Float = 0.15f,
+    /**
+     * Experimental: after the capture, look again for the LEDs it missed ([RefineMissing]): only
+     * they blink, in a short code of their own, while the found ones stay dark except a few
+     * dim anchor LEDs that show whether the camera moved.
+     */
+    val refineMissing: Boolean = false,
+    val refine: RefineConfig = RefineConfig(),
+    /**
      * Several strips in one capture (a room): the LED indices where a new strip begins. LEDs
      * across such a boundary are not neighbours, so the strip prior (outliers, interpolation,
      * spacing) works per strip.
@@ -130,6 +149,10 @@ data class CalibrationStats(
      * (10th percentile; 1 = clean, below [CalibrationConfig.minMargin] = undecided).
      */
     val colorMargins: List<Float>? = null,
+    /** Refine missing LEDs ([RefineMissing]): how many missed LEDs were looked for again, null if not run. */
+    val refineTried: Int? = null,
+    /** Refine missing LEDs: how many of them were found. */
+    val recovered: Int = 0,
 )
 
 /** Pixel position of one LED in the reference frame, before normalization. */
@@ -244,6 +267,9 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         // colour patterns, unless the capture fell back to the grayscale bit frames
         val grayBits = (0 until patterns.bits).all { PatternStep.Bit(it, false) in captures }
         colorCapture = if (grayBits || colors == null) null else colors
+        // the two-channel stage: one channel's bits shown again in the other two
+        val repair = captures.keys.filterIsInstance<PatternStep.ColorRepair>().firstOrNull()?.channel ?: -1
+        colorPatterns = if (repair >= 0) patterns.with(repairChannel = repair) else patterns
         colorFallback = grayBits && captures.keys.any { it is PatternStep.ColorCode }
         colorInfo = null
         // the capture may have added inverse and sparse frames (bright LEDs, see CalibrationRunner)
@@ -361,6 +387,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
             refined = located?.refined ?: 0,
             saturation = located?.saturation ?: 0f,
             colorMode = when {
+                colorCapture != null && colorPatterns.repairChannel >= 0 -> "colour, ${CHANNEL_NAMES[colorPatterns.repairChannel]} bits repeated in the other two channels"
                 colorCapture != null -> "colour"
                 colorFallback -> "grayscale fallback"
                 else -> null
@@ -392,6 +419,8 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
     private var colorCapture: Map<PatternStep, ColorImage>? = null
     /** Colour patterns that fell back to the grayscale bit frames. */
     private var colorFallback = false
+    /** The colour sequence of the capture being decoded (with its repaired channel, if any). */
+    private var colorPatterns: CalibrationPatterns = patterns
     /** Matrix and margins of the last colour decoding. */
     private var colorInfo: ColorBits.Info? = null
 
@@ -448,7 +477,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         }
         captures[PatternStep.AllOnAgain]?.let { shifts[PatternStep.AllOnAgain] = Registration.estimate(on, it, maxShift, hint(PatternStep.AllOnAgain)) }
         // colour frames: like a bit frame without inverse
-        for ((st, img) in captures) if (st is PatternStep.Primary || st is PatternStep.ColorCode) {
+        for ((st, img) in captures) if (st.isColor) {
             shifts[st] = hint(st) ?: Registration.estimate(on, img, maxShift, Shift.ZERO)
         }
         return LinkedHashMap<PatternStep, Shift>().also { ordered -> for (st in captures.keys) ordered[st] = shifts.getValue(st) }
@@ -541,7 +570,7 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
                 val s = shifts[step] ?: Shift.ZERO
                 if (s.score >= config.minRegistrationScore && s.magnitude > 0.05f) img.shifted(s.dx, s.dy) else img
             }
-            ColorBits(patterns, config, aligned, alignedColors).also { colorInfo = it.info(config.minMargin) }
+            ColorBits(colorPatterns, config, aligned, alignedColors).also { colorInfo = it.info(config.minMargin) }
         } ?: Bits(aligned)
         val d = bits.d
         val noise = bits.noise
@@ -810,6 +839,21 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
     }
 
     /**
+     * [leds] with the positions of the estimated ones filled in again from the found ones (see
+     * [interpolateMissing]), e.g. after more LEDs were found ([RefineMissing]).
+     */
+    fun interpolated(leds: List<DetectedLed>, width: Int, height: Int): List<DetectedLed> {
+        val xs = FloatArray(ledCount) { leds[it].x }
+        val ys = FloatArray(ledCount) { leds[it].y }
+        val found = BooleanArray(ledCount) { !leds[it].estimated }
+        interpolateMissing(xs, ys, found, width, height)
+        return leds.map { if (it.estimated) it.copy(x = xs[it.index], y = ys[it.index]) else it }
+    }
+
+    /** Whether LEDs [i] and [j] are on the same strip ([CalibrationConfig.stripBreaks]). */
+    fun sameStrip(i: Int, j: Int): Boolean = same(i, j)
+
+    /**
      * Fills in the positions of LEDs that were not found: linearly between the nearest found
      * neighbours by index. Beyond the first or last found LED the strip is continued only
      * conservatively (the end may be hidden, rolled up or simply not there): at most
@@ -952,48 +996,51 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
         return changed
     }
 
-    /** Mean-shift style centroid of the bright glow near (x, y): [x, y, peak], null if dark. */
-    private fun glowCentroid(img: GrayImage, x0: Float, y0: Float, radius: Float, noiseThreshold: Float): FloatArray? {
-        var cx = x0
-        var cy = y0
-        var peak = 0f
-        val r2 = radius * radius
-        repeat(4) {
-            val xa = max(0, (cx - radius).toInt())
-            val xb = min(img.width - 1, (cx + radius).toInt() + 1)
-            val ya = max(0, (cy - radius).toInt())
-            val yb = min(img.height - 1, (cy + radius).toInt() + 1)
-            peak = 0f
-            for (y in ya..yb) for (x in xa..xb) {
-                val dx = x - cx
-                val dy = y - cy
-                if (dx * dx + dy * dy <= r2) peak = max(peak, img[x, y])
-            }
-            if (peak <= noiseThreshold) return null
-            val t = max(0.3f * peak, noiseThreshold)
-            var sw = 0f
-            var sx = 0f
-            var sy = 0f
-            for (y in ya..yb) for (x in xa..xb) {
-                val dx = x - cx
-                val dy = y - cy
-                if (dx * dx + dy * dy > r2) continue
-                val v = img[x, y] - t
-                if (v <= 0f) continue
-                sw += v
-                sx += v * x
-                sy += v * y
-            }
-            if (sw <= 0f) return null
-            cx = sx / sw
-            cy = sy / sw
-        }
-        return floatArrayOf(cx, cy, peak)
-    }
 
     companion object {
+        /** Mean-shift style centroid of the bright glow near (x, y): [x, y, peak], null if dark. */
+        internal fun glowCentroid(img: GrayImage, x0: Float, y0: Float, radius: Float, noiseThreshold: Float): FloatArray? {
+            var cx = x0
+            var cy = y0
+            var peak = 0f
+            val r2 = radius * radius
+            repeat(4) {
+                val xa = max(0, (cx - radius).toInt())
+                val xb = min(img.width - 1, (cx + radius).toInt() + 1)
+                val ya = max(0, (cy - radius).toInt())
+                val yb = min(img.height - 1, (cy + radius).toInt() + 1)
+                peak = 0f
+                for (y in ya..yb) for (x in xa..xb) {
+                    val dx = x - cx
+                    val dy = y - cy
+                    if (dx * dx + dy * dy <= r2) peak = max(peak, img[x, y])
+                }
+                if (peak <= noiseThreshold) return null
+                val t = max(0.3f * peak, noiseThreshold)
+                var sw = 0f
+                var sx = 0f
+                var sy = 0f
+                for (y in ya..yb) for (x in xa..xb) {
+                    val dx = x - cx
+                    val dy = y - cy
+                    if (dx * dx + dy * dy > r2) continue
+                    val v = img[x, y] - t
+                    if (v <= 0f) continue
+                    sw += v
+                    sx += v * x
+                    sy += v * y
+                }
+                if (sw <= 0f) return null
+                cx = sx / sw
+                cy = sy / sw
+            }
+            return floatArrayOf(cx, cy, peak)
+        }
+
         /** Above this in all-on minus all-off a pixel is lit by an LED. */
         fun ledThreshold(d: GrayImage, noise: Float): Float = max(6f * noise, 0.08f * percentile(d.data, 0.999f)).coerceAtLeast(2f)
+
+        val CHANNEL_NAMES = listOf("red", "green", "blue")
 
         /** Index distance for the adjacency check. */
         private const val WINDOW = 3

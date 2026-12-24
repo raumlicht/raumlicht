@@ -36,6 +36,10 @@ object CaptureSimSupport {
         /** Realtime packets lost from this many ms after the capture started, for the given ms. */
         val dropoutAtMillis: Long? = null,
         val dropoutMillis: Long = 3_000,
+        /** Before the refine step: the decoding's time on a phone (the camera keeps running). */
+        val refineDelayMillis: Long = 0,
+        /** A camera made elsewhere (a 3D view, [de.soerface.raumlicht.calibration.sim.VirtualCamera3D.camera]); null: [shape] and [camera]. */
+        val virtual: de.soerface.raumlicht.calibration.sim.VirtualCamera? = null,
     )
 
     class Run(
@@ -46,10 +50,15 @@ object CaptureSimSupport {
         /** Simulated time of the capture (show of the first pattern to the last frame), ms. */
         val durationMillis: Long,
         val progress: List<CaptureProgress>,
+        /** The refine step ([CalibrationConfig.refineMissing]), null if not run. */
+        val refine: RefineOutcome? = null,
+        /** The decoded result before the refine step. */
+        val before: CalibrationResult? = null,
+        val beforeAccuracy: Accuracy? = null,
     ) {
         val completed get() = outcome as? CaptureOutcome.Completed
-        /** Frames shown and taken, re-takes included. */
-        val frames get() = runner.timings.steps
+        /** Frames shown and taken, re-takes included (the refine step's too). */
+        val frames get() = runner.timings.steps + (refine?.frames ?: 0)
     }
 
     private fun medianOffset(r: CalibrationResult, truth: List<Pair<Float, Float>>): Pair<Float, Float> {
@@ -61,7 +70,7 @@ object CaptureSimSupport {
     }
 
     fun TestScope.simulate(sim: Sim, onlyIndices: Set<Int>? = null): Run {
-        val cam = camera(sim.shape, sim.camera)
+        val cam = sim.virtual ?: camera(sim.shape, sim.camera)
         val device = SimulatedWledDevice(cam.layout, backgroundScope, SimulatedWledDevice.Transport.DIRECT)
         val clock = { currentTime * 1_000_000 }
         val history = LedHistory(device.leds.value, clock)
@@ -97,15 +106,24 @@ object CaptureSimSupport {
                 }
             }
             val outcome = runner.capture { progress += it }
+            val decoded = (outcome as? CaptureOutcome.Completed)?.let { runner.decode(it) }
+            // like the app: the refine step runs right after the decoding, the camera still on
+            val refine = if (sim.config.refineMissing && decoded?.success == true) {
+                if (sim.refineDelayMillis > 0) kotlinx.coroutines.delay(sim.refineDelayMillis)
+                runner.refineMissing(outcome as CaptureOutcome.Completed, decoded)
+            } else null
             val end = currentTime
-            val result = (outcome as? CaptureOutcome.Completed)?.let { runner.decode(it) }
+            val result = refine?.result ?: decoded
             // with motion, the first frame (the result's coordinates) was taken wherever the
             // camera pointed then: measure against the truth moved by the median offset
             val acc = result?.takeIf { it.success }?.let { r ->
                 val ref = if (sim.trace == null) 0f to 0f else medianOffset(r, cam.positions)
                 accuracy(r, cam, ref, onlyIndices)
             }
-            run = Run(outcome, result, acc, runner, end - start, progress)
+            val beforeAcc = if (refine == null) acc else decoded?.takeIf { it.success }?.let { r ->
+                accuracy(r, cam, if (sim.trace == null) 0f to 0f else medianOffset(r, cam.positions), onlyIndices)
+            }
+            run = Run(outcome, result, acc, runner, end - start, progress, refine, decoded, beforeAcc)
           } catch (e: Throwable) {
             error = e
           }

@@ -42,6 +42,8 @@ internal class ColorBits(
     private val off = colors.getValue(PatternStep.AllOff)
     private val white = (colors.getValue(PatternStep.AllOn) - off).blurred(BLUR)
     private val codes = (0 until patterns.colorFrames).map { (colors.getValue(PatternStep.ColorCode(it)) - off).blurred(BLUR) }
+    /** Two-channel stage: the bits of [CalibrationPatterns.repairChannel], from the repair frames. */
+    private val repairs = (0 until patterns.repairFrames).map { (colors.getValue(PatternStep.ColorRepair(it, patterns.repairChannel)) - off).blurred(BLUR) }
 
     val matrix: FloatArray = config.colorMatrix?.toFloatArray()
         ?: crosstalk(off, (0 until 3).map { colors[PatternStep.Primary(it)] }, d, threshold)
@@ -62,18 +64,46 @@ internal class ColorBits(
         for ((f, c) in codes.withIndex()) {
             Mat3f.apply(inverse, c.r.data[p], c.g.data[p], c.b.data[p], cu)
             for (ch in 0 until 3) {
-                val bit = patterns.colorBit(f, ch)
-                if (bit < 0) continue
-                val m = if (wu[ch] < WEAK_CHANNEL * strongest) 0f else (2f * cu[ch] / wu[ch] - 1f).coerceIn(-2f, 2f)
-                r[bit] = m
-                val a = abs(m)
-                if (channelMargin[ch].isNaN() || a < channelMargin[ch]) channelMargin[ch] = a
+                // the repaired channel's bits come from the repair frames
+                if (ch == patterns.repairChannel) continue
+                channel(patterns.colorBit(f, ch), ch, strongest)
             }
+        }
+        for ((f, c) in repairs.withIndex()) {
+            Mat3f.apply(inverse, c.r.data[p], c.g.data[p], c.b.data[p], cu)
+            for (ch in 0 until 3) channel(patterns.repairBit(f, ch), ch, strongest)
         }
         return true
     }
 
-    class Info(val matrix: FloatArray, val margins: FloatArray, val undecidedFraction: Float)
+    /** Decides [bit] from channel [ch] of the unmixed code [cu] against the unmixed white [wu]. */
+    private fun channel(bit: Int, ch: Int, strongest: Float) {
+        if (bit < 0) return
+        val m = if (wu[ch] < WEAK_CHANNEL * strongest) 0f else (2f * cu[ch] / wu[ch] - 1f).coerceIn(-2f, 2f)
+        r[bit] = m
+        val a = abs(m)
+        if (channelMargin[ch].isNaN() || a < channelMargin[ch]) channelMargin[ch] = a
+    }
+
+    class Info(
+        val matrix: FloatArray,
+        val margins: FloatArray,
+        val undecidedFraction: Float,
+        /**
+         * Per channel c: the fraction of core pixels that would still be undecided if channel c
+         * were not used (its bits shown again in the other two, [PatternStep.ColorRepair]).
+         */
+        val undecidedWithout: FloatArray = FloatArray(3) { undecidedFraction },
+    ) {
+        /**
+         * The channel whose bits to repeat in the other two (the two-channel stage), or -1 if
+         * dropping one channel does not bring the undecided pixels to [maxUndecided] or below.
+         */
+        fun repairChannel(maxUndecided: Float): Int {
+            val c = (0 until 3).minByOrNull { undecidedWithout[it] } ?: return -1
+            return if (undecidedWithout[c] <= maxUndecided) c else -1
+        }
+    }
 
     /**
      * The matrix, per channel the 10th percentile of the margins of the LED core pixels, and the
@@ -83,22 +113,27 @@ internal class ColorBits(
         val cores = cores()
         val per = Array(3) { ArrayList<Float>(cores.size) }
         var undecided = 0
+        val without = IntArray(3)
+        val low = BooleanArray(3)
         for (p in cores) {
             if (!decide(p)) continue
-            var low = false
             for (ch in 0 until 3) {
                 val m = channelMargin[ch]
-                if (m.isNaN()) continue
-                per[ch] += m
-                if (m < minMargin) low = true
+                low[ch] = !m.isNaN() && m < minMargin
+                if (!m.isNaN()) per[ch] += m
             }
-            if (low) undecided++
+            if (low[0] || low[1] || low[2]) undecided++
+            for (c in 0 until 3) if ((0 until 3).any { it != c && low[it] }) without[c]++
         }
         val margins = FloatArray(3) { ch ->
             val l = per[ch].sorted()
             if (l.isEmpty()) Float.NaN else l[l.size / 10]
         }
-        return Info(matrix, margins, if (cores.isEmpty()) 1f else undecided.toFloat() / cores.size)
+        val n = cores.size
+        return Info(
+            matrix, margins, if (n == 0) 1f else undecided.toFloat() / n,
+            FloatArray(3) { if (n == 0) 1f else without[it].toFloat() / n },
+        )
     }
 
     /** The LED core pixels: clearly lit in [d] (the bright half of an LED's glow). */

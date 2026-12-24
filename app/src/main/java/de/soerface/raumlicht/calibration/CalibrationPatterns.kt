@@ -35,7 +35,20 @@ sealed interface PatternStep {
      * second, blue for the third, mixed for several.
      */
     data class ColorCode(val frame: Int) : PatternStep
+
+    /**
+     * Colour patterns, two-channel stage: the camera could not tell colour [channel] apart (a
+     * strongly coloured room light, a clipping or noisy channel), so the code bits it carried in
+     * the [ColorCode] frames are shown again in the other two channels
+     * ([CalibrationPatterns.repairBit]): ceil(bits in that channel / 2) frames, instead of all
+     * grayscale bit frames.
+     */
+    data class ColorRepair(val frame: Int, val channel: Int) : PatternStep
 }
+
+/** A frame whose information is in its colour (decoded from the RGB frames). */
+val PatternStep.isColor: Boolean
+    get() = this is PatternStep.Primary || this is PatternStep.ColorCode || this is PatternStep.ColorRepair
 
 /**
  * The structured-light sequence: all on, all off, then for every bit of the LED code the pattern
@@ -62,6 +75,11 @@ class CalibrationPatterns(
     val primaries: Boolean = true,
     /** Colour patterns whose channels could not be told apart: the grayscale bit frames as well. */
     val grayFallback: Boolean = false,
+    /**
+     * Colour patterns: the channel (0 red, 1 green, 2 blue) the camera could not tell apart, whose
+     * bits are repeated in the other two ([PatternStep.ColorRepair]); -1 = none.
+     */
+    val repairChannel: Int = -1,
 ) {
     constructor(ledCount: Int, config: CalibrationConfig) : this(
         ledCount, config.ledLevel, config.refineEvery, config.inverseFrames,
@@ -82,13 +100,31 @@ class CalibrationPatterns(
      */
     fun colorBit(frame: Int, channel: Int): Int = order.getOrElse(3 * frame + channel) { -1 }
 
+    /** The code bits the colour frames carry in [repairChannel], in frame order (empty without). */
+    val repairBits: List<Int> =
+        if (color && repairChannel in 0..2) (0 until colorFrames).map { colorBit(it, repairChannel) }.filter { it >= 0 } else emptyList()
+
+    /** The two channels the repair frames use. */
+    private val repairChannels = (0 until 3).filter { it != repairChannel }
+
+    /** Repair frames: two bits each. */
+    val repairFrames: Int = (repairBits.size + 1) / 2
+
+    /** The code bit repair frame [frame] shows in [channel], or -1 (the repaired channel itself is dark). */
+    fun repairBit(frame: Int, channel: Int): Int {
+        val slot = repairChannels.indexOf(channel)
+        if (slot < 0 || repairBits.isEmpty()) return -1
+        return repairBits.getOrElse(2 * frame + slot) { -1 }
+    }
+
     /** The same sequence with other parameters (the brightness adaptation). */
     fun with(
         level: Int = this.level,
         refineEvery: Int = this.refineEvery,
         inverse: Boolean = this.inverse,
         grayFallback: Boolean = this.grayFallback,
-    ) = CalibrationPatterns(ledCount, level, refineEvery, inverse, color, primaries, grayFallback)
+        repairChannel: Int = this.repairChannel,
+    ) = CalibrationPatterns(ledCount, level, refineEvery, inverse, color, primaries, grayFallback, repairChannel)
 
     val steps: List<PatternStep> = buildList {
         add(PatternStep.AllOn)
@@ -96,6 +132,7 @@ class CalibrationPatterns(
         if (color) {
             if (primaries) for (c in 0 until 3) add(PatternStep.Primary(c))
             for (f in 0 until colorFrames) add(PatternStep.ColorCode(f))
+            for (f in 0 until repairFrames) add(PatternStep.ColorRepair(f, repairChannel))
         }
         if (!color || grayFallback) {
             for (b in order) {
@@ -123,6 +160,15 @@ class CalibrationPatterns(
             var c = 0
             for (ch in 0 until 3) {
                 val b = colorBit(step.frame, ch)
+                if (b >= 0 && (code shr b) and 1 == 1) c = c or channel(ch)
+            }
+            c
+        }
+        is PatternStep.ColorRepair -> LedFrame(ledCount) { i ->
+            val code = gray(i)
+            var c = 0
+            for (ch in 0 until 3) {
+                val b = repairBit(step.frame, ch)
                 if (b >= 0 && (code shr b) and 1 == 1) c = c or channel(ch)
             }
             c

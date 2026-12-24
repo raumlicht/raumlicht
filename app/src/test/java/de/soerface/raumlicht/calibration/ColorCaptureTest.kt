@@ -101,4 +101,58 @@ class ColorCaptureTest {
         // the fallback adds the grayscale bit frames
         assertEquals(8 + p.bits, p.with(grayFallback = true).steps.size)
     }
+
+    @Test
+    fun repairFramesRepeatOneChannelsBitsInTheOtherTwo() {
+        val p = CalibrationPatterns(150, CalibrationConfig(colorPatterns = true))
+        for (bad in 0 until 3) {
+            val r = p.with(repairChannel = bad)
+            val badBits = (0 until r.colorFrames).map { r.colorBit(it, bad) }.filter { it >= 0 }
+            assertEquals(badBits, r.repairBits)
+            // two bits per frame: 3 bits in a channel for 150 LEDs -> 2 frames, 10 in all
+            assertEquals((badBits.size + 1) / 2, r.repairFrames)
+            assertEquals(8 + r.repairFrames, r.steps.size)
+            val shown = (0 until r.repairFrames).flatMap { f -> (0 until 3).map { r.repairBit(f, it) } }.filter { it >= 0 }
+            assertEquals(badBits.sorted(), shown.sorted())
+            // the repaired channel is dark in the repair frames; the others carry its bits
+            for (f in 0 until r.repairFrames) {
+                assertEquals(-1, r.repairBit(f, bad))
+                val frame = r.frame(PatternStep.ColorRepair(f, bad))
+                for (i in 0 until 150) {
+                    val c = frame[i]
+                    assertEquals(0, (c shr (8 * (2 - bad))) and 0xFF)
+                    for (ch in 0 until 3) {
+                        val b = r.repairBit(f, ch)
+                        if (b < 0) continue
+                        val lit = (c shr (8 * (2 - ch))) and 0xFF != 0
+                        assertEquals(((CalibrationPatterns.gray(i) shr b) and 1) == 1, lit)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A strongly coloured room light makes one channel useless (red: it clips; blue: noisy):
+     * without the two-channel stage the capture takes all 8 grayscale frames (16), with it only
+     * the bits of that channel again in the other two (10 frames), and finds every LED.
+     */
+    @Test
+    fun colouredRoomLightRepeatsOneChannelInsteadOfTheGrayscaleFrames() = runTest(timeout = 20.minutes) {
+        for (light in listOf(ColorCameraConfig.RED_LIGHT, ColorCameraConfig.BLUE_LIGHT)) {
+            val cam = VirtualCameraConfig(ambient = 80f, texture = 30f, noise = 5f, color = light)
+            val old = simulate(Sim(LayoutShape.SPIRAL, cam, CalibrationConfig(colorPatterns = true, colorRepair = false)))
+            val new = simulate(Sim(LayoutShape.SPIRAL, cam, CalibrationConfig(colorPatterns = true)))
+            assertTrue(old.runner.timings.colorFallback)
+            assertEquals(16, old.frames)
+            val bad = if (light === ColorCameraConfig.RED_LIGHT) 0 else 2
+            assertEquals(bad, new.runner.timings.colorRepair)
+            assertTrue(!new.runner.timings.colorFallback)
+            assertTrue("frames ${new.frames}", new.frames <= 10)
+            val a = new.accuracy!!
+            assertEquals(1f, a.foundFraction)
+            assertEquals(0, a.wrongFound)
+            assertTrue(new.result!!.stats.colorMode!!.contains("repeated"))
+        }
+    }
 }
