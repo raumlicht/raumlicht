@@ -299,8 +299,11 @@ resets).
   slider; defaults 1.5x for Brush, 2.2x for Light, each saved per device). When zoomed far out a
   fingertip minimum applies, which scales with the size. While the slider moves, a circle in the
   middle of the map shows the size.
-- Colours: warm white, amber, red, green, blue, violet, a custom hue (slider) and the eraser.
-  **Brightness** scales what is sent (the slider is squared, so low levels are usable).
+- Colours: the default colours (warm white, white, red, orange, yellow, green, cyan, blue, purple,
+  pink; see "Colours on the strip"), the last custom colours, **+** for any colour (hue,
+  saturation and brightness sliders or a hex code) and the eraser. The same row picks the colour of
+  the single-colour effects and of path points. **Brightness** scales what is sent (the slider is
+  squared, so low levels are usable).
 - **Fill all**, **Clear all**, **Recalibrate**. The overflow menu runs the test patterns (the map
   shows their live colours; "Stop" returns to the painting), hands the strip back to WLED,
   switches power, and opens the device & test screen.
@@ -440,17 +443,38 @@ point (keyframes), in 2D and in 3D, across all strips of the room.
   is found). "▶ Playlist" starts it; the panel shows what plays and when the next starts, with
   **Hold** (stay on this preset: its time stands still; tap again or Next to go on), **Next**
   and **Stop**.
-- The playlist **keeps playing with the screen off**: a foreground service (type mediaPlayback,
-  plus microphone while the music reaction listens) shows the notification "LED Strip: playing
-  <preset>" with Hold/Resume, Next and Stop and holds a partial
-  wake lock; the output keeps its Wi-Fi lock and DDP keep-alive. On Android 13+ the app asks for
-  the notification permission when the playlist starts (it plays without it too). One thing at a
-  time drives the LEDs: painting, a test pattern, choosing an effect or a preset by hand,
-  calibration and leaving the room stop the playlist.
+- The playlist keeps playing in the background and with the screen off (see "In the background"),
+  with Hold/Resume and Next in the notification. On Android 13+ the app asks for the notification
+  permission when the playlist starts (it plays without it too). One thing at a time drives the
+  LEDs: painting, a test pattern, choosing an effect or a preset by hand, calibration and leaving
+  the room stop the playlist.
 - Stored in `presets/<room key>.json` (`data/PresetRepository`); the logic is plain Kotlin and
   tested: `rooms/Presets` (capture, resolve), `rooms/Anchors`, `playlist/PlaylistRunner` (order,
   shuffle, timing, hold), the crossfade in `EffectPlayer`. A preset keeps the effect's music
   reactions too (`EffectParams.modulations`).
+
+### In the background
+
+Whatever streams to the LEDs keeps going when the app goes to the background, the screen locks
+or you leave the app with **back**: an effect, a playlist, or a painting with something lit. A
+foreground service (`playlist/PlaybackService`, type mediaPlayback, plus microphone while the
+music reaction listens) shows the notification "LED Strip: <preset, effect or Painting>" with
+**Stop** (and, for a playlist, Hold/Resume and Next) and holds a partial wake lock; the output
+keeps its Wi-Fi lock and DDP keep-alive. **Stop** ends the output and hands the strips back to
+WLED (its own effect again); without the app on screen it also closes the room.
+
+- The open room, its output and the render loop live in the process, not in the activity
+  (`AppScope`: the `DeviceViewModel` has a process-scoped owner), so finishing the activity does
+  not stop them while the service keeps the process alive. Opening the app again (or tapping the
+  notification) shows the room as it is.
+- **Back** on the map goes to the rooms list and the room keeps playing (a "Playing" bar there
+  has Open and Stop); with nothing streaming, back closes the room as before. "Close room" in
+  the menu always closes it.
+- The service starts when something starts streaming, which is always from the app in the
+  foreground; Android 12+ does not allow starting it from the background, and Android 14+ allows
+  the microphone type only from the foreground, so the activity starts it again whenever it comes
+  to the front (`MainActivity.onResume`). Turning music on in the app (foreground) adds the
+  microphone type; the mic then keeps hearing with the screen off.
 
 ### Music ("React to music")
 
@@ -458,24 +482,34 @@ The switch in the effects panel lets the effects follow the music, heard through
 microphone. The app asks for the microphone permission when it is first turned on (and says why:
 nothing is recorded, stored or sent). The mic is on only while an effect plays with the switch on
 (a red dot and "Mic · 124 BPM" show it); it stops when the switch is off, the effect stops or
-painting starts. With a playlist playing it keeps listening with the screen off (the service
-also declares the microphone type, which Android 14 allows when started from the app); without
-a playlist Android gives a backgrounded app silence, and the effects play as set.
+painting starts. While the effect keeps playing in the background it keeps listening (the
+service also declares the microphone type, which Android 14 allows when started from the app;
+see "In the background").
 
-- **What it hears** (`music/MusicAnalyzer`, plain Kotlin): 1024-point FFT every 256 samples
-  (5.3 ms at 48 kHz); level, bass (40-150 Hz), highs and 16 spectrum bands, each with an
-  auto-gain (a reference that jumps to peaks and sinks 2 dB/s), so a quiet room and a party both
-  use the full range; spectral-flux onsets with an adaptive threshold; the tempo (70-180 BPM)
-  from the autocorrelation of the onset strength with a log-Gaussian preference around 120 BPM
-  against octave errors, refined to a tenth of a frame with a comb; and a **beat clock** locked to
-  the onsets (a comb over the last eight beats finds the phase, a phase-locked loop follows it),
-  which predicts the next beats. It locks after about 3 s of music, runs on through breakdowns,
-  and unlocks after 1-2 s of silence (below -56 dBFS): then the effects play as set again.
-- **On the beat, not after it** (`music/MusicReactor`): a beat fires when the clock says it is
-  the **latency offset** away (default 60 ms: DDP, WLED and the strip), so the light comes on the
-  beat. The mic's capture time comes from `AudioRecord.getTimestamp`. "Adjust" under the switch
-  sets the offset (0-300 ms) with a **sync test**: the LEDs flash white on every beat; move the
-  slider until the flashes land on the kick.
+- **Beats as they are heard** (`music/BeatDetector`): every hop (256 samples, 5.3 ms at 48 kHz)
+  a short 512-point spectrum of the newest samples. Its low band (kick drums, up to 90 Hz; also
+  from the long spectrum, steadier for soft kicks) counts when its level jumps (18 dB against
+  10-25 ms before), stands out above its median by more than it usually varies and is near its
+  peak of the last 1.3 s; the mids (the click of a kick) count by their spectral flux above
+  median + MADs. All relative, so the volume does not matter. The onset strength (0..1) triggers
+  on its rising edge above an adaptive threshold (median + 8 MAD of the last 0.3 s, at least 0.4
+  of the recent strongest onset), at most every 0.1 s (0.3 beat with a tempo). No tempo needed:
+  the **first kick** lights up, 3-7 ms after it starts (plus the next frame, ≤ 20 ms). The
+  parameters are tuned by random search on synthetic tracks (`BeatDetectionTest`).
+- **What else it hears** (`music/MusicAnalyzer`, plain Kotlin): 1024-point FFT every hop;
+  level, bass (40-150 Hz), highs and 16 spectrum bands, each with an auto-gain (a reference that
+  jumps to peaks and sinks 2 dB/s), so a quiet room and a party both use the full range; the
+  tempo (70-180 BPM) from the autocorrelation of the onset strength with a log-Gaussian
+  preference around 120 BPM against octave errors, refined with a comb; and a **beat clock**
+  locked to the onsets (comb for the phase, a phase-locked loop follows it). It locks after
+  about 3 s of steady music and gives the bar (for "once per bar", palette per bar), the tempo
+  reactions and the BPM; it unlocks after 1-2 s of silence (below -56 dBFS).
+- **On the beat** (`music/MusicReactor`): a beat fires on each trigger, at the next frame. While
+  the clock is locked and agrees with what is heard (≥ 60 % of its beats had a trigger), it
+  fills in beats the microphone misses, and weak triggers between its beats are ignored. Under
+  the switch, "Advanced: beat sync" has a **latency** (default 0, up to 300 ms) that makes the
+  filled-in beats come that much earlier (for a slow Wi-Fi or strip; triggers cannot come
+  earlier than they are heard), and a **beat test**: the LEDs flash white on every beat.
 - **Reactions per effect**, several at once, each with its intensity (or rate), stored in the
   effect's settings and its presets (until changed, each effect has sensible defaults):
   - **Beat**: Ripple fires a shell from its centre (and drops its timed ones), Sweep a band, Path
@@ -494,18 +528,32 @@ a playlist Android gives a backgrounded app silence, and the effects play as set
 - **Demo**: the demo rooms offer a **demo beat** (synthetic, 124 BPM: kick, snare, swung-free
   hi-hats, off-beat bass and a pad; generated, not a recording, and not audible) instead of the
   microphone, so all of this can be tried without a party; real rooms use the microphone.
-- Tests (`music/`): beat tracking on synthetic beats at 90, 124 and 150 BPM, with noise (also as
-  loud as the beat), swing, a quiet room, a tempo change (120 → 132), a 4-bar breakdown and
-  silence; after lock-in (about 3 s; 7 s with loud noise) the beats predicted 150 ms ahead are
-  0.1-1.6 ms off on average and at most 3.5 ms (limit ±25 ms); onsets within 15 ms; band
-  energies; auto-gain; white noise never locks. Through the whole chain at 50 fps the light of
-  each beat shows within ±12 ms of it (frames are 20 ms apart). The
-  analysis takes ~1 % of real time on a desktop JVM and allocates nothing per block; the frame's
-  music path allocates only the modulated parameters' copy (~100 bytes). `MusicImagesTest` draws
-  `app/build/effects3d/music-reaction.png`: Ripple and Spectrum over 2 bars of the demo beat with
-  the waveform, the true beats and when each beat's light shows.
+- Tests (`music/`): beat triggers on synthetic tracks (`TestTracks`: kick, snare, hats, bass,
+  stabs, noise, tempo and volume curves; a trigger counts within -20/+50 ms of a kick): the first
+  kick at 90/124/150 BPM triggers within 2.7 ms, all kicks found; a soft, clickless kick 100 %
+  (mean 11 ms late); a fade -30 → 0 → -30 dB 98 %; jumps between 0 and -24 dB 78 % (after a drop,
+  kicks are missed until the old peak is 1.3 s past); dense music (16th hats, bass line, stabs)
+  93 % with 2 false; tempo changes 120 → 140 → 96 BPM 95 %; noise as loud as the beat 85 %, twice
+  as loud 68 %; silence and room noise never trigger, loud white noise 4 and a strong rumble 8
+  times in 20 s. Known weakness: half-time with a loud snare against a soft kick also triggers on
+  the snare. `BeatDetectionImagesTest` plots onset strength, threshold, kicks and triggers on a
+  track of varying volume (`app/build/effects3d/beat-detection.png`). Beat tracking (the clock) on
+  synthetic beats at 90, 124 and 150 BPM, with noise, swing, a quiet room, a tempo change, a
+  breakdown and silence: after lock-in its beats are 0.1-1.6 ms off on average. Through the whole
+  chain at 50 fps every beat shows at the first frame after it was heard (first beat included;
+  one or two may be missed before the tempo locks). The analysis takes ~1 % of real time on a
+  desktop JVM and allocates nothing per block. `MusicImagesTest` draws
+  `app/build/effects3d/music-reaction.png`: Ripple and Spectrum over 2 bars of the demo beat.
 
-Palettes: rainbow, warm, ocean, fire, neon. Dragging on the map sets the direction (an arrow
+Palettes: rainbow, warm, ocean, fire, neon, and **your own**: "+ Palette" under the palettes makes
+one from 2 to 5 colours (each picked like a single colour), spread evenly and blended in OKLab
+(even perceived brightness; opposite hues such as orange and cyan meet in a soft grey), cyclic
+like the built-in ones; "Edit" changes or deletes the
+selected one. They are app-wide (`files/colors.json`, `data/ColorRepository`, with the recent
+custom colours) and offered in every effect with a palette; an effect and a preset keep a copy
+(`EffectParams.custom`), so a preset plays as saved even after its palette was edited or deleted
+(editing a palette updates the room's current effect settings that use it). "Palette per bar"
+steps from a custom palette through the built-in ones. Dragging on the map sets the direction (an arrow
 shows it) or moves the origin; sliders do the same. Brightness is shared with painting. Switching
 back to Paint stops the effect and shows the painted state again; a test pattern from the menu
 pauses it ("Stop" resumes). The mode, the selected effect and each effect's parameters are saved
@@ -534,6 +582,33 @@ at the top, then fast out to a free point behind the room and back to the shelf,
 Sunrise, Ocean waves, Shells from the tree top, Nebula, Campfire, Lighthouse, Spectrum and the
 path; 2D demos: Amber sweep, Ocean waves, Ripples, Plasma, Spectrum and the path) and a playlist of five of them,
 20 s each, to try presets and the playlist without a strip.
+
+## Colours on the strip
+
+A screen shows sRGB: the light of a pixel is about (value/255)^2.2, so half the value looks half
+as bright. A WS2812 drives each LED with the value as a duty cycle, so its light is linear in the
+value, and WLED's realtime mode passes our DDP values on unchanged (its gamma setting is off for
+realtime data by default). Sent as they are, mid values are far too bright on the strip: that is
+why (tester's report, 0.1.90) the old swatches looked like "warm white, warm white, yellow
+(orange on screen), red, …, cold white": the effect default 0xFFB547 and warm white 0xFFB060 both
+have a strong green and blue part that washes out to white, amber 0xFF8C10 has 55 % green and
+shows yellow, and the violet and blue were weak against the bright whites.
+
+- **Colour correction** (`effects/StripColor`, on by default, "LED colour correction" in the map
+  menu): painting and effects decode each channel from sRGB to linear light before sending
+  (brightness then scales the light, the slider squared as before). The strip then looks
+  roughly like the screen: orange stays orange, pale colours stay pale but not white. The map
+  and previews keep showing the screen colours. Not corrected: the LEDs' own primaries (a WS2812
+  red is deeper, its green bluer) and its bluish white; dark values lose some steps at 8 bits.
+  Calibration patterns, test patterns and blinking are sent raw.
+- **Default colours** (`effects/LedColors`): warm white 0xFFD49A (sent as about 255, 168, 83),
+  white, red, orange 0xFF8000, yellow 0xFFD200, green 0x00FF30, cyan 0x00E5FF, blue 0x0040FF,
+  purple 0x8A00FF and pink 0xFF1493: one warm and one cold white and eight saturated hues around
+  the circle, every colour except the whites with one channel at 0 (so nothing washes out). The
+  default colour of single-colour effects and new path points is the warm white; settings saved
+  with the old default get the new one.
+- `ColorImagesTest` draws `app/build/effects3d/colors-strip-vs-screen.png`: the old swatches,
+  the new ones and every palette on screen, on the strip as sent before (raw) and corrected.
 
 ## Troubleshooting
 
@@ -616,6 +691,7 @@ keystore/debug.keystore        public signing key (debug and release)
 scripts/publish-apk.sh         build + upload to the "latest" release
 app/src/main/java/de/soerface/ledstrip/
   MainActivity.kt              single activity, hosts Compose
+  AppScope.kt                  process-scoped owner of the room's ViewModel (plays on without the activity)
   wled/                        WLED JSON API client, LedFrame/LedOutput, DDP encoder + DdpOutput
   wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts, demo room scene)
   rooms/                       rooms and devices, room-global LED addressing, room maps (pure Kotlin)
@@ -630,7 +706,10 @@ app/src/main/java/de/soerface/ledstrip/
   ui/calibration/              calibration screen, CameraX capture
   map/                         map painting logic: geometry (2D and 3D), viewport, 3D camera and
                                picking, tools, light trail, streaming
-  effects/                     effects in space: normalized positions (2D and 3D), effects, palettes, player
+  effects/                     effects in space: normalized positions (2D and 3D), effects, palettes
+                               (built-in and custom), colour correction for the LEDs, player
+  music/                       microphone, analysis (beat triggers, tempo, bands), reactions
+  playlist/                    playlist runner, the foreground service for playing in the background
   ui/map/                      map screen (touch painting, 2D and 3D view) and the small LED map view
 app/src/test/                  JVM unit tests (WledClient, DDP bytes and timing, simulator incl.
                                DDP over loopback UDP, layouts, patterns, calibration end to end

@@ -763,10 +763,12 @@ no repeat at round borders, switch times scheduled from the previous switch, a c
 the next entry now) driven every 250 ms by the ViewModel; `EffectPlayer.crossfadeTo` keeps the
 old effect running with its own time and blends per channel with a smoothstep. The foreground
 service (`playlist/PlaybackService`, mediaPlayback, partial wake lock) only keeps the process
-and CPU alive and shows the notification; the frames still come from the activity's ViewModel,
-which owns the output (`PlaybackBridge` connects them). So the playlist survives the screen going
-off and the app going to the background, but not the activity being finished (back out of the
-app): then the room is closed and the playlist stops with it.
+and CPU alive and shows the notification; the frames come from the room's ViewModel, which owns
+the output (`PlaybackBridge` connects them). That ViewModel is process-scoped (`AppScope`), and the
+service runs whenever anything streams (playlist, effect, painting: `DeviceViewModel.syncPlayback`),
+so all of them survive the screen going off, the app going to the background and the activity
+being finished (back out of the app); with nothing streaming, finishing the activity closes the
+room (`uiClosed`).
 
 **Music** (issue #5, part 3): `music/MusicAnalyzer` (FFT 1024 / hop 256, bands with auto-gain,
 spectral-flux onsets, tempo by autocorrelation with a 120 BPM log-Gaussian prior plus half the
@@ -774,8 +776,12 @@ correlation at twice the lag, comb-refined period, comb phase over 8 beats with 
 at half weight, PLL with outlier rejection: off-clock phase measurements are not followed unless
 they persist 4 s, the period follows the estimate only while the onsets are periodic, a tempo
 change re-anchors after 0.75 s) runs on its own thread (`MusicEngine`, input `MicAudioInput` or
-`DemoAudioInput`); `MusicReactor` maps its beat clock to the monotonic clock and fires a beat when
-it is the latency offset (+ half a frame) away, so the light lands on the beat; `MusicLayer` in
+`DemoAudioInput`). Beats are reactive: `music/BeatDetector` triggers on onsets of a
+short 512-point spectrum (low band level jump/median/peak + significant mid flux, threshold
+median + k·MAD with floors, refractory) and `MusicReactor` fires at the next frame; the clock
+(mapped to the monotonic clock) only fills in missed beats, the latency offset (+ half a frame)
+ahead, while at least 60 % of its beats had a trigger (`MusicAnalyzer` agreement), and gives the
+bar and the tempo reactions; `MusicLayer` in
 the player applies `EffectParams.modulations` (or `EffectKind.musicDefaults` until
 `reactionsSet`): triggers (`Effect.trigger`, `setBeatDriven`), steps (effect time eased in over
 45 ms per beat), tempo lock (`Effect.cycleSeconds` per 1/2/4/8 beats, phase pulled to the beat
@@ -818,11 +824,17 @@ Kotlin 2.5 / compileSdk 37 is not a quick fit):
 - `app/build/effects3d/music-reaction.png` (`music/MusicImagesTest`): Ripple and Spectrum reacting
   to the synthetic 124 BPM beat over 2 bars (frames 40 ms after each eighth), with the waveform,
   the true beats and when the light of each fired beat shows.
+- `app/build/effects3d/beat-detection.png` (`music/BeatDetectionImagesTest`): onset strength,
+  threshold, true kicks and triggers over 24 s of synthetic music fading in from -30 dB, dense,
+  dropping by 18 dB and fading out.
+- `app/build/effects3d/colors-strip-vs-screen.png` (`effects/ColorImagesTest`): the old and new
+  default colours and every palette on screen, on a strip sent raw, and on a strip corrected.
 
 ### Not built / open
 
-- Music: only tested on synthetic beats (and not on a phone): real mixes, a phone mic at party
-  volume (clipping, the room's echo) and the default latency offset need a real try. Bars start
+- Music: only tested on synthetic tracks (and not on a phone): real mixes, a phone mic at party
+  volume (clipping, the room's echo) need a real try; the detector's tuning comes from synthetic
+  kicks and may need adjusting for real ones. Bars start
   where bass minus mids is strongest (a kick without a snare), which may pick beat 3; the
   playlist's "every N bars" counts from there.
 
