@@ -350,7 +350,10 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   other limits.
 - Result: `LedMap` with normalized x/y per LED, a confidence and an `estimated` flag, stored as
   JSON in the app's files (`ledmaps/<room key>.json`), with the reference photo as a small
-  grayscale JPEG next to it (`ledmaps/<room key>.jpg`).
+  grayscale JPEG in `photos/<room key>.jpg` (older versions kept it in `ledmaps/`; it is moved at
+  start). Android's own backup and device transfer leave `photos/` out
+  (`res/xml/data_extraction_rules.xml`, `full_backup_content.xml`); **Export backup…** keeps the
+  photos, as `ledmaps/<room key>.jpg` in the ZIP as before.
 
 `calibration/sim/VirtualCamera` renders what a camera would see of the simulated strip
 (perspective, textured background with a window and a lamp, LED glow and bloom, noise,

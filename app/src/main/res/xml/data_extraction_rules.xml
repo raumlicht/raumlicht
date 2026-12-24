@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ (API 31): what Android's own backup (Google cloud backup) and device-to-device
+  transfer take of the app. Everything else is kept: rooms.json, colors.json, ledmaps/ (the maps
+  as JSON), paint/, paths/, presets/ and the DataStore settings (all small JSON).
+  Left out:
+  - photos/: the calibration photos (pictures of the user's room; re-made by recalibrating,
+    and still in the app's own "Export backup" ZIP),
+  - before-import/, import-staging/: copies kept around an "Import backup".
+  The cache directory is never backed up anyway. Keep in sync with full_backup_content.xml.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="photos" />
+        <exclude domain="file" path="before-import" />
+        <exclude domain="file" path="import-staging" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="photos" />
+        <exclude domain="file" path="before-import" />
+        <exclude domain="file" path="import-staging" />
+    </device-transfer>
+</data-extraction-rules>

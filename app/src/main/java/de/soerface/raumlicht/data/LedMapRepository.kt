@@ -14,15 +14,23 @@ import kotlin.math.roundToInt
 
 /**
  * Calibrated LED maps, one JSON file per device (keyed by host, or "demo"), each with the
- * calibration's reference photo as a small grayscale JPEG next to it, and the 3D map
- * (`<key>.3d.json`, see [Saved3D]).
+ * calibration's reference photo as a small grayscale JPEG in `photos/` (left out of Android's
+ * own backup; see [Backup.PHOTOS]), and the 3D map (`<key>.3d.json`, see [Saved3D]).
  */
 class LedMapRepository(context: Context) {
-    private val dir = File(context.filesDir, "ledmaps")
+    private val filesDir = context.filesDir
+    private val dir = File(filesDir, "ledmaps")
+    private val photoDir = File(filesDir, Backup.PHOTOS)
     private val json = JSON
 
     private fun file(key: String) = File(dir, fileName(key) + ".json")
-    private fun photoFile(key: String) = File(dir, fileName(key) + ".jpg")
+    private fun photoFile(key: String): File {
+        if (!photosMigrated) {
+            Backup.migratePhotos(filesDir)
+            photosMigrated = true
+        }
+        return File(photoDir, fileName(key) + ".jpg")
+    }
     private fun file3D(key: String) = File(dir, fileName(key) + ".3d.json")
 
     suspend fun load(key: String): LedMap? = withContext(Dispatchers.IO) {
@@ -42,7 +50,8 @@ class LedMapRepository(context: Context) {
         tmp.writeText(json.encodeToString(LedMap.serializer(), map))
         tmp.renameTo(file(key))
         if (photo != null) {
-            val ptmp = File(dir, "${photoFile(key).name}.tmp")
+            photoDir.mkdirs()
+            val ptmp = File(photoDir, "${photoFile(key).name}.tmp")
             ptmp.outputStream().use { photo.toBitmap(PHOTO_MAX_SIDE).compress(Bitmap.CompressFormat.JPEG, 80, it) }
             ptmp.renameTo(photoFile(key))
         } else if (!keepPhoto) {
@@ -85,6 +94,9 @@ class LedMapRepository(context: Context) {
 
     companion object {
         const val PHOTO_MAX_SIDE = 640
+
+        /** Photos of older versions moved out of `ledmaps/` (once per process; see [Backup.migratePhotos]). */
+        @Volatile private var photosMigrated = false
 
         /** NaN is allowed: a 3D map's strip length ratio is NaN with fewer than two located neighbours. */
         val JSON = Json {

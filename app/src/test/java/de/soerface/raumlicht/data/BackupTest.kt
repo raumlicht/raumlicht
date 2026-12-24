@@ -25,7 +25,8 @@ class BackupTest {
         File(dir, "ledmaps").mkdirs()
         File(dir, "ledmaps/192.168.1.20.json").writeText("""{"ledCount":60}""")
         File(dir, "ledmaps/192.168.1.20.3d.json").writeText("""{"x":NaN}""")
-        File(dir, "ledmaps/192.168.1.20.jpg").writeBytes(ByteArray(3000) { (it * 7).toByte() })
+        File(dir, "photos").mkdirs()
+        File(dir, "photos/192.168.1.20.jpg").writeBytes(ByteArray(3000) { (it * 7).toByte() })
         File(dir, "paint").mkdirs()
         File(dir, "paint/room-a1.json").writeText("""{"colors":[1,2,3]}""")
         File(dir, "paint/room-a1~d1.json").writeText("""{"colors":[4]}""")
@@ -44,7 +45,7 @@ class BackupTest {
         ByteArrayOutputStream().also { Backup.write(dir, manifest, it) }.toByteArray()
 
     private fun tree(dir: File): Map<String, ByteArray> =
-        Backup.collect(dir).associateWith { File(dir, it).readBytes() }
+        Backup.collect(dir).associateWith { File(dir, Backup.diskPath(it)).readBytes() }
 
     @Test
     fun roundTripRestoresAllFilesAndSettings() {
@@ -67,6 +68,41 @@ class BackupTest {
         expected.forEach { (k, v) -> assertArrayEquals(k, v, actual.getValue(k)) }
         assertEquals(9, expected.size)
         assertFalse(File(dst, "rooms.json.tmp").exists())
+    }
+
+    @Test
+    fun photosAreKeptOutsideLedmapsButNextToTheirMapsInTheZip() {
+        val src = tmp.newFolder("src").also(::sampleFiles)
+        assertTrue("ledmaps/192.168.1.20.jpg" in Backup.collect(src))
+        val contents = Backup.read(ByteArrayInputStream(export(src)))
+        assertTrue("ledmaps/192.168.1.20.jpg" in contents.files.keys)
+        val dst = tmp.newFolder("dst")
+        File(dst, "photos").mkdirs()
+        File(dst, "photos/old.jpg").writeText("old photo")
+        Backup.restore(contents, dst)
+        assertTrue(File(dst, "photos/192.168.1.20.jpg").exists())
+        assertFalse(File(dst, "ledmaps/192.168.1.20.jpg").exists())
+        assertFalse(File(dst, "photos/old.jpg").exists())
+        assertEquals("old photo", File(dst, "${Backup.PREVIOUS}/photos/old.jpg").readText())
+    }
+
+    @Test
+    fun photosOfOlderVersionsAreMovedOutOfLedmaps() {
+        val dir = tmp.newFolder("old")
+        File(dir, "ledmaps").mkdirs()
+        File(dir, "ledmaps/a.json").writeText("{}")
+        File(dir, "ledmaps/a.jpg").writeText("legacy a")
+        File(dir, "ledmaps/b.jpg").writeText("legacy b")
+        File(dir, "photos").mkdirs()
+        File(dir, "photos/b.jpg").writeText("new b")
+        assertEquals(listOf("ledmaps/a.jpg", "ledmaps/a.json", "ledmaps/b.jpg"), Backup.collect(dir))
+        val contents = Backup.read(ByteArrayInputStream(export(dir)))
+        assertEquals("legacy a", contents.files.getValue("ledmaps/a.jpg").decodeToString())
+        assertEquals("new b", contents.files.getValue("ledmaps/b.jpg").decodeToString())
+        assertEquals("legacy a", File(dir, "photos/a.jpg").readText())
+        assertFalse(File(dir, "ledmaps/a.jpg").exists())
+        assertFalse(File(dir, "ledmaps/b.jpg").exists())
+        assertTrue(File(dir, "ledmaps/a.json").exists())
     }
 
     @Test

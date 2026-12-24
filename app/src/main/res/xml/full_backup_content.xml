@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: the same exclusions as data_extraction_rules.xml (see there). -->
+<full-backup-content>
+    <exclude domain="file" path="photos" />
+    <exclude domain="file" path="before-import" />
+    <exclude domain="file" path="import-staging" />
+</full-backup-content>

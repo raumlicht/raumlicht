@@ -55,7 +55,10 @@ class BackupContents(val manifest: BackupManifest, val files: Map<String, ByteAr
  * presets and playlists (`presets/`), custom colours and palettes (`colors.json`) and the settings.
  *
  * The file is a ZIP: `manifest.json` ([BackupManifest], format [FORMAT] version [VERSION]) and the
- * app's files, as they are, under `files/`. Pure JVM code working on the app's files directory, so
+ * app's files, as they are, under `files/`. The one exception: the calibration photos live in
+ * [PHOTOS] on the phone (so Android's own backup can leave them out, see
+ * `res/xml/data_extraction_rules.xml`) but stay next to their maps in the ZIP
+ * (`ledmaps/<key>.jpg`, as in backups of older versions); [diskPath] maps between the two. Pure JVM code working on the app's files directory, so
  * it is tested without Android.
  *
  * Importing replaces all of it ([restore]); the replaced files are moved to `before-import/` in the
@@ -70,6 +73,13 @@ object Backup {
     /** What is backed up: files and directories in the app's files directory. */
     val PARTS = listOf(ROOMS, "colors.json", "ledmaps", "paint", "paths", "presets")
 
+    /** Directory of the calibration photos (`<key>.jpg`) in the files directory. */
+    const val PHOTOS = "photos"
+    private const val MAPS = "ledmaps"
+
+    /** What is replaced on import: [PARTS] and the photos. */
+    private val DISK_PARTS = PARTS + PHOTOS
+
     private const val MANIFEST = "manifest.json"
     private const val FILES = "files/"
     private const val STAGING = "import-staging"
@@ -83,25 +93,48 @@ object Backup {
     /** File name to suggest when saving, e.g. `raumlicht-backup-2026-12-24.zip`. */
     fun fileName(date: String) = "raumlicht-backup-$date.zip"
 
-    /** The files under [filesDir] that are backed up, as paths relative to it (sorted; no temporary or broken copies). */
-    fun collect(filesDir: File): List<String> = PARTS.flatMap { part ->
+    /** A calibration photo's path in the backup (`ledmaps/<key>.jpg`). */
+    private fun isPhoto(path: String) = path.startsWith("$MAPS/") && path.endsWith(".jpg") && path.count { it == '/' } == 1
+
+    /** Where the file with the backup path [path] is kept in the files directory. */
+    fun diskPath(path: String): String = if (isPhoto(path)) "$PHOTOS/" + path.removePrefix("$MAPS/") else path
+
+    /**
+     * Moves calibration photos of older versions (`ledmaps/<key>.jpg`, also from an Android
+     * backup of one) to [PHOTOS]; a photo already there wins.
+     */
+    fun migratePhotos(filesDir: File) {
+        val old = File(filesDir, MAPS).listFiles { f -> f.isFile && f.name.endsWith(".jpg") } ?: return
+        if (old.isEmpty()) return
+        val photos = File(filesDir, PHOTOS).apply { mkdirs() }
+        for (f in old) {
+            val to = File(photos, f.name)
+            if (to.exists() || !f.renameTo(to)) f.delete()
+        }
+    }
+
+    /** The files under [filesDir] that are backed up, as backup paths (sorted; no temporary or broken copies). */
+    fun collect(filesDir: File): List<String> = DISK_PARTS.flatMap { part ->
         val f = File(filesDir, part)
         when {
             f.isFile -> listOf(part)
             f.isDirectory -> f.walkTopDown().filter { it.isFile }.map { it.relativeTo(filesDir).invariantSeparatorsPath }.toList()
             else -> emptyList()
         }
-    }.filterNot { it.endsWith(".tmp") || it.endsWith(".bad") }.sorted()
+    }.mapNotNull { p ->
+        if (p.startsWith("$PHOTOS/")) p.removePrefix("$PHOTOS/").takeIf { '/' !in it && it.endsWith(".jpg") }?.let { "$MAPS/$it" } else p
+    }.filterNot { it.endsWith(".tmp") || it.endsWith(".bad") }.distinct().sorted()
 
     /** Writes the backup of [filesDir] with [manifest] to [out] (which is closed). */
     fun write(filesDir: File, manifest: BackupManifest, out: OutputStream) {
+        migratePhotos(filesDir)
         ZipOutputStream(out.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry(MANIFEST))
             zip.write(json.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray())
             zip.closeEntry()
             for (path in collect(filesDir)) {
                 zip.putNextEntry(ZipEntry(FILES + path))
-                File(filesDir, path).inputStream().use { it.copyTo(zip) }
+                File(filesDir, diskPath(path)).inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
         }
@@ -182,7 +215,7 @@ object Backup {
         staging.deleteRecursively()
         for ((path, bytes) in contents.files) {
             require(isAllowed(path)) { path }
-            val f = File(staging, path)
+            val f = File(staging, diskPath(path))
             f.parentFile?.mkdirs()
             f.writeBytes(bytes)
         }
@@ -190,11 +223,11 @@ object Backup {
         val previous = File(filesDir, PREVIOUS)
         previous.deleteRecursively()
         previous.mkdirs()
-        for (part in PARTS) {
+        for (part in DISK_PARTS) {
             val current = File(filesDir, part)
             if (current.exists() && !current.renameTo(File(previous, part))) throw IOException("Cannot move $part aside")
         }
-        for (part in PARTS) {
+        for (part in DISK_PARTS) {
             val new = File(staging, part)
             if (new.exists() && !new.renameTo(File(filesDir, part))) throw IOException("Cannot move $part into place")
         }

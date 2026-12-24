@@ -3,6 +3,7 @@ package de.soerface.raumlicht.ui.rooms
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import de.soerface.raumlicht.data.Backup
 import de.soerface.raumlicht.data.BackupContents
 import de.soerface.raumlicht.data.BackupManager
 import de.soerface.raumlicht.data.LedMapRepository
@@ -176,7 +177,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             if (key != null) withContext(Dispatchers.IO) {
                 val files = getApplication<Application>().filesDir
                 val name = LedMapRepository.fileName(key)
-                listOf("ledmaps/$name.json", "ledmaps/$name.jpg", "ledmaps/$name.3d.json", "paint/$name.json").forEach { File(files, it).delete() }
+                listOf("ledmaps/$name.json", "ledmaps/$name.jpg", "${Backup.PHOTOS}/$name.jpg", "ledmaps/$name.3d.json", "paint/$name.json").forEach { File(files, it).delete() }
                 File(files, "paint").listFiles { f -> f.name.startsWith("$name~") }?.forEach { it.delete() }
             }
         }

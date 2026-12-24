@@ -6,10 +6,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import android.graphics.Color
+import androidx.lifecycle.lifecycleScope
+import de.soerface.raumlicht.data.Backup
 import de.soerface.raumlicht.playlist.PlaybackBridge
 import de.soerface.raumlicht.playlist.PlaybackService
 import de.soerface.raumlicht.ui.RaumlichtNavHost
 import de.soerface.raumlicht.ui.theme.RaumlichtTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -20,6 +24,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         AppScope.deviceViewModel(application).uiOpened()
+        // calibration photos of older versions out of ledmaps/, so Android's backup leaves them out
+        lifecycleScope.launch(Dispatchers.IO) { Backup.migratePhotos(filesDir) }
         setContent {
             RaumlichtTheme {
                 RaumlichtNavHost()
