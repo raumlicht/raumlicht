@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -126,6 +127,15 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
     val paths by viewModel.paths.collectAsStateWithLifecycle()
     val presets by viewModel.presets.collectAsStateWithLifecycle()
     val music by viewModel.music.collectAsStateWithLifecycle()
+    val savedColors by viewModel.colors.collectAsStateWithLifecycle()
+    val correction by viewModel.colorCorrection.collectAsStateWithLifecycle()
+    val colorActions = remember(viewModel) {
+        object : ColorActions {
+            override fun picked(rgb: Int) = viewModel.colorPicked(rgb)
+            override fun savePalette(p: de.soerface.ledstrip.effects.CustomPalette) = viewModel.savePalette(p)
+            override fun deletePalette(id: String) = viewModel.deletePalette(id)
+        }
+    }
     val musicActions = remember(viewModel) {
         object : MusicActions {
             override fun setOn(on: Boolean) = viewModel.setMusic(on)
@@ -253,6 +263,10 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onCalibrate: 
         presetActions = presetActions,
         music = music,
         musicActions = musicActions,
+        savedColors = savedColors,
+        colorActions = colorActions,
+        colorCorrection = correction,
+        onColorCorrection = viewModel::setColorCorrection,
     )
 }
 
@@ -306,6 +320,11 @@ fun MapScreen(
     presetActions: PresetActions? = null,
     music: de.soerface.ledstrip.ui.MusicUiState? = null,
     musicActions: MusicActions? = null,
+    savedColors: de.soerface.ledstrip.effects.SavedColors = de.soerface.ledstrip.effects.SavedColors(),
+    colorActions: ColorActions? = null,
+    /** Colours are corrected for the LEDs (see StripColor). */
+    colorCorrection: Boolean = true,
+    onColorCorrection: (Boolean) -> Unit = {},
 ) {
     val show3D = geometry3D != null && input3D != null && (paint.view3D ?: true)
     val session = state.session
@@ -372,6 +391,10 @@ fun MapScreen(
                             if (state.mapPhoto != null) DropdownMenuItem(
                                 text = { Text(if (paint.showPhoto) "Hide photo" else "Show photo") },
                                 onClick = { menu = false; onShowPhoto(!paint.showPhoto) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("LED colour correction" + if (colorCorrection) "  ✓" else "") },
+                                onClick = { menu = false; onColorCorrection(!colorCorrection) },
                             )
                             DropdownMenuItem(text = { Text("Strips & room") }, onClick = { menu = false; onRoom() })
                             DropdownMenuItem(text = { Text("Device & tests") }, onClick = { menu = false; onTests() })
@@ -498,6 +521,8 @@ fun MapScreen(
                     presetActions = presetActions,
                     music = music,
                     musicActions = musicActions,
+                    colors = savedColors,
+                    colorActions = colorActions,
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 return@Column
@@ -552,8 +577,22 @@ fun MapScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            ColorRow(paint, onColor, onHue)
-            if (paint.customSelected) HueSlider(paint.hue, onHue)
+            ColorChoice(
+                selected = paint.color,
+                recent = savedColors.recent,
+                onPick = onColor,
+                onCustom = { c -> colorActions?.picked(c); onColor(c) },
+            ) {
+                Swatch(selected = paint.color == Palette.OFF, onClick = { onColor(Palette.OFF) }, size = 36) {
+                    // eraser: an off LED with a slash
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawCircle(Color(0xFF2A2A2F))
+                        drawCircle(Color(0xFF6A665F), style = Stroke(1.5.dp.toPx()))
+                        val d = size.minDimension * 0.28f
+                        drawLine(Color(0xFFB4AFA8), Offset(center.x - d, center.y + d), Offset(center.x + d, center.y - d), 2.dp.toPx())
+                    }
+                }
+            }
             BrightnessRow(paint.brightness, onBrightness)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                 OutlinedButton(onClick = onFill, modifier = Modifier.weight(1f)) { Text("Fill all") }
@@ -585,58 +624,54 @@ internal fun BrightnessRow(brightness: Float, onBrightness: (Float) -> Unit) {
     LabeledSlider("Brightness", brightness, onBrightness, 0.05f..1f, "${(brightness * 100).roundToInt()} %")
 }
 
+/**
+ * A slider with its label in front and its value behind. Small type, and both may wrap to two
+ * lines, so long labels ("Volume → light") and values ("every 2 beats") fit narrow screens.
+ */
 @Composable
 internal fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, valueText: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(88.dp), maxLines = 1)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.width(84.dp),
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
         Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f))
-        Text(valueText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp).padding(start = 8.dp), maxLines = 1)
+        Text(
+            valueText,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.widthIn(min = 40.dp, max = 76.dp).padding(start = 6.dp),
+            maxLines = 2,
+        )
+    }
+}
+
+/** A slider with its label and value on a line above it (for long labels, e.g. the music reactions). */
+@Composable
+internal fun StackedSlider(label: String, value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, valueText: String) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f), maxLines = 1)
+            Text(valueText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.fillMaxWidth().height(32.dp))
     }
 }
 
 internal fun ledColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
 
 @Composable
-private fun ColorRow(paint: PaintUiState, onColor: (Int) -> Unit, onHue: (Float) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Palette.colors.forEach { c ->
-            Swatch(selected = !paint.customSelected && paint.color == c, onClick = { onColor(c) }) {
-                Box(Modifier.fillMaxSize().background(ledColor(c), CircleShape))
-            }
-        }
-        Swatch(selected = paint.customSelected, onClick = { onHue(paint.hue) }) {
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.sweepGradient((0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) }),
-                    CircleShape,
-                ),
-            )
-        }
-        Swatch(selected = !paint.customSelected && paint.color == Palette.OFF, onClick = { onColor(Palette.OFF) }) {
-            // eraser: an off LED with a slash
-            Canvas(Modifier.fillMaxSize()) {
-                drawCircle(Color(0xFF2A2A2F))
-                drawCircle(Color(0xFF6A665F), style = Stroke(1.5.dp.toPx()))
-                val d = size.minDimension * 0.28f
-                drawLine(Color(0xFFB4AFA8), Offset(center.x - d, center.y + d), Offset(center.x + d, center.y - d), 2.dp.toPx())
-            }
-        }
-    }
-}
-
-@Composable
-internal fun Swatch(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun Swatch(selected: Boolean, onClick: () -> Unit, size: Int = 40, content: @Composable () -> Unit) {
     Box(
         Modifier
-            .size(40.dp)
+            .size(size.dp)
             .clip(CircleShape)
             .border(2.dp, if (selected) Amber else Color.Transparent, CircleShape)
             .clickable(onClick = onClick)
-            .padding(5.dp)
+            .padding((size / 8).dp)
             .clip(CircleShape),
     ) { content() }
 }

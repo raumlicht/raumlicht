@@ -138,8 +138,18 @@ object Modulations {
                 }
             }
         }
-        val palette = if (paletteShift == 0) base.palette else EffectPalette.entries[Math.floorMod(base.palette.ordinal + paletteShift, EffectPalette.entries.size)]
-        return if (size == base.size && speed == base.speed && palette == base.palette) base else base.copy(size = size, speed = speed, palette = palette)
+        // palette steps: a custom palette is the first of the cycle, then the built-in ones
+        val n = EffectPalette.entries.size
+        var palette = base.palette
+        var custom = base.custom
+        if (paletteShift != 0) {
+            if (custom != null) {
+                val k = Math.floorMod(paletteShift, n + 1)
+                if (k != 0) { custom = null; palette = EffectPalette.entries[k - 1] }
+            } else palette = EffectPalette.entries[Math.floorMod(base.palette.ordinal + paletteShift, n)]
+        }
+        return if (size == base.size && speed == base.speed && palette == base.palette && custom === base.custom) base
+        else base.copy(size = size, speed = speed, palette = palette, custom = custom)
     }
 
     /** Brightness factor 0..1 for [inputs]: per brightness modulation 1 - amount + amount * input (faded in by [ModInputs.live]). */

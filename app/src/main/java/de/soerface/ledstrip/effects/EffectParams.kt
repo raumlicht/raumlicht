@@ -16,8 +16,10 @@ data class EffectParams(
     /** 0..1: band width, ring width, rainbow scale, noise scale or tail length. */
     val size: Float = 0.5f,
     /** `0xRRGGBB`, for the single-colour effects. */
-    val color: Int = 0xFFB547,
+    val color: Int = LedColors.DEFAULT,
     val palette: EffectPalette = EffectPalette.RAINBOW,
+    /** A palette of the user's own (a copy of it), used instead of [palette] when set (see [paletteAt]). */
+    val custom: CustomPalette? = null,
     /** Origin of the radial effects, in effect space (see [EffectSpace]). */
     val originX: Float = 0.5f,
     val originY: Float = 0.5f,
@@ -106,7 +108,7 @@ enum class EffectKind(
     SWEEP(
         "Sweep", "Bands of light move across the shape: one at a time or a whole train of waves. Drag on the map to set the direction, or swipe on the 3D view (or pick Up, Down …): then planes sweep through the room.",
         usesDirection = true, usesOrigin = false, usesColor = true, sizeLabel = "Width",
-        defaults = EffectParams(angle = 0f, size = 0.4f, color = 0xFFB547, palette = EffectPalette.OCEAN),
+        defaults = EffectParams(angle = 0f, size = 0.4f, palette = EffectPalette.OCEAN),
         colorOrPalette = true,
         beatMode = BeatMode.TRIGGER,
         musicDefaults = listOf(MusicReaction.BEAT.of(0.5f), MusicReaction.BASS_BRIGHTNESS.of(0.4f)),
@@ -142,7 +144,7 @@ enum class EffectKind(
     CHASE(
         "Chase", "Classic: a light runs along the wiring order, ignoring the shape (for comparison).",
         usesDirection = false, usesOrigin = false, usesColor = true, sizeLabel = "Tail",
-        defaults = EffectParams(size = 0.3f, color = 0xFFB547),
+        defaults = EffectParams(size = 0.3f, ),
         beatMode = BeatMode.STEP,
         musicDefaults = listOf(MusicReaction.BEAT.of(1f), MusicReaction.BASS_BRIGHTNESS.of(0.4f)),
     ),

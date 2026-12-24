@@ -50,7 +50,7 @@ class SpinEffect : Effect {
             val radial = sqrt(dx * dx + dz * dz)
             val onAxis = (radial / 0.03f).coerceAtMost(1f)
             val level = maxOf(beam, glow) * (0.3f + 0.7f * onAxis)
-            out[i] = scaleColor(params.palette.sample(space.height01(i) * 0.5f + turn), level)
+            out[i] = scaleColor(params.paletteAt(space.height01(i) * 0.5f + turn), level)
         }
     }
 
@@ -113,7 +113,7 @@ class RainEffect : Effect {
                 val k = if (d >= 0f) 1f - d / tail else 1f + d / head
                 if (k > best) {
                     best = k
-                    bestColor = params.palette.sample(0.15f + 0.5f * rand(seed * 17 + 3))
+                    bestColor = params.paletteAt(0.15f + 0.5f * rand(seed * 17 + 3))
                 }
             }
             out[i] = if (best > 0f) scaleColor(bestColor, best * best) else 0
@@ -153,7 +153,7 @@ class FireEffect : Effect {
             val n = 0.6f * noise3(x, y, z + 0.4f * tf) + 0.4f * noise3(2.1f * x + 5.2f, 2.1f * y - 1.3f * tf, 2.1f * z + 9.7f)
             val h = (space.y[i] - space.minY) / flame
             val heat = (n * 1.7f - 0.25f - h * 1.2f).coerceIn(0f, 1f)
-            out[i] = scaleColor(params.palette.sample(0.08f + heat * 0.66f), sqrt(heat))
+            out[i] = scaleColor(params.paletteAt(0.08f + heat * 0.66f), sqrt(heat))
         }
     }
 

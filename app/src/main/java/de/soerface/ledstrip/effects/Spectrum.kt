@@ -82,12 +82,12 @@ class SpectrumEffect : Effect {
             out[i] = if (params.bars) {
                 val h = if (hHi - hLo > 1e-6f) (height(space, i) - hLo) / (hHi - hLo) else 0.5f
                 when {
-                    h <= v -> scaleColor(params.palette.sample(0.05f + 0.6f * h), 0.35f + 0.65f * h)
-                    kotlin.math.abs(h - pv) < PEAK_LINE -> scaleColor(params.palette.sample(0.05f + 0.6f * pv), 1f)
+                    h <= v -> scaleColor(params.paletteAt(0.05f + 0.6f * h), 0.35f + 0.65f * h)
+                    kotlin.math.abs(h - pv) < PEAK_LINE -> scaleColor(params.paletteAt(0.05f + 0.6f * pv), 1f)
                     else -> 0
                 }
             } else {
-                val c = params.palette.sample(x * 0.8f)
+                val c = params.paletteAt(x * 0.8f)
                 scaleColor(c, maxOf(v * v * (3f - 2f * v), PEAK_GLOW * pv))
             }
         }

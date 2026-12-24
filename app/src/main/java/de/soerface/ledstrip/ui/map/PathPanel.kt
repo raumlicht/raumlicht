@@ -57,7 +57,7 @@ interface PathActions {
 
 /** The Path effect's controls: which path, editing it, the selected point's colour and speed, and how the light runs. */
 @Composable
-fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, onParams: ((EffectParams) -> EffectParams) -> Unit) {
+fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, onParams: ((EffectParams) -> EffectParams) -> Unit, recent: List<Int> = emptyList(), onCustomColor: (Int) -> Unit = {}) {
     val path = state.current
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -87,7 +87,7 @@ fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, on
         val n = path?.points?.size ?: 0
         val sel = state.selectedPoint.takeIf { it in 0 until n }
         when {
-            state.editing && sel != null -> PointEditor(state, sel, actions)
+            state.editing && sel != null -> PointEditor(state, sel, actions, recent, onCustomColor)
             state.editing -> Hint(
                 if (n < 2) "Tap LEDs on the map to add points, or empty space for a free point (3D: in space, at the depth of the selected point). The light runs from point 1 along a smooth curve through them."
                 else "Tap an LED or empty space to add a point · drag a point to move it · tap a point for its colour, speed and width · long press deletes it.",
@@ -125,9 +125,8 @@ private fun Hint(text: String) {
 
 /** The selected point: its colour (swatches or a hue) and its speed. */
 @Composable
-private fun PointEditor(state: PathUiState, index: Int, actions: PathActions) {
+private fun PointEditor(state: PathUiState, index: Int, actions: PathActions, recent: List<Int>, onCustomColor: (Int) -> Unit) {
     val p = state.current?.points?.getOrNull(index) ?: return
-    var customHue by remember(index) { mutableStateOf<Float?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             "Point ${index + 1} of ${state.current?.points?.size}" + when {
@@ -141,23 +140,12 @@ private fun PointEditor(state: PathUiState, index: Int, actions: PathActions) {
         TextButton(onClick = { actions.selectPoint(-1) }) { Text("Done") }
         TextButton(onClick = { actions.deletePoint(index) }) { Text("Delete point") }
     }
-    val swatches = listOf(0xFFB547) + Palette.colors + 0xFFFFFF
-    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        swatches.forEach { c ->
-            Swatch(selected = customHue == null && p.color == c, onClick = { customHue = null; actions.pointColor(c) }) {
-                Box(Modifier.fillMaxSize().background(ledColor(c), CircleShape))
-            }
-        }
-        Swatch(selected = customHue != null || p.color !in swatches, onClick = { customHue = customHue ?: 200f; actions.pointColor(TestPatterns.hsv(customHue ?: 200f, 1f, 1f)) }) {
-            Box(Modifier.size(40.dp).background(Brush.sweepGradient((0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) }), CircleShape))
-        }
-    }
-    customHue?.let { h ->
-        HueSlider(h) { v ->
-            customHue = v
-            actions.pointColor(TestPatterns.hsv(v, 1f, 1f))
-        }
-    }
+    ColorChoice(
+        selected = p.color,
+        recent = recent,
+        onPick = { actions.pointColor(it) },
+        onCustom = { onCustomColor(it); actions.pointColor(it) },
+    )
     LabeledSlider(
         "Speed m/s",
         p.speed,

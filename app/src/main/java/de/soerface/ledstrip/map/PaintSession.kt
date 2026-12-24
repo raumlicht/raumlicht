@@ -1,5 +1,7 @@
 package de.soerface.ledstrip.map
 
+import de.soerface.ledstrip.effects.StripColor
+import de.soerface.ledstrip.wled.LedFrame
 import de.soerface.ledstrip.wled.LedOutput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -28,6 +30,9 @@ class PaintSession(
     private val _display = MutableStateFlow(painter.display(clock()))
     /** What the strip shows (before the brightness scale), for drawing the map. */
     val display: StateFlow<IntArray> = _display.asStateFlow()
+
+    /** Send the colours corrected for the LEDs ([StripColor]). */
+    var colorCorrection: Boolean = false
 
     /** Global brightness 0..1 applied to what is sent. */
     var brightness: Float = 1f
@@ -93,8 +98,9 @@ class PaintSession(
             do {
                 val now = clock()
                 held?.invoke(now)
-                output.show(painter.frame(now, brightness))
-                _display.value = painter.display(now)
+                val shown = painter.display(now)
+                output.show(if (colorCorrection) LedFrame.fromColors(StripColor.frame(shown, brightness)) else painter.frame(now, brightness))
+                _display.value = shown
                 val animating = held != null || painter.trail.isActive(now)
                 if (animating) delay(frameMillis)
             } while (animating || wake.tryReceive().isSuccess)

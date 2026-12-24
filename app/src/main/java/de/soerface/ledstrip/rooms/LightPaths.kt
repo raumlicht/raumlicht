@@ -29,7 +29,7 @@ data class PathPoint(
     val y: Float = 0f,
     val z: Float = 0f,
     /** `0xRRGGBB`. */
-    val color: Int = 0xFFB547,
+    val color: Int = de.soerface.ledstrip.effects.LedColors.DEFAULT,
     /** Metres per second at this point (the light's speed changes linearly to the next point's). */
     val speed: Float = 0.5f,
     /** Metres: how far from the path LEDs light here (changes linearly to the next point's). */
@@ -160,5 +160,5 @@ object LightPaths {
     }
 
     /** Example colours of new points, in turn. */
-    val COLORS = listOf(0xFFB547, 0xFF2060, 0x3060FF, 0x20FF80, 0xA040FF, 0xFF6010)
+    val COLORS = de.soerface.ledstrip.effects.LedColors.let { listOf(it.WARM_WHITE, it.PINK, it.BLUE, it.GREEN, it.PURPLE, it.ORANGE).map { c -> c.rgb } }
 }

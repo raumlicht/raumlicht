@@ -11,6 +11,10 @@ import de.soerface.ledstrip.data.PaintRepository
 import de.soerface.ledstrip.data.PathRepository
 import de.soerface.ledstrip.data.PresetRepository
 import de.soerface.ledstrip.playlist.PlaybackBridge
+import de.soerface.ledstrip.data.ColorRepository
+import de.soerface.ledstrip.effects.CustomPalette
+import de.soerface.ledstrip.effects.LedColors
+import de.soerface.ledstrip.effects.SavedColors
 import de.soerface.ledstrip.data.SettingsRepository
 import de.soerface.ledstrip.effects.ModInputs
 import de.soerface.ledstrip.music.DemoAudioInput
@@ -272,17 +276,12 @@ data class MusicUiState(
     val micActive: Boolean get() = listening && !demoBeat
 }
 
-/** The colour row of the map screen. */
+/** The painting colours: the default colours ([LedColors]) and the eraser. */
 object Palette {
-    const val WARM_WHITE = 0xFFB060
-    const val AMBER = 0xFF8C10
-    const val RED = 0xFF0000
-    const val GREEN = 0x00FF20
-    const val BLUE = 0x0030FF
-    const val VIOLET = 0x9000FF
+    const val WARM_WHITE = LedColors.DEFAULT
     const val OFF = 0
 
-    val colors = listOf(WARM_WHITE, AMBER, RED, GREEN, BLUE, VIOLET)
+    val colors = LedColors.colors
 }
 
 /**
@@ -348,6 +347,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var barsInEntry = 0
 
     private val settings = SettingsRepository(application)
+    private val colorRepo = ColorRepository(application)
+    private val _colors = MutableStateFlow(SavedColors())
+    /** The app's custom colours and palettes. */
+    val colors: StateFlow<SavedColors> = _colors.asStateFlow()
+    private val _colorCorrection = MutableStateFlow(true)
+    /** Colours are corrected for the LEDs ([de.soerface.ledstrip.effects.StripColor]). */
+    val colorCorrection: StateFlow<Boolean> = _colorCorrection.asStateFlow()
     private val _music = MutableStateFlow(MusicUiState())
     /** Music reaction. */
     val music: StateFlow<MusicUiState> = _music.asStateFlow()
@@ -369,6 +375,45 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 delay(250)
             }
         }
+    }
+
+    init {
+        viewModelScope.launch {
+            _colors.value = colorRepo.load()
+            setColorCorrection(settings.colorCorrection.first(), save = false)
+        }
+    }
+
+    // ---- custom colours and palettes ----
+
+    /** A custom colour was picked: it joins the recent ones. */
+    fun colorPicked(rgb: Int) = changeColors { it.withRecent(rgb) }
+
+    /** Saves palette [p] (new or edited); effects using it get the new colours. */
+    fun savePalette(p: CustomPalette) {
+        changeColors { it.withPalette(p) }
+        val saved = _colors.value.palettes.firstOrNull { it.id == p.id } ?: return
+        _effects.update { st -> st.copy(params = st.params.mapValues { (_, e) -> if (e.custom?.id == p.id) e.copy(custom = saved) else e }) }
+        effectPlayer?.params = _effects.value.current
+        scheduleSave()
+    }
+
+    /** Deletes palette [id] from the app's list (effects and presets using it keep their copy). */
+    fun deletePalette(id: String) = changeColors { it.withoutPalette(id) }
+
+    private fun changeColors(f: (SavedColors) -> SavedColors) {
+        val next = f(_colors.value)
+        if (next == _colors.value) return
+        _colors.value = next
+        ioScope.launch { runCatching { colorRepo.save(next) } }
+    }
+
+    /** Colour correction for the LEDs on or off (app-wide). */
+    fun setColorCorrection(on: Boolean, save: Boolean = true) {
+        _colorCorrection.value = on
+        paintSession?.let { it.colorCorrection = on; if (it.streaming) it.start() }
+        effectPlayer?.colorCorrection = on
+        if (save) ioScope.launch { runCatching { settings.setColorCorrection(on) } }
     }
 
     init {
@@ -828,6 +873,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
         val session = PaintSession(MapPainter(geometry, colors), out, viewModelScope)
         session.brightness = _paint.value.brightness
+        session.colorCorrection = _colorCorrection.value
         paintSession = session
         val space = EffectSpace.of(geometry, g3)
         // a new map (recalibration, new front): origins and free path points stay with their LEDs
@@ -844,6 +890,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             brightness = _paint.value.brightness
             live = ::musicInputs
             flashTest = _music.value.flashTest
+            colorCorrection = _colorCorrection.value
         }
         updatePathEffect()
         _geometry.value = geometry

@@ -23,6 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,12 +42,12 @@ import androidx.compose.ui.unit.dp
 import de.soerface.ledstrip.effects.EffectKind
 import de.soerface.ledstrip.effects.EffectPalette
 import de.soerface.ledstrip.effects.EffectParams
+import de.soerface.ledstrip.effects.paletteAt
 import de.soerface.ledstrip.effects.EffectSpace
 import de.soerface.ledstrip.effects.Direction3D
 import de.soerface.ledstrip.effects.SweepEffect
 import de.soerface.ledstrip.map.Viewport
 import de.soerface.ledstrip.ui.EffectsUiState
-import de.soerface.ledstrip.ui.Palette
 import de.soerface.ledstrip.ui.theme.Amber
 import kotlin.math.cos
 import kotlin.math.min
@@ -70,6 +74,9 @@ fun EffectsPanel(
     presetActions: PresetActions? = null,
     music: de.soerface.ledstrip.ui.MusicUiState? = null,
     musicActions: MusicActions? = null,
+    /** The app's custom colours and palettes, and how to change them. */
+    colors: de.soerface.ledstrip.effects.SavedColors = de.soerface.ledstrip.effects.SavedColors(),
+    colorActions: ColorActions? = null,
 ) {
     val kind = effects.kind
     val p = effects.current
@@ -128,7 +135,7 @@ fun EffectsPanel(
             }
         }
         if (kind == EffectKind.PATH && paths != null && pathActions != null) {
-            PathPanel(paths, p, pathActions, onParams)
+            PathPanel(paths, p, pathActions, onParams, colors.recent) { c -> colorActions?.picked(c) }
         }
         if (kind.usesDirection && has3D) {
             // directions in the room: the presets (Up = the old Rise) or a swipe on the 3D view
@@ -201,21 +208,15 @@ fun EffectsPanel(
             if (kind == EffectKind.PATH) "%.0f cm".format(de.soerface.ledstrip.effects.PathEffect.headRadiusM(p.size) * 100) else "${(p.size * 100).roundToInt()} %",
         )
         if (kind.usesColor) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                (listOf(0xFFB547) + Palette.colors + 0xFFFFFF).forEach { c ->
-                    Swatch(selected = p.color == c && (p.solid || !kind.colorOrPalette), onClick = { onParams { it.copy(color = c, solid = true) } }) {
-                        Box(Modifier.fillMaxSize().background(ledColor(c), CircleShape))
-                    }
-                }
-            }
+            ColorChoice(
+                selected = p.color.takeIf { p.solid || !kind.colorOrPalette },
+                recent = colors.recent,
+                onPick = { c -> onParams { it.copy(color = c, solid = true) } },
+                onCustom = { c -> colorActions?.picked(c); onParams { it.copy(color = c, solid = true) } },
+            )
         }
         if ((!kind.usesColor || kind.colorOrPalette) && kind != EffectKind.PATH) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                EffectPalette.entries.forEach { pal ->
-                    val on = p.palette == pal && (!kind.colorOrPalette || !p.solid)
-                    PaletteChip(pal, selected = on, onClick = { onParams { it.copy(palette = pal, solid = false) } }, modifier = Modifier.weight(1f))
-                }
-            }
+            PaletteChoice(p, kind, colors, colorActions, onParams)
         }
         BrightnessRow(brightness, onBrightness)
     }
@@ -231,6 +232,66 @@ internal fun describeDirection(x: Float, y: Float, z: Float): String {
     val main = parts[0].second
     val second = parts[1].takeIf { it.first > 0.3f }?.let { (if (it.first > 0.6f) ", " else ", a bit ") + it.second } ?: ""
     return main + second
+}
+
+/** The built-in palettes, the user's own (with "+ Palette" to make one and "Edit" for the selected one). */
+@Composable
+private fun PaletteChoice(
+    p: EffectParams,
+    kind: EffectKind,
+    colors: de.soerface.ledstrip.effects.SavedColors,
+    colorActions: ColorActions?,
+    onParams: ((EffectParams) -> EffectParams) -> Unit,
+) {
+    val usesPalette = !kind.colorOrPalette || !p.solid
+    var editing by remember { mutableStateOf<de.soerface.ledstrip.effects.CustomPalette?>(null) }
+    var isNew by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        EffectPalette.entries.forEach { pal ->
+            val on = p.custom == null && p.palette == pal && usesPalette
+            PaletteChip(pal, selected = on, onClick = { onParams { it.copy(palette = pal, custom = null, solid = false) } }, modifier = Modifier.weight(1f))
+        }
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    ) {
+        colors.palettes.forEach { cp ->
+            // the effect keeps a copy: the saved one (maybe edited since) counts as the same by its id
+            val on = usesPalette && p.custom?.id == cp.id
+            CustomPaletteChip(cp, selected = on, onClick = { onParams { it.copy(custom = cp, solid = false) } })
+        }
+        // a palette from a preset that is no longer in the app's list
+        p.custom?.takeIf { c -> colors.palettes.none { it.id == c.id } }?.let { cp ->
+            CustomPaletteChip(cp, selected = usesPalette, onClick = { onParams { it.copy(custom = cp, solid = false) } })
+        }
+        if (colorActions != null) {
+            TextButton(onClick = {
+                isNew = true
+                editing = de.soerface.ledstrip.effects.CustomPalette(
+                    java.util.UUID.randomUUID().toString(),
+                    de.soerface.ledstrip.effects.SavedColors.newName(colors.palettes),
+                    p.custom?.stops ?: de.soerface.ledstrip.effects.CustomPalette.NEW_STOPS,
+                )
+            }) { Text("+ Palette") }
+            val cur = p.custom
+            if (cur != null && usesPalette) {
+                TextButton(onClick = { isNew = colors.palettes.none { it.id == cur.id }; editing = colors.palettes.firstOrNull { it.id == cur.id } ?: cur }) { Text("Edit") }
+            }
+        }
+    }
+    val e = editing
+    if (e != null && colorActions != null) {
+        PaletteEditorDialog(
+            initial = e,
+            isNew = isNew,
+            colors = colors,
+            actions = colorActions,
+            onDismiss = { editing = null },
+            onSaved = { saved -> editing = null; onParams { it.copy(custom = saved, solid = false) } },
+        )
+    }
 }
 
 private fun paletteBrush(palette: EffectPalette, cycles: Float = 1f): Brush =
@@ -296,21 +357,21 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
             drawRect(Brush.horizontalGradient((0..16).map { k ->
                 val ph = k / 16f * minOf(p.waves, 4f)
                 val crest = 0.5f + 0.5f * cos(2f * Math.PI.toFloat() * ph)
-                (if (p.solid) c else ledColor(p.palette.sample(ph * 0.2f))).copy(alpha = crest * crest)
+                (if (p.solid) c else ledColor(p.paletteAt(ph * 0.2f))).copy(alpha = crest * crest)
             }))
         } else {
-            val col = if (p.solid) c else ledColor(p.palette.sample(0f))
+            val col = if (p.solid) c else ledColor(p.paletteAt(0f))
             drawRect(Brush.horizontalGradient(listOf(Color.Transparent, col.copy(alpha = 0.35f * p.trail), col, Color.Transparent), startX = size.width * 0.05f, endX = size.width * 0.8f))
         }
         EffectKind.RIPPLE -> {
             val center = Offset(size.width * 0.3f, size.height / 2f)
             listOf(0.15f, 0.4f, 0.65f).forEachIndexed { i, r ->
-                drawCircle(ledColor(p.palette.sample(i * 0.17f)), radius = size.width * r, center = center, style = Stroke(2.dp.toPx()), alpha = 1f - i * 0.25f)
+                drawCircle(ledColor(p.paletteAt(i * 0.17f)), radius = size.width * r, center = center, style = Stroke(2.dp.toPx()), alpha = 1f - i * 0.25f)
             }
         }
         EffectKind.RAINBOW -> drawRect(paletteBrush(p.palette, 1.5f))
         EffectKind.PULSE -> drawRect(
-            Brush.radialGradient(listOf(ledColor(p.palette.sample(0f)), ledColor(p.palette.sample(0.3f)).copy(alpha = 0.6f), Color.Transparent), radius = size.width * 0.45f),
+            Brush.radialGradient(listOf(ledColor(p.paletteAt(0f)), ledColor(p.paletteAt(0.3f)).copy(alpha = 0.6f), Color.Transparent), radius = size.width * 0.45f),
         )
         EffectKind.PLASMA -> {
             drawRect(paletteBrush(p.palette, 0.85f), alpha = 0.85f)
@@ -340,14 +401,14 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
         }
         EffectKind.SPIN -> {
             val center = Offset(size.width / 2f, size.height * 1.1f)
-            val col = ledColor(p.palette.sample(0.1f))
+            val col = ledColor(p.paletteAt(0.1f))
             drawArc(Brush.sweepGradient(listOf(Color.Transparent, col.copy(alpha = 0.5f), col), center = center), 200f, 70f, true, topLeft = Offset(center.x - size.width, center.y - size.width), size = androidx.compose.ui.geometry.Size(size.width * 2, size.width * 2))
         }
         EffectKind.RAIN -> {
             val xs = listOf(0.12f, 0.3f, 0.47f, 0.63f, 0.8f, 0.92f)
             val ys = listOf(0.2f, 0.65f, 0.35f, 0.8f, 0.15f, 0.55f)
             xs.forEachIndexed { i, x ->
-                val col = ledColor(p.palette.sample(0.15f + 0.1f * i))
+                val col = ledColor(p.paletteAt(0.15f + 0.1f * i))
                 val y = size.height * ys[i]
                 drawLine(Brush.verticalGradient(listOf(Color.Transparent, col), startY = y - 9.dp.toPx(), endY = y), Offset(size.width * x, y - 9.dp.toPx()), Offset(size.width * x, y), 2.dp.toPx(), StrokeCap.Round)
             }
@@ -357,11 +418,11 @@ private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
             val h = listOf(0.9f, 0.75f, 0.85f, 0.55f, 0.6f, 0.4f, 0.45f, 0.3f, 0.35f, 0.2f)
             val w = size.width / h.size
             h.forEachIndexed { i, v ->
-                drawRect(ledColor(p.palette.sample(i / h.size.toFloat() * 0.8f)), topLeft = Offset(i * w + 1.dp.toPx(), size.height * (1f - v)), size = androidx.compose.ui.geometry.Size(w - 2.dp.toPx(), size.height * v))
+                drawRect(ledColor(p.paletteAt(i / h.size.toFloat() * 0.8f)), topLeft = Offset(i * w + 1.dp.toPx(), size.height * (1f - v)), size = androidx.compose.ui.geometry.Size(w - 2.dp.toPx(), size.height * v))
             }
         }
         EffectKind.FIRE -> {
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, ledColor(p.palette.sample(0.6f)), ledColor(p.palette.sample(0.25f)))))
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, ledColor(p.paletteAt(0.6f)), ledColor(p.paletteAt(0.25f)))))
             drawRect(Brush.horizontalGradient((0..8).map { if (it % 2 == 0) Color.Black.copy(alpha = 0.55f) else Color.Transparent }), size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.55f))
         }
     }

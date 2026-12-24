@@ -130,7 +130,7 @@ class SweepEffect : Effect {
             if (pos - trailLen - w > hi) { fired[s] = Double.NaN; continue }
             // the band's number (oldest first) picks its colour
             val k = firedCount - Math.floorMod(nextFired - s, MAX_FIRED)
-            val color = if (params.solid) params.color else params.palette.sample((k * BAND_HUE_STEP).toFloat())
+            val color = if (params.solid) params.color else params.paletteAt((k * BAND_HUE_STEP).toFloat())
             for (i in 0 until space.size) {
                 val p = space.along(i, params, dx, dy)
                 val lv = maxOf(bump((p - pos) / w), trail(p, pos, trailLen))
@@ -151,8 +151,8 @@ class SweepEffect : Effect {
         val pos = bandCenter(t, lo, hi, w)
         val trailLen = TRAIL_WIDTHS * w * params.trail.coerceIn(0f, 1f)
         val k = floor(t / PERIOD)
-        val color = if (params.solid) params.color else params.palette.sample((k * BAND_HUE_STEP).toFloat())
-        val prev = if (params.solid) params.color else params.palette.sample(((k - 1) * BAND_HUE_STEP).toFloat())
+        val color = if (params.solid) params.color else params.paletteAt((k * BAND_HUE_STEP).toFloat())
+        val prev = if (params.solid) params.color else params.paletteAt(((k - 1) * BAND_HUE_STEP).toFloat())
         // where the previous band is now (beyond the end), for the rest of its trail
         val prevPos = pos + (hi - lo) + 2f * w
         for (i in 0 until space.size) {
@@ -174,7 +174,7 @@ class SweepEffect : Effect {
             val phase = (p - shift) / lambda
             val d = phase - kotlin.math.round(phase)
             val lv = bump(d * lambda / w).let { it * it }
-            out[i] = scaleColor(if (params.solid) params.color else params.palette.sample(phase * TRAIN_HUE_STEP), lv)
+            out[i] = scaleColor(if (params.solid) params.color else params.paletteAt(phase * TRAIN_HUE_STEP), lv)
         }
     }
 
@@ -296,14 +296,14 @@ class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
             val first = floor((t - life) / autoPeriod).toLong().coerceAtLeast(0)
             val last = floor(t / autoPeriod).toLong()
             for (k in first..last) {
-                ring(space, is3D, ox, oy, oz, t - k * autoPeriod, w, reach, params.palette.sample(k * 0.17f))
+                ring(space, is3D, ox, oy, oz, t - k * autoPeriod, w, reach, params.paletteAt(k * 0.17f))
             }
         }
         for (s in 0 until MAX_TAPS) {
             val t0 = trigT[s]
             if (t0.isNaN() || t < t0) continue
             if (t - t0 > life) { trigT[s] = Double.NaN; continue }
-            ring(space, is3D, ox, oy, oz, t - t0, w, reach, params.palette.sample(0.35f + s * 0.23f))
+            ring(space, is3D, ox, oy, oz, t - t0, w, reach, params.paletteAt(0.35f + s * 0.23f))
         }
         for (s in 0 until MAX_TAPS) {
             val t0 = tapT[s]
@@ -314,7 +314,7 @@ class RippleEffect(private val autoPeriod: Double = 2.2) : Effect {
                 tapT[s] = Double.NaN
                 continue
             }
-            ring(space, is3D, tapX[s], tapY[s], tapZ[s], age, w, tapReach, params.palette.sample(0.5f + s * 0.29f))
+            ring(space, is3D, tapX[s], tapY[s], tapZ[s], age, w, tapReach, params.paletteAt(0.5f + s * 0.29f))
         }
         for (i in 0 until n) {
             out[i] = (ch(r[i]) shl 16) or (ch(g[i]) shl 8) or ch(b[i])
@@ -384,7 +384,7 @@ class RainbowEffect : Effect {
         for (i in 0 until space.size) {
             val p = space.along(i, params, dx, dy)
             val pn = if (range > 1e-6f) (p - lo) / range else 0f
-            out[i] = params.palette.sample(pn * repeats + shift)
+            out[i] = params.paletteAt(pn * repeats + shift)
         }
     }
 
@@ -424,7 +424,7 @@ class PulseEffect : Effect {
                 sqrt(dx * dx + dy * dy)
             }
             val k = 1f - smoothstep(radius - edge, radius + edge, d)
-            out[i] = scaleColor(params.palette.sample(d / reach * 0.6f - drift), k * level)
+            out[i] = scaleColor(params.paletteAt(d / reach * 0.6f - drift), k * level)
         }
     }
 
@@ -448,7 +448,7 @@ class PlasmaEffect : Effect {
             val b = noise(2f * x - 0.25f * tf + 17.3f, 2f * y + 0.3f * tf + 4.1f)
             val f = 0.65f * a + 0.35f * b
             val c = ((f - 0.2f) / 0.6f).coerceIn(0f, 1f)
-            out[i] = params.palette.sample(c * 0.85f + drift)
+            out[i] = params.paletteAt(c * 0.85f + drift)
         }
     }
 
@@ -465,7 +465,7 @@ class PlasmaEffect : Effect {
             val b = noise3(2f * x - 0.22f * tf + 17.3f, 2f * y + 0.27f * tf + 4.1f, 2f * z + 0.1f * tf + 8.8f)
             val f = 0.65f * a + 0.35f * b
             val c = ((f - 0.2f) / 0.6f).coerceIn(0f, 1f)
-            out[i] = params.palette.sample(c * 0.85f + drift)
+            out[i] = params.paletteAt(c * 0.85f + drift)
         }
     }
 

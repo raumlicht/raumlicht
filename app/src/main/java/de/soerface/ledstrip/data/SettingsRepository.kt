@@ -1,6 +1,7 @@
 package de.soerface.ledstrip.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -24,8 +25,16 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[MUSIC_LATENCY] = ms }
     }
 
+    /** Colour correction for the LEDs (see [de.soerface.ledstrip.effects.StripColor]), on by default. */
+    val colorCorrection: Flow<Boolean> = context.dataStore.data.map { it[COLOR_CORRECTION] ?: true }
+
+    suspend fun setColorCorrection(on: Boolean) {
+        context.dataStore.edit { it[COLOR_CORRECTION] = on }
+    }
+
     private companion object {
         val HOST = stringPreferencesKey("wled_host")
         val MUSIC_LATENCY = intPreferencesKey("music_latency_ms")
+        val COLOR_CORRECTION = booleanPreferencesKey("color_correction")
     }
 }

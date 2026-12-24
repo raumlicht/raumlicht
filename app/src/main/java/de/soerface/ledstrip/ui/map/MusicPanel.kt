@@ -223,14 +223,14 @@ private fun Reactions(kind: EffectKind, params: EffectParams, onParams: ((Effect
                         p.copy(modulations = next, reactionsSet = true)
                     }
                 },
-                label = { Text(r.label) },
+                label = { Text(r.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
             )
         }
     }
     mods.forEach { m ->
         val r = MusicReaction.of(m) ?: return@forEach
         if (r !in offered) return@forEach
-        LabeledSlider(r.label, m.amount, { v ->
+        StackedSlider(r.label, m.amount, { v ->
             onParams { p ->
                 val cur = Modulations.effective(p, kind)
                 p.copy(modulations = cur.map { if (r.matches(it)) it.copy(amount = v) else it }, reactionsSet = true)

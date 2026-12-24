@@ -98,6 +98,9 @@ class EffectPlayer(
         params = nextParams
     }
 
+    /** Send the colours corrected for the LEDs ([StripColor]): the strip then looks like the screen. */
+    var colorCorrection: Boolean = false
+
     /** Global brightness 0..1 (squared, like the painter's, see [MapPainter.scale]). */
     var brightness: Float = 1f
 
@@ -185,7 +188,11 @@ class EffectPlayer(
     private suspend fun showFrame() {
         val shown = render()
         val f = (brightness.coerceIn(0f, 1f) * if (flashTest) 1f else layer.brightness(params, inputs)).let { it * it }
-        val sent = if (f >= 1f) shown else IntArray(shown.size) { MapPainter.blend(0, shown[it], f) }
+        val sent = when {
+            colorCorrection -> IntArray(shown.size) { StripColor.toStrip(shown[it], f) }
+            f >= 1f -> shown
+            else -> IntArray(shown.size) { MapPainter.blend(0, shown[it], f) }
+        }
         output.show(LedFrame.fromColors(sent))
         framesShown++
     }
