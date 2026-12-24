@@ -554,7 +554,7 @@ point (keyframes), in 2D and in 3D, across all strips of the room.
 
 Whatever streams to the LEDs keeps going when the app goes to the background, the screen locks
 or you leave the app with **back**: an effect, a playlist, or a painting with something lit. A
-foreground service (`playlist/PlaybackService`, type mediaPlayback, plus microphone while the
+foreground service (`playlist/PlaybackService`, type connectedDevice, plus microphone while the
 music reaction listens) shows the notification "Raumlicht: <preset, effect or Painting>" with
 **Stop** (and, for a playlist, Hold/Resume and Next) and holds a partial wake lock; the output
 keeps its Wi-Fi lock and DDP keep-alive. **Stop** ends the output and hands the strips back to

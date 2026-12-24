@@ -10,7 +10,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- the playlist keeps playing with the screen off: a foreground service with a notification -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- type connectedDevice: the service streams the light to the WLED controllers over Wi-Fi.
+         Android 14+ requires one of its prerequisite permissions with it: CHANGE_NETWORK_STATE
+         (normal, granted at install; the app does not change any network setting). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- "React to music": the beat is found in the microphone's sound (nothing is recorded or sent) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -40,7 +44,7 @@
         <service
             android:name=".playlist.PlaybackService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback|microphone" />
+            android:foregroundServiceType="connectedDevice|microphone" />
     </application>
 
 </manifest>

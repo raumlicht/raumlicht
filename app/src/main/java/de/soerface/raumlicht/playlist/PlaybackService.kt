@@ -24,8 +24,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the LEDs going in the background and with the screen off, whenever something streams to
- * them (a playlist, an effect, a painting): a foreground service (type mediaPlayback, and
- * microphone while the music reaction listens) with the notification "Raumlicht: <what plays>"
+ * them (a playlist, an effect, a painting): a foreground service (type connectedDevice, as it
+ * streams to the WLED controllers over Wi-Fi, and microphone while the music reaction listens) with the notification "Raumlicht: <what plays>"
  * (Stop; for a playlist also Hold/Resume and Next) and a partial wake lock, so the CPU keeps
  * computing frames. The frames themselves come from the process-scoped ViewModel (see
  * [PlaybackBridge]); its output keeps the Wi-Fi lock and the DDP keep-alive. The service stops
@@ -84,19 +84,21 @@ class PlaybackService : Service() {
     }
 
     /**
-     * In the foreground as mediaPlayback, plus microphone while the music reaction listens
-     * (Android 11+; allowed only while the app is in the foreground, as when the user turns music
-     * on: if not, it stays mediaPlayback and the mic hears silence in the background).
+     * In the foreground as connectedDevice (the DDP stream to the WLED controllers; Android 14+
+     * also wants CHANGE_NETWORK_STATE in the manifest for it), plus microphone while the music
+     * reaction listens (Android 11+; allowed only while the app is in the foreground, as when the
+     * user turns music on: if not, it stays connectedDevice and the mic hears silence in the
+     * background).
      */
     private fun enterForeground(status: PlaybackBridge.Status?) {
-        val media = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+        val device = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         val mic = Build.VERSION.SDK_INT >= 30 && PlaybackBridge.micActive.value &&
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(status), if (mic) media or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else media)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(status), if (mic) device or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else device)
         } catch (e: Exception) {
             // not allowed now (in the background): without the microphone
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(status), media)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(status), device)
         }
     }
 

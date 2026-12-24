@@ -875,7 +875,7 @@ current settings and the paths when a map is replaced (`setupPainting`).
 no repeat at round borders, switch times scheduled from the previous switch, a clock jump starts
 the next entry now) driven every 250 ms by the ViewModel; `EffectPlayer.crossfadeTo` keeps the
 old effect running with its own time and blends per channel with a smoothstep. The foreground
-service (`playlist/PlaybackService`, mediaPlayback, partial wake lock) only keeps the process
+service (`playlist/PlaybackService`, connectedDevice, partial wake lock) only keeps the process
 and CPU alive and shows the notification; the frames come from the room's ViewModel, which owns
 the output (`PlaybackBridge` connects them). That ViewModel is process-scoped (`AppScope`), and the
 service runs whenever anything streams (playlist, effect, painting: `DeviceViewModel.syncPlayback`),
