@@ -725,6 +725,10 @@ configured. Needs a Forgejo token with write access to the
 repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
 (default `/run/secrets/soerface_forgejo_token`).
 
+Google Play: a tag `v*` (or running the "Google Play" workflow by hand) makes Forgejo CI build
+the bundle signed with the upload key and upload it (`.forgejo/workflows/play.yml`); setup,
+store texts and console answers in [docs/play-release.md](docs/play-release.md) and `docs/play/`.
+
 ## Project structure
 
 ```

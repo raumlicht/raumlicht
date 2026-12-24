@@ -52,7 +52,8 @@ key (as the Forgejo APKs are). `scripts/publish-apk.sh` always uses the debug ke
 scripts/build-play-bundle.sh
 ```
 
-It runs in the nix dev shell, refuses to build without an upload key, from a shallow clone or
+It runs in the nix dev shell (without nix, or with `RAUMLICHT_NO_NIX=1`, it uses the JDK and
+`ANDROID_HOME` it finds, as in CI), refuses to build without an upload key, from a shallow clone or
 with uncommitted changes, builds `bundleRelease` with `-Praumlicht.requireUploadKey=true`, checks
 that the bundle is not signed with the debug key and copies it to
 `build/play/raumlicht-<versionName>.aab`. Upload that file in the Play Console.
@@ -66,14 +67,95 @@ growing across the rename to Raumlicht (the last `de.soerface.ledstrip` build wa
 
 ## Checklist for the first upload
 
-- Play Console: create the app "Raumlicht", default language, app (not game), free.
+- Play Console: create the app "Raumlicht", default language German (de-DE), app (not game),
+  free.
 - Play App Signing: keep "Google generates and protects the app signing key".
-- Store listing: short and full description ("… for WLED"), icon 512×512, feature graphic
-  1024×500, phone screenshots.
-- App content: privacy policy URL (camera and microphone are used on the phone only, nothing is
-  sent anywhere except DDP/HTTP to the user's own WLED devices), data safety form (no data
-  collected or shared), content rating questionnaire, target audience, ads: none.
-- Permissions: foreground service types `mediaPlayback` and `microphone` need a declaration
-  (with a short video) of why the app plays in the background.
+- Store listing: texts in `docs/play/listing/` (de-DE, en-US), icon 512×512, feature graphic
+  1024×500, phone screenshots (see `docs/play/console-answers.md`, "Graphics").
+- App content: privacy policy URL (below), data safety, content rating, target audience, ads,
+  app access: prepared answers in `docs/play/console-answers.md`.
+- Permissions: foreground service types `mediaPlayback` and `microphone` need a declaration with
+  a short video (shot list in `docs/play/console-answers.md`; also read its warning on
+  `mediaPlayback` vs `connectedDevice`).
 - New personal developer accounts must run a closed test with at least 12 testers for 14 days
-  before production access.
+  before production access (below).
+
+## Privacy policy
+
+`docs/privacy-policy.md` (German and English) and the same as a standalone page,
+`docs/privacy-policy.html`. Before publishing replace `{{DEVELOPER_NAME}}` and
+`{{CONTACT_EMAIL}}` in both (Play shows the contact email publicly anyway). Play needs a public
+URL that is not a PDF and not behind a login; this repository is private, so host the HTML
+somewhere public, for example:
+
+- a static page on the owner's web space (e.g. `https://soerface.de/raumlicht/privacy`),
+- a small **public** Forgejo repository (e.g. `soerface/raumlicht-site`) with Forgejo pages or a
+  raw file link (a raw `.html` from Forgejo may be served as text/plain: check how it renders),
+- GitHub Pages of a public repository with just this file,
+- or a Google Sites page with the text pasted in.
+
+Keep the URL stable: it is entered in the Play Console (App content > Privacy policy) and
+changes there are reviewed.
+
+## Publishing from Forgejo CI
+
+`.forgejo/workflows/play.yml` builds the bundle with `scripts/build-play-bundle.sh` (in a
+`node:22-trixie` container: it installs JDK 21 and the Android SDK, no nix) and uploads it with
+`scripts/play-upload.py` (Python standard library + `openssl`; androidpublisher v3: edit,
+bundle upload, track update, commit, all in one edit).
+
+- **Tag push** `v*` (e.g. `git tag v0.1.120 && git push origin v0.1.120`): uploads to the
+  `internal` track and rolls it out (`completed`). Change the defaults with the repository
+  variables `PLAY_TAG_TRACK` / `PLAY_TAG_STATUS`.
+- **By hand**: Actions > "Google Play" > Run workflow, with `track` (internal, alpha = closed
+  testing, beta = open testing, production), `status` (completed = roll out now, draft = prepare
+  it and roll out in the console) and `upload` (off: only build the signed bundle, kept as a
+  workflow artifact for 30 days).
+- Release notes: `docs/play/release-notes/<lang>/<versionCode>.txt`, else `default.txt`
+  (max. 500 characters; update `default.txt` before a release).
+- The tag only names the commit: `versionCode` is still the commit count, so tag commits on
+  `main` in order. A build is never rebuilt with the same `versionCode` twice (Play refuses it).
+- Locally: `scripts/play-upload.py build/play/raumlicht-<v>.aab --dry-run --version-code <n>
+  --release-notes docs/play/release-notes` prints the planned calls;
+  `python3 scripts/test_play_upload.py` runs the offline tests (needs `openssl`).
+
+### Setup (once, owner)
+
+1. **Runner.** Forgejo Actions are enabled on the repository, but it needs a runner with Docker:
+   check Settings > Actions > Runners (repository, user or site level). If there is none,
+   install `forgejo-runner` on a machine with Docker (at least 4 GB RAM free for Gradle,
+   x86_64: the Android build tools from Maven are x86_64-only) and register it with a
+   registration token from that settings page. The workflow uses `runs-on: docker` (the
+   runner's default label); if the runner has another label, change that one line.
+2. **Upload key** (see above) and its **repository secrets** (Settings > Actions > Secrets):
+   - `PLAY_UPLOAD_KEYSTORE_B64`: the keystore as base64, `base64 -w0 ~/keys/raumlicht-upload.jks`
+   - `PLAY_UPLOAD_KEYSTORE_PASSWORD`, `PLAY_UPLOAD_KEY_ALIAS` (`upload`), `PLAY_UPLOAD_KEY_PASSWORD`
+   - `PLAY_SERVICE_ACCOUNT_JSON`: the whole JSON key file of the service account (step 4)
+   The workflow stops with the list of missing secrets if one is not set.
+3. **First upload by hand.** The Play API can only upload to an app that already has a bundle:
+   create the app in the Play Console, build the bundle locally (`scripts/build-play-bundle.sh`
+   with the same upload key) or with the workflow and `upload` off (download the artifact), and
+   upload it in the console under Test and release > Testing > Internal testing > Create new
+   release. That also enrols the upload key in Play App Signing. While the app is still a
+   draft (never published to any track) the API only accepts releases with status `draft`:
+   run the workflow with `status: draft` until the first release is out (**verify in console**).
+4. **Service account for the API.**
+   1. Google Cloud console (console.cloud.google.com): create a project (e.g. "raumlicht-play")
+      or pick one; APIs & Services > Library > **Google Play Android Developer API** > Enable.
+   2. IAM & Admin > Service accounts > Create (e.g. `forgejo-play`), no project roles needed.
+      Keys > Add key > JSON: this file is `PLAY_SERVICE_ACCOUNT_JSON`. Keep it secret; delete
+      the local copy once it is stored in Forgejo (and in the password manager if you like).
+   3. Play Console > Users and permissions > Invite new users: the service account's email
+      (`…@….iam.gserviceaccount.com`). App permissions: add Raumlicht with "Release apps to
+      testing tracks", "Release to production, exclude devices, and use Play App Signing" (only
+      if CI may publish to production) and "View app information". Account permissions: none.
+      It can take up to a day until the permissions work (**verify**: often minutes).
+   (Linking a Cloud project under Play Console > Setup > API access is no longer required for
+   service accounts; if the console still shows that page, link the same project there.)
+5. **Closed test before production** (new personal developer accounts, **verify in console**):
+   at least **12 testers** opted in to a closed test (track `alpha` or a custom closed track) for
+   **14 consecutive days** before you can apply for production access. Create a Google Group or
+   an email list of testers, share the opt-in link, then publish builds there
+   (`track: alpha`). The internal track does not count for this.
+6. **Identity verification** of the developer account must be finished before the app can be
+   published beyond internal testing (**verify in console**).

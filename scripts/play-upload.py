@@ -274,7 +274,7 @@ def main(argv=None):
         edit = play.insert_edit()
         try:
             code = play.upload_bundle(edit, a.aab, code)
-            print(f"Uploaded {os.path.basename(a.aab)}: versionCode {code}")
+            print(f"{'Would upload' if a.dry_run else 'Uploaded'} {os.path.basename(a.aab)}: versionCode {code}")
             notes = read_release_notes(a.release_notes, code)
             body = track_body(a.track, code, a.status, notes, a.release_name)
             play.update_track(edit, a.track, body)

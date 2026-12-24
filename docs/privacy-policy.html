@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<!-- Generated from docs/privacy-policy.md (pandoc -f gfm -t html5 -s); edit the .md and regenerate,
+     or keep both in sync by hand. Replace {{DEVELOPER_NAME}} and {{CONTACT_EMAIL}} before publishing. -->
+<html xmlns="http://www.w3.org/1999/xhtml" lang="de" xml:lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Raumlicht – Datenschutzerklärung / Privacy policy</title>
+  <style>
+body{max-width:46rem;margin:2rem auto;padding:0 1rem;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1d1d1f;background:#fff}
+h1{font-size:1.6rem}h2{margin-top:2.5rem;border-bottom:1px solid #ddd;padding-bottom:.3rem}h3{margin-top:1.5rem}
+code{font-size:.9em;background:#f2f2f2;padding:0 .2em;border-radius:3px}a{color:#0a5bd3}
+@media (prefers-color-scheme:dark){body{color:#e8e8e8;background:#111}code{background:#222}h2{border-color:#333}a{color:#7ab0ff}}
+</style>
+</head>
+<body>
+<h1
+id="datenschutzerklärung-für-raumlicht--privacy-policy-for-raumlicht">Datenschutzerklärung
+für Raumlicht / Privacy policy for Raumlicht</h1>
+<!-- Before publishing: replace {{DEVELOPER_NAME}} and {{CONTACT_EMAIL}} (also in
+     privacy-policy.html), and set the date. Hosting: docs/play-release.md, "Privacy policy". -->
+
+<p>Stand / Last updated: 2026-12-24</p>
+<p><a href="#deutsch">Deutsch</a> · <a href="#english">English</a></p>
+<h2 id="deutsch">Deutsch</h2>
+<p>Raumlicht (<code>de.soerface.raumlicht</code>) ist eine Android-App,
+mit der du LED-Streifen steuerst, auf denen WLED läuft. Verantwortlich:
+{{DEVELOPER_NAME}}, E-Mail: {{CONTACT_EMAIL}}.</p>
+<p><strong>Kurz:</strong> Raumlicht hat kein Konto, keine Werbung, keine
+Analyse- oder Tracking-Dienste und keinen eigenen Server. Wir erhalten
+keine Daten von dir. Die App spricht nur mit deinen WLED-Geräten in
+deinem lokalen Netzwerk.</p>
+<h3 id="welche-daten-die-app-verarbeitet">Welche Daten die App
+verarbeitet</h3>
+<ul>
+<li><strong>Lokales Netzwerk.</strong> Um WLED-Geräte zu finden, sucht
+die App in deinem WLAN (mDNS und Anfragen an die Adressen deines Netzes)
+und fragt gefundene Geräte nach ihrem Status (<code>/json/info</code>).
+Die Farben der LEDs sendet sie als Echtzeit-Datenstrom (DDP) an deine
+WLED-Geräte. Dieser Verkehr bleibt in deinem lokalen Netzwerk; Adressen,
+Namen und MAC-Adressen deiner Geräte werden nur auf dem Handy
+gespeichert.</li>
+<li><strong>Kamera.</strong> Die Kamera wird nur verwendet, während du
+deine LEDs einmisst (2D- oder 3D-Kalibrierung) oder Streifen zuordnest
+(„Welcher Streifen ist wo?“). Die Bilder werden auf dem Handy
+ausgewertet. Ein Foto der Kalibrierung wird als Hintergrund der
+LED-Karte im App-Speicher abgelegt. Es verlässt das Handy nur, wenn du
+selbst eine Sicherung exportierst (siehe unten).</li>
+<li><strong>Mikrofon.</strong> Das Mikrofon ist nur an, solange „React
+to music“ eingeschaltet ist und ein Effekt läuft (die App zeigt das mit
+einem roten Punkt an; im Hintergrund über die Benachrichtigung). Der Ton
+wird live auf dem Handy ausgewertet (Takt, Bass, Höhen) und sofort
+verworfen. Er wird nie aufgenommen, gespeichert oder gesendet.</li>
+<li><strong>Deine Einstellungen.</strong> Räume, Geräte, Kalibrierungen,
+Gemaltes, Pfade, Presets, Playlists, Farben und Einstellungen liegen im
+privaten Speicher der App auf dem Handy.</li>
+<li><strong>Benachrichtigungen.</strong> Während Licht im Hintergrund
+läuft, zeigt die App eine Benachrichtigung mit Steuerknöpfen. Sie
+enthält keine personenbezogenen Daten.</li>
+</ul>
+<h3 id="sicherungen">Sicherungen</h3>
+<ul>
+<li><strong>Export / Import.</strong> Mit „Export backup…“ speicherst du
+alle Daten der App (einschließlich der Kalibrierungsfotos) als eine
+ZIP-Datei an einem Ort, den du im Dateiauswahldialog von Android wählst,
+z. B. im Handyspeicher oder in einem Cloud-Speicher deiner Wahl. Wohin
+die Datei geht, bestimmst du; für diesen Ort gelten die Bedingungen
+seines Anbieters.</li>
+<li><strong>Android-Sicherung.</strong> Wenn du die Sicherung von
+Android (z. B. Google-Sicherung) eingeschaltet hast, kann Android die
+Daten der App wie bei anderen Apps in deinem Sicherungskonto sichern.
+Das steuerst du in den Android-Einstellungen; wir erhalten diese Daten
+nicht.</li>
+</ul>
+<h3 id="weitergabe">Weitergabe</h3>
+<p>Wir geben keine Daten weiter und verkaufen keine Daten. Die App
+enthält keine Werbung und keine Bibliotheken von Drittanbietern, die
+Daten sammeln.</p>
+<h3 id="berechtigungen">Berechtigungen</h3>
+<p>Kamera (Kalibrierung), Mikrofon (nur für „React to music“), lokales
+Netzwerk / Internet (nur für deine WLED-Geräte), Benachrichtigungen und
+Vordergrunddienst (Licht läuft im Hintergrund weiter), Wake-Lock (der
+Datenstrom läuft bei ausgeschaltetem Bildschirm weiter). Du kannst
+Kamera, Mikrofon und Benachrichtigungen jederzeit in den
+Android-Einstellungen entziehen; die übrigen Funktionen bleiben
+nutzbar.</p>
+<h3 id="löschen">Löschen</h3>
+<p>Alle Daten der App löschst du, indem du die Daten der App in den
+Android-Einstellungen löschst oder die App deinstallierst. Exportierte
+Sicherungsdateien löschst du dort, wo du sie gespeichert hast.</p>
+<h3 id="kinder">Kinder</h3>
+<p>Die App richtet sich nicht an Kinder.</p>
+<h3 id="änderungen-und-kontakt">Änderungen und Kontakt</h3>
+<p>Ändert sich diese Erklärung, steht die neue Fassung unter derselben
+Adresse. Fragen: {{CONTACT_EMAIL}}.</p>
+<p>Raumlicht ist ein unabhängiges Projekt und steht in keiner Verbindung
+zum WLED-Projekt.</p>
+<h2 id="english">English</h2>
+<p>Raumlicht (<code>de.soerface.raumlicht</code>) is an Android app for
+controlling LED strips that run WLED. Responsible: {{DEVELOPER_NAME}},
+email: {{CONTACT_EMAIL}}.</p>
+<p><strong>In short:</strong> Raumlicht has no account, no ads, no
+analytics or tracking services and no server of its own. We receive no
+data from you. The app only talks to your WLED devices on your local
+network.</p>
+<h3 id="what-data-the-app-processes">What data the app processes</h3>
+<ul>
+<li><strong>Local network.</strong> To find WLED devices, the app
+searches your Wi-Fi (mDNS and requests to the addresses of your network)
+and asks the devices it finds for their status
+(<code>/json/info</code>). It sends the LED colours as a realtime stream
+(DDP) to your WLED devices. This traffic stays on your local network;
+the addresses, names and MAC addresses of your devices are stored on the
+phone only.</li>
+<li><strong>Camera.</strong> The camera is used only while you calibrate
+your LEDs (2D or 3D calibration) or identify strips ("Which strip is
+where?"). The pictures are analysed on the phone. One photo of the
+calibration is kept in the app's storage as the background of the LED
+map. It leaves the phone only if you export a backup yourself (see
+below).</li>
+<li><strong>Microphone.</strong> The microphone is on only while "React
+to music" is switched on and an effect is playing (the app shows a red
+dot; in the background, the notification). The sound is analysed live on
+the phone (beat, bass, highs) and discarded immediately. It is never
+recorded, stored or sent.</li>
+<li><strong>Your settings.</strong> Rooms, devices, calibrations,
+paintings, paths, presets, playlists, colours and settings are kept in
+the app's private storage on the phone.</li>
+<li><strong>Notifications.</strong> While light keeps playing in the
+background, the app shows a notification with controls. It contains no
+personal data.</li>
+</ul>
+<h3 id="backups">Backups</h3>
+<ul>
+<li><strong>Export / import.</strong> "Export backup…" saves all of the
+app's data (including the calibration photos) as one ZIP file wherever
+you choose in Android's file picker, e.g. phone storage or a cloud drive
+of your choice. You decide where the file goes; that place's provider's
+terms apply.</li>
+<li><strong>Android backup.</strong> If you have turned on Android's
+backup (e.g. Google backup), Android may back up the app's data to your
+backup account like that of other apps. You control this in Android's
+settings; we do not receive this data.</li>
+</ul>
+<h3 id="sharing">Sharing</h3>
+<p>We do not share or sell any data. The app contains no ads and no
+third-party libraries that collect data.</p>
+<h3 id="permissions">Permissions</h3>
+<p>Camera (calibration), microphone (only for "React to music"), local
+network / internet (only for your WLED devices), notifications and
+foreground service (light keeps playing in the background), wake lock
+(the stream keeps running with the screen off). You can revoke camera,
+microphone and notifications at any time in Android's settings;
+everything else keeps working.</p>
+<h3 id="deletion">Deletion</h3>
+<p>Delete all of the app's data by clearing its storage in Android's
+settings or by uninstalling it. Delete exported backup files where you
+saved them.</p>
+<h3 id="children">Children</h3>
+<p>The app is not directed at children.</p>
+<h3 id="changes-and-contact">Changes and contact</h3>
+<p>If this policy changes, the new version is published at the same
+address. Questions: {{CONTACT_EMAIL}}.</p>
+<p>Raumlicht is an independent project and is not affiliated with the
+WLED project.</p>
+</body>
+</html>
