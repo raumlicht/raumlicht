@@ -82,6 +82,15 @@ data class CalibrationConfig(
      */
     val colorMatrix: List<Float>? = null,
     /**
+     * Colour patterns with a known [colorMatrix]: the LEDs' white (all-on minus all-off on the
+     * LED core pixels) unmixed with it, scaled to its largest channel, when the matrix was
+     * measured. After all-off the runner checks it again: if a channel differs by more than
+     * [colorWhiteTolerance] (white balance or exposure changed, other LEDs), it measures the
+     * primaries in this capture after all. Null: no check.
+     */
+    val colorWhite: List<Float>? = null,
+    val colorWhiteTolerance: Float = 0.1f,
+    /**
      * Colour patterns: if more than this fraction of the LED core pixels cannot decide a channel
      * by [minMargin], the capture adds the grayscale bit frames (and decodes those).
      */
@@ -144,6 +153,10 @@ data class CalibrationStats(
     val colorMode: String? = null,
     /** Colour patterns: the crosstalk matrix used (rows camera R, G, B; columns LED R, G, B). */
     val colorMatrix: List<Float>? = null,
+    /** Colour patterns: [colorMatrix] was measured in this capture (the primary frames), not reused. */
+    val colorMatrixMeasured: Boolean = false,
+    /** Colour patterns: the unmixed white ([CalibrationConfig.colorWhite]) of this capture. */
+    val colorWhite: List<Float>? = null,
     /**
      * Colour patterns: per channel (R, G, B) the margin by which the LED core pixels decide it
      * (10th percentile; 1 = clean, below [CalibrationConfig.minMargin] = undecided).
@@ -393,6 +406,8 @@ class CalibrationDecoder(private val ledCount: Int, private val config: Calibrat
                 else -> null
             },
             colorMatrix = colorInfo?.matrix?.toList(),
+            colorMatrixMeasured = colorInfo?.measured == true,
+            colorWhite = colorInfo?.white?.toList(),
             colorMargins = colorInfo?.margins?.toList(),
         )
     }

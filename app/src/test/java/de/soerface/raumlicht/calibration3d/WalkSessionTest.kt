@@ -124,6 +124,7 @@ class WalkSessionTest {
         s.refineMissing = true
         s.start()
         var refined = 0
+        val chart = ArrayList<Triple<Int, Int, Int>>() // (located before, announced frames, located after)
         for ((k, az) in listOf(0.0, 40.0, 80.0, 120.0, 160.0, 200.0, 240.0, 280.0, 320.0).withIndex()) {
             val before = s.state.value
             val located = before.statuses?.count { it == LedStatus.LOCATED } ?: 0
@@ -144,6 +145,7 @@ class WalkSessionTest {
             assertTrue("no capture at $az°: ${st.error}", captured)
             assertNull(st.error)
             assertEquals("the frame count grew during the capture", announced, maxTotal)
+            chart += Triple(located, announced, st.statuses!!.count { it == LedStatus.LOCATED })
             if (refineDue) {
                 refined++
                 assertEquals(14 + 6, announced)
@@ -155,8 +157,55 @@ class WalkSessionTest {
             if (st.complete) break
         }
         assertTrue("never reached 70 %", refined > 0)
+        renderFramesPerView(chart)
         assertTrue(s.state.value.views.all { it.linked })
         s.stop()
+    }
+
+    /** Frames per view of the walk with the second look: before (every view 14 + 7) and now. */
+    private fun renderFramesPerView(views: List<Triple<Int, Int, Int>>) {
+        val w = 640
+        val h = 360
+        val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val g = img.createGraphics()
+        g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+        g.color = java.awt.Color(24, 24, 24)
+        g.fillRect(0, 0, w, h)
+        val x0 = 50
+        val y0 = h - 50
+        val top = 50
+        val maxFrames = 24
+        fun y(frames: Int) = y0 - (y0 - top) * frames / maxFrames
+        val slot = (w - x0 - 20) / views.size
+        g.color = java.awt.Color(80, 80, 80)
+        for (f in listOf(0, 7, 14, 21)) {
+            g.drawLine(x0, y(f), w - 20, y(f))
+            de.soerface.raumlicht.effects.Render3D.label(g, "$f", 12, y(f) + 5)
+        }
+        for ((k, v) in views.withIndex()) {
+            val (before, announced, after) = v
+            val x = x0 + k * slot + slot / 5
+            val bw = slot * 3 / 5
+            g.color = java.awt.Color(110, 140, 200)
+            g.fillRect(x, y(14), bw, y(0) - y(14))
+            if (announced > 14) {
+                g.color = java.awt.Color(40, 220, 255)
+                g.fillRect(x, y(announced), bw, y(14) - y(announced))
+            }
+            // the old behaviour: every view 14 + 7
+            g.color = java.awt.Color(255, 90, 90)
+            g.stroke = java.awt.BasicStroke(2f, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 1f, floatArrayOf(5f, 4f), 0f)
+            g.drawLine(x - 4, y(21), x + bw + 4, y(21))
+            g.stroke = java.awt.BasicStroke(1f)
+            de.soerface.raumlicht.effects.Render3D.label(g, "${k + 1}", x + bw / 2 - 4, y0 + 18)
+            de.soerface.raumlicht.effects.Render3D.label(g, "${100 * before / 150}%", x, y(announced) - 6, java.awt.Color(200, 200, 200))
+        }
+        de.soerface.raumlicht.effects.Render3D.label(g, "3D walk with the second look: frames per view (blue capture, cyan second look)", 10, 20, java.awt.Color(255, 200, 80))
+        de.soerface.raumlicht.effects.Render3D.label(g, "red dashed: before (every view 14 + 7); % = LEDs located before the view; view number below", 10, 38)
+        g.dispose()
+        val f = java.io.File("build/effects3d/walk-frames-per-view.png")
+        de.soerface.raumlicht.effects.Render3D.write(img, f)
+        println("frames per view image: ${f.absolutePath}")
     }
 
     @Test

@@ -390,6 +390,18 @@ class CalibrationRunner(
                             steps = patterns.steps
                             accepted = accepted.copyOf(steps.size)
                         }
+                        // colour patterns with a matrix from an earlier capture: is the white still
+                        // the same (white balance, exposure)? Else measure the primaries after all.
+                        if (patterns.color && !patterns.primaries) {
+                            val diff = whiteCheck(accepted[0]?.color, frame.color, reference!!, raw)
+                            timings.colorWhiteDiff = diff
+                            if (diff == null || diff > config.colorWhiteTolerance) {
+                                patterns = patterns.with(primaries = true)
+                                steps = patterns.steps
+                                accepted = accepted.copyOf(steps.size)
+                                timings.colorRemeasured = true
+                            }
+                        }
                         timings.sequenceFrames = steps.size
                     }
                     // show the next pattern now: the camera sees it only after its lag, and the
@@ -936,6 +948,21 @@ class CalibrationRunner(
         } catch (e: NoSuchElementException) {
             null
         }
+    }
+
+    /**
+     * Colour patterns with a known matrix: how far the unmixed white of this capture's all-on /
+     * all-off is from [CalibrationConfig.colorWhite] (largest channel difference); null if it
+     * cannot be told (no colour, nothing lit, no reference white).
+     */
+    private fun whiteCheck(on: ColorImage?, off: ColorImage?, onGray: GrayImage, offGray: GrayImage): Float? {
+        val ref = config.colorWhite ?: return null
+        val m = config.colorMatrix ?: return null
+        if (on == null || off == null) return null
+        val d = (onGray - offGray).blurred(0.8f)
+        val noise = CalibrationDecoder.robustSigma(d.data)
+        val w = ColorBits.unmixedWhite(m.toFloatArray(), off, on, d, CalibrationDecoder.ledThreshold(d, noise)) ?: return null
+        return ColorBits.whiteDifference(ref, w)
     }
 
     /** A change of the sequence: [dimmed] = lower LED level, all-on and all-off are taken again. */

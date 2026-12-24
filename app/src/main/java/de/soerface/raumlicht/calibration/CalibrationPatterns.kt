@@ -124,6 +124,7 @@ class CalibrationPatterns(
         inverse: Boolean = this.inverse,
         grayFallback: Boolean = this.grayFallback,
         repairChannel: Int = this.repairChannel,
+        primaries: Boolean = this.primaries,
     ) = CalibrationPatterns(ledCount, level, refineEvery, inverse, color, primaries, grayFallback, repairChannel)
 
     val steps: List<PatternStep> = buildList {

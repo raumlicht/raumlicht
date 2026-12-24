@@ -71,6 +71,10 @@ class CaptureTimings(
     /** Colour patterns, two-channel stage: the channel whose bits were shown again in the other two, -1 none. */
     @Volatile var colorRepair = -1
     @Volatile var colorUndecidedWithout: FloatArray? = null
+    /** Colour patterns with a matrix from an earlier capture: its white check ([CalibrationConfig.colorWhite]), null if none. */
+    @Volatile var colorWhiteDiff: Float? = null
+    /** The white check failed: the primaries were measured in this capture after all. */
+    @Volatile var colorRemeasured = false
 
     @Volatile private var colorDecoding: String? = null
 
@@ -162,6 +166,12 @@ class CaptureTimings(
                     if (colorFallback) append(" -> grayscale bit frames added")
                 }
                 appendLine("Colour patterns: $u$m$wo$then")
+            }
+            if (colorWhiteDiff != null || colorRemeasured) {
+                appendLine(
+                    "Colour matrix: from an earlier view, white check " + (colorWhiteDiff?.let { "%.3f".format(it) } ?: "not possible") +
+                        if (colorRemeasured) " -> primaries measured again" else " -> reused (3 frames saved)",
+                )
             }
             colorDecoding?.let { appendLine(it) }
             appendLine("Retakes $retakes (gyro $retakesByGyro, image $retakesByImage), stale timeouts $staleTimeouts, unchanged $unchangedFrames, partial frames $partialFrames")

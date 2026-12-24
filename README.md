@@ -255,7 +255,9 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   The fallback is always the dense S-curve (LEDs 3.8 px apart: neighbours' colours blend, about
   half the LED pixels undecided), once also the blooming freeform layout; there the capture
   takes 16 frames. Elsewhere colour takes 8 frames (~1.4 s) instead of 11 (~1.8 s), with a
-  slightly larger error (0.15 against 0.10 px). Untested on real phones so far (chroma noise,
+  slightly larger error (0.15 against 0.10 px). In the 3D walk the crosstalk matrix is measured
+  once and reused (3 frames fewer per view), checked against the LEDs' white in every capture
+  (`docs/3d-mapping.md`, "crosstalk matrix once per walk"). Untested on real phones so far (chroma noise,
   real LED spectra). The demo renders colour while the switch is on; the 3D demo walk does not
   (it falls back to the grayscale frames).
 - **Two-channel stage** (colour patterns): a strongly coloured room light (a red or blue LED

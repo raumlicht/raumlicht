@@ -39,15 +39,17 @@ internal class ColorBits(
     override val threshold = CalibrationDecoder.ledThreshold(d, noise)
     override val r = FloatArray(patterns.bits)
 
+    private val colors0 = colors
     private val off = colors.getValue(PatternStep.AllOff)
     private val white = (colors.getValue(PatternStep.AllOn) - off).blurred(BLUR)
     private val codes = (0 until patterns.colorFrames).map { (colors.getValue(PatternStep.ColorCode(it)) - off).blurred(BLUR) }
     /** Two-channel stage: the bits of [CalibrationPatterns.repairChannel], from the repair frames. */
     private val repairs = (0 until patterns.repairFrames).map { (colors.getValue(PatternStep.ColorRepair(it, patterns.repairChannel)) - off).blurred(BLUR) }
 
-    val matrix: FloatArray = config.colorMatrix?.toFloatArray()
-        ?: crosstalk(off, (0 until 3).map { colors[PatternStep.Primary(it)] }, d, threshold)
-        ?: Mat3f.identity()
+    /** Measured from the primary frames if they were taken (also when the runner re-measured a known matrix). */
+    private val measuredMatrix: FloatArray? = crosstalk(off, (0 until 3).map { colors[PatternStep.Primary(it)] }, d, threshold)
+    val measured: Boolean = measuredMatrix != null
+    val matrix: FloatArray = measuredMatrix ?: config.colorMatrix?.toFloatArray() ?: Mat3f.identity()
     private val inverse = Mat3f.inverse(matrix) ?: Mat3f.identity()
     private val wu = FloatArray(3)
     private val cu = FloatArray(3)
@@ -94,6 +96,10 @@ internal class ColorBits(
          * were not used (its bits shown again in the other two, [PatternStep.ColorRepair]).
          */
         val undecidedWithout: FloatArray = FloatArray(3) { undecidedFraction },
+        /** The matrix was measured in this capture. */
+        val measured: Boolean = false,
+        /** The LEDs' white unmixed with [matrix] ([unmixedWhite]). */
+        val white: FloatArray? = null,
     ) {
         /**
          * The channel whose bits to repeat in the other two (the two-channel stage), or -1 if
@@ -133,6 +139,7 @@ internal class ColorBits(
         return Info(
             matrix, margins, if (n == 0) 1f else undecided.toFloat() / n,
             FloatArray(3) { if (n == 0) 1f else without[it].toFloat() / n },
+            measured, unmixedWhite(matrix, off, colors0.getValue(PatternStep.AllOn), d, threshold),
         )
     }
 
@@ -193,5 +200,36 @@ internal class ColorBits(
         }
 
         private const val CLIPPED = 250f
+
+        /**
+         * The LEDs' white (all-on minus all-off, summed over the LED core pixels, clipped ones
+         * left out) unmixed with [matrix], scaled to its largest channel; null if nothing is lit.
+         * With the same camera settings it stays the same from view to view (the LEDs' own white);
+         * a changed white balance or exposure (or a wrong matrix) changes it.
+         */
+        fun unmixedWhite(matrix: FloatArray, off: ColorImage, on: ColorImage, d: GrayImage, threshold: Float): FloatArray? {
+            val inverse = Mat3f.inverse(matrix) ?: return null
+            val cores = coreIndices(d, threshold)
+            var sr = 0f
+            var sg = 0f
+            var sb = 0f
+            for (i in cores) {
+                val r = on.r.data[i]
+                val g = on.g.data[i]
+                val b = on.b.data[i]
+                if (r >= CLIPPED || g >= CLIPPED || b >= CLIPPED) continue
+                sr += r - off.r.data[i]
+                sg += g - off.g.data[i]
+                sb += b - off.b.data[i]
+            }
+            val u = FloatArray(3)
+            Mat3f.apply(inverse, sr, sg, sb, u)
+            val top = max(u[0], max(u[1], u[2]))
+            if (top <= 0f) return null
+            return FloatArray(3) { u[it] / top }
+        }
+
+        /** Largest per-channel difference of two [unmixedWhite]s. */
+        fun whiteDifference(a: List<Float>, b: FloatArray): Float = (0 until 3).maxOf { abs(a[it] - b[it]) }
     }
 }

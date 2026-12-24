@@ -228,6 +228,33 @@ class WalkSession(
     @Volatile var refineMissing: Boolean = false
 
     /**
+     * Colour patterns: measure the camera's crosstalk matrix once per walk and reuse it (3 frames
+     * fewer per view, issue #6). Each capture checks the LEDs' white against the one measured with
+     * it ([CalibrationConfig.colorWhite]) and measures again if it changed; a capture with the
+     * reused matrix whose colours could not be told apart drops it (the next view measures).
+     */
+    @Volatile var reuseColorMatrix: Boolean = true
+
+    @Volatile private var colorMatrix: List<Float>? = null
+    @Volatile private var colorWhite: List<Float>? = null
+
+    /** After decoding a colour capture: keep its measured matrix, or drop a reused one that did not work. */
+    private fun noteColor(r: CalibrationResult) {
+        val st = r.stats
+        val mode = st.colorMode ?: return
+        val clean = r.success && mode == "colour"
+        if (st.colorMatrixMeasured) {
+            if (clean && st.colorMatrix != null && st.colorWhite != null) {
+                colorMatrix = st.colorMatrix
+                colorWhite = st.colorWhite
+            }
+        } else if (!clean) {
+            colorMatrix = null
+            colorWhite = null
+        }
+    }
+
+    /**
      * The refine step for the next capture ([WalkConfig.refineAfterLocated]): null if it does
      * not run (switched off, or too few LEDs located yet), else its config, restricted to the
      * LEDs that still need work.
@@ -588,7 +615,9 @@ class WalkSession(
             val orientation = sensors.orientation()
             val start = clock()
             val decoderConfig = config.decoder.copy(
-                colorPatterns = colorPatterns, refineMissing = refineConfig != null, refine = refineConfig ?: config.decoder.refine,
+                colorPatterns = colorPatterns, refineMissing = refineConfig != null,
+                colorMatrix = colorMatrix.takeIf { colorPatterns && reuseColorMatrix && colorWhite != null },
+                colorWhite = colorWhite.takeIf { colorPatterns && reuseColorMatrix && colorMatrix != null }, refine = refineConfig ?: config.decoder.refine,
                 stripBreaks = stripBreaks, waitForSlowestDevice = stripBreaks.isNotEmpty(),
             )
             val runner = CalibrationRunner(output, camera, decoderConfig, clock, sensors.motion.takeIf { it.available }, config.motion, link)
@@ -691,6 +720,7 @@ class WalkSession(
         try {
             val t0 = System.nanoTime()
             val result = decoded ?: withContext(work) { runner.decode(outcome, System.currentTimeMillis()) }
+            noteColor(result)
             val decodeMs = (System.nanoTime() - t0) / 1_000_000
             val refineLine = (refine?.summary() ?: refineNote)?.let { "\n" + it } ?: ""
             if (!result.success) {

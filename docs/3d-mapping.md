@@ -550,6 +550,70 @@ the extra frames were only discovered after the capture had seemingly finished. 
 
 In the demo walk around the tree (`WalkSessionTest.walkWithTheSecondLookForMissedLeds`) views
 1-6 take 14 frames, from view 7 (114 of 150 located) 20 are announced and the count never grows.
+Chart: `app/build/effects3d/walk-frames-per-view.png` (rendered by that test, not committed).
+
+### Experimental: colour patterns, crosstalk matrix once per walk (issue #6)
+
+The colour patterns measure the camera's crosstalk matrix with three primary frames in every
+capture. The walk now measures it once and reuses it (`WalkSession.reuseColorMatrix`,
+`CalibrationConfig.colorMatrix`): 3 frames fewer per view (8 -> 5 with the fast sequence, 11 ->
+8 in the walk with its sparse frames).
+
+- A capture whose primaries were measured and that decoded cleanly in colour (no two-channel
+  stage, no grayscale fallback) keeps its matrix, together with the LEDs' white unmixed with it
+  (`ColorBits.unmixedWhite`: all-on minus all-off over the LED core pixels, scaled to its
+  largest channel; `CalibrationConfig.colorWhite`).
+- **Check in every capture that reuses it:** right after all-off the runner unmixes this view's
+  white with the stored matrix; if a channel differs by more than 0.1 from the stored white
+  (white balance or exposure changed, clipping, a wrong matrix) it inserts the primaries into
+  this capture after all (`timings.colorRemeasured`; the frame count grows by 3 then) and that
+  measurement is kept.
+- A capture with the reused matrix whose colours could not be told apart (two-channel stage or
+  grayscale fallback) drops it: the next view measures again.
+- Details: "Colour matrix: from an earlier view, white check 0.023 -> reused (3 frames saved)".
+
+`ColorMatrixReuseTest` (through the whole runner, matrix measured on the other layout, i.e. other
+LEDs at another spot, then the scene captured; zigzag and spiral; 11 partly hidden and 3 hidden
+LEDs where noted, not counted):
+
+| condition | mode | found % (min) | wrong % | frames | primaries measured again |
+|---|---|---|---|---|---|
+| plain | measured every view | 100.0 (100.0) | 0.00 | 8.0 | |
+| plain | matrix reused | 100.0 (100.0) | 0.00 | 5.0 | 0/2 |
+| partly hidden | measured every view | 93.2 (93.2) | 0.00 | 8.0 | |
+| partly hidden | matrix reused | 93.2 (93.2) | 0.00 | 5.0 | 0/2 |
+| partly hidden + bloom | measured every view | 94.9 (94.6) | 0.00 | 8.0 | |
+| partly hidden + bloom | matrix reused | 94.9 (94.6) | 0.00 | 5.0 | 0/2 |
+| partly hidden + shake | measured every view | 93.2 (93.2) | 0.00 | 8.0 | |
+| partly hidden + shake | matrix reused | 93.2 (93.2) | 0.00 | 5.0 | 0/2 |
+| red room light | measured every view | 100.0 (100.0) | 0.00 | 10.0 | |
+| red room light | matrix reused | 100.0 (100.0) | 0.00 | 7.0 | 0/2 |
+| blue room light | measured every view | 100.0 (100.0) | 0.00 | 9.0 | |
+| blue room light | matrix reused | 100.0 (100.0) | 0.00 | 9.0 | 2/2 |
+| LED colours vary 20 % | measured every view | 100.0 (100.0) | 0.00 | 8.0 | |
+| LED colours vary 20 % | matrix reused | 100.0 (100.0) | 0.00 | 5.0 | 0/2 |
+| room light turned red since | measured every view | 100.0 (100.0) | 0.00 | 10.0 | |
+| room light turned red since | matrix reused | 100.0 (100.0) | 0.00 | 7.0 | 0/2 |
+| white balance changed since | measured every view | 100.0 (100.0) | 0.00 | 8.0 | |
+| white balance changed since | matrix reused | 100.0 (100.0) | 0.00 | 8.0 | 2/2 |
+| exposure changed since | measured every view | 100.0 (100.0) | 0.00 | 8.0 | |
+| exposure changed since | matrix reused | 100.0 (100.0) | 0.00 | 5.0 | 0/2 |
+
+(Without the refine step; partly hidden LEDs are what it is for.) Found and wrong are the same as
+measuring in every view. The white check is conservative: in the simulation even a changed white
+balance decodes correctly with the old matrix (the division by the unmixed white absorbs it), but
+real cameras' colour pipelines are not linear, so it re-measures. In strong blue light the blue
+channel clips in the white, the check fails and the primaries are measured (no saving there).
+The 3D demo walk renders no colour, so reuse across a whole walk is only tested per capture;
+untested on a real phone.
+
+**Not done:**
+- *Deriving all-on from the code frames:* all-on is the capture's reference (registration, the
+  LED mask that shows the strip switched, the brightness/clipping check before any code frame)
+  and the per-pixel white the colour shares are divided by. The code frames light each LED in a
+  channel only where its code bit is set (LED 0 is dark in all of them), so the white cannot be
+  rebuilt for every LED. Dropping it would cost robustness for one frame.
+- *Two intensity levels per channel* (2 bits per channel): dropped by the tester (issue #6).
 
 ## Several strips (rooms)
 
