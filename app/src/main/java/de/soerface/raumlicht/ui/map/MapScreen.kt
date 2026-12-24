@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -134,6 +135,8 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
             override fun picked(rgb: Int) = viewModel.colorPicked(rgb)
             override fun savePalette(p: de.soerface.raumlicht.effects.CustomPalette) = viewModel.savePalette(p)
             override fun deletePalette(id: String) = viewModel.deletePalette(id)
+            override fun replaceRecent(old: Int, new: Int) = viewModel.replaceRecentColor(old, new)
+            override fun deleteRecent(rgb: Int) = viewModel.deleteRecentColor(rgb)
         }
     }
     val musicActions = remember(viewModel) {
@@ -582,6 +585,7 @@ fun MapScreen(
                 recent = savedColors.recent,
                 onPick = onColor,
                 onCustom = { c -> colorActions?.picked(c); onColor(c) },
+                actions = colorActions,
             ) {
                 Swatch(selected = paint.color == Palette.OFF, onClick = { onColor(Palette.OFF) }, size = 36) {
                     // eraser: an off LED with a slash
@@ -664,13 +668,13 @@ internal fun StackedSlider(label: String, value: Float, onChange: (Float) -> Uni
 internal fun ledColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
 
 @Composable
-internal fun Swatch(selected: Boolean, onClick: () -> Unit, size: Int = 40, content: @Composable () -> Unit) {
+internal fun Swatch(selected: Boolean, onClick: () -> Unit, size: Int = 40, onLongClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     Box(
         Modifier
             .size(size.dp)
             .clip(CircleShape)
             .border(2.dp, if (selected) Amber else Color.Transparent, CircleShape)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding((size / 8).dp)
             .clip(CircleShape),
     ) { content() }

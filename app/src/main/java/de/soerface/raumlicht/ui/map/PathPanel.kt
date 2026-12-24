@@ -57,7 +57,7 @@ interface PathActions {
 
 /** The Path effect's controls: which path, editing it, the selected point's colour and speed, and how the light runs. */
 @Composable
-fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, onParams: ((EffectParams) -> EffectParams) -> Unit, recent: List<Int> = emptyList(), onCustomColor: (Int) -> Unit = {}) {
+fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, onParams: ((EffectParams) -> EffectParams) -> Unit, recent: List<Int> = emptyList(), colorActions: ColorActions? = null, onCustomColor: (Int) -> Unit = {}) {
     val path = state.current
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -87,7 +87,7 @@ fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, on
         val n = path?.points?.size ?: 0
         val sel = state.selectedPoint.takeIf { it in 0 until n }
         when {
-            state.editing && sel != null -> PointEditor(state, sel, actions, recent, onCustomColor)
+            state.editing && sel != null -> PointEditor(state, sel, actions, recent, colorActions, onCustomColor)
             state.editing -> Hint(
                 if (n < 2) "Tap LEDs on the map to add points, or empty space for a free point (3D: in space, at the depth of the selected point). The light runs from point 1 along a smooth curve through them."
                 else "Tap an LED or empty space to add a point · drag a point to move it · tap a point for its colour, speed and width · long press deletes it.",
@@ -125,7 +125,7 @@ private fun Hint(text: String) {
 
 /** The selected point: its colour (swatches or a hue) and its speed. */
 @Composable
-private fun PointEditor(state: PathUiState, index: Int, actions: PathActions, recent: List<Int>, onCustomColor: (Int) -> Unit) {
+private fun PointEditor(state: PathUiState, index: Int, actions: PathActions, recent: List<Int>, colorActions: ColorActions?, onCustomColor: (Int) -> Unit) {
     val p = state.current?.points?.getOrNull(index) ?: return
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -145,6 +145,7 @@ private fun PointEditor(state: PathUiState, index: Int, actions: PathActions, re
         recent = recent,
         onPick = { actions.pointColor(it) },
         onCustom = { onCustomColor(it); actions.pointColor(it) },
+        actions = colorActions,
     )
     LabeledSlider(
         "Speed m/s",

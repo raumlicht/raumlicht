@@ -3,6 +3,7 @@ package de.soerface.raumlicht.ui.map
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -167,7 +168,8 @@ internal fun SwatchStrip(colors: List<Int>, selected: Int?, onPick: (Int) -> Uni
 /**
  * The colour row used wherever one colour is chosen: the default colours ([LedColors]), the
  * recently picked custom ones and a rainbow dot that opens the [ColorPickerDialog]. [extra]
- * (e.g. the eraser) comes last. Scrolls sideways when it does not fit.
+ * (e.g. the eraser) comes last. Scrolls sideways when it does not fit. With [actions], a long
+ * press on a recent colour edits or deletes it; on a default colour it offers a copy to edit.
  */
 @Composable
 fun ColorChoice(
@@ -176,9 +178,13 @@ fun ColorChoice(
     onPick: (Int) -> Unit,
     /** A custom colour was chosen in the picker (to remember it). */
     onCustom: (Int) -> Unit = onPick,
+    actions: ColorActions? = null,
     extra: (@Composable () -> Unit)? = null,
 ) {
     var picker by remember { mutableStateOf(false) }
+    /** The swatch long-pressed (its menu), and the colour being edited (null: none). */
+    var menuFor by remember { mutableStateOf<Int?>(null) }
+    var editFor by remember { mutableStateOf<Int?>(null) }
     val shownRecent = recent.filter { it !in LedColors.colors }.take(4)
     val custom = selected != null && selected != 0 && selected !in LedColors.colors && selected !in shownRecent
     Row(
@@ -187,7 +193,7 @@ fun ColorChoice(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
     ) {
         (LedColors.colors + shownRecent).forEach { c ->
-            Swatch(selected = selected == c, onClick = { onPick(c) }, size = 36) {
+            Swatch(selected = selected == c, onClick = { onPick(c) }, size = 36, onLongClick = if (actions != null) ({ menuFor = c }) else null) {
                 Box(Modifier.fillMaxSize().background(ledColor(c), CircleShape))
             }
         }
@@ -210,6 +216,44 @@ fun ColorChoice(
             onPick = { picker = false; onCustom(it) },
         )
     }
+    val m = menuFor
+    if (m != null && actions != null) {
+        val builtIn = m in LedColors.colors
+        AlertDialog(
+            onDismissRequest = { menuFor = null },
+            title = { Text(if (builtIn) "Default colour" else "Your colour") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(36.dp).background(ledColor(m), CircleShape))
+                    Text(
+                        if (builtIn) "${hex(m)} · the default colours cannot be changed; make a copy to edit." else hex(m),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { menuFor = null; editFor = m }) { Text(if (builtIn) "Duplicate & edit" else "Edit") } },
+            dismissButton = {
+                Row {
+                    if (!builtIn) TextButton(onClick = { menuFor = null; actions.deleteRecent(m) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { menuFor = null }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+    val ed = editFor
+    if (ed != null) {
+        val builtIn = ed in LedColors.colors
+        ColorPickerDialog(
+            initial = ed,
+            recent = recent,
+            title = if (builtIn) "New colour" else "Edit colour",
+            onDismiss = { editFor = null },
+            onPick = { c ->
+                editFor = null
+                if (builtIn) onCustom(c) else { actions?.replaceRecent(ed, c); onPick(c) }
+            },
+        )
+    }
 }
 
 /** What the palette editor needs (implemented by the ViewModel). */
@@ -218,6 +262,10 @@ interface ColorActions {
     fun picked(rgb: Int)
     fun savePalette(p: CustomPalette)
     fun deletePalette(id: String)
+    /** A recent custom colour was edited ([old] → [new], in its place) … */
+    fun replaceRecent(old: Int, new: Int) {}
+    /** … or deleted. */
+    fun deleteRecent(rgb: Int) {}
 }
 
 /**
@@ -304,7 +352,7 @@ fun PaletteEditorDialog(
 
 /** A chip for a custom palette (like the built-in ones' chips). */
 @Composable
-internal fun CustomPaletteChip(p: CustomPalette, selected: Boolean, onClick: () -> Unit) {
+internal fun CustomPaletteChip(p: CustomPalette, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -312,7 +360,7 @@ internal fun CustomPaletteChip(p: CustomPalette, selected: Boolean, onClick: () 
             .height(34.dp)
             .clip(RoundedCornerShape(17.dp))
             .border(2.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(17.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(3.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Brush.horizontalGradient((0..12).map { ledColor(p.sample(it / 12f)) })),

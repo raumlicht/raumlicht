@@ -64,6 +64,11 @@ class ColorsTest {
         s = s.withPalette(CustomPalette("a", "B", listOf(1, 2)))
         assertEquals("B", s.palettes.single().name)
         assertTrue(s.withoutPalette("a").palettes.isEmpty())
+        // a recent colour edited in place (long press), merged if it becomes another recent one, or deleted
+        val r = SavedColors(recent = listOf(0x123456, 0x654321, 0x111111))
+        assertEquals(listOf(0x123456, 0xABCDEF, 0x111111), r.replacingRecent(0x654321, 0xABCDEF).recent)
+        assertEquals(listOf(0x123456, 0x111111), r.replacingRecent(0x654321, 0x111111).recent)
+        assertEquals(listOf(0x123456, 0x111111), r.withoutRecent(0x654321).recent)
     }
 
     @Test

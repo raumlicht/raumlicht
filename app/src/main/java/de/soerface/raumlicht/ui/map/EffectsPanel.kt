@@ -2,6 +2,7 @@ package de.soerface.raumlicht.ui.map
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -135,7 +136,7 @@ fun EffectsPanel(
             }
         }
         if (kind == EffectKind.PATH && paths != null && pathActions != null) {
-            PathPanel(paths, p, pathActions, onParams, colors.recent) { c -> colorActions?.picked(c) }
+            PathPanel(paths, p, pathActions, onParams, colors.recent, colorActions) { c -> colorActions?.picked(c) }
         }
         if (kind.usesDirection && has3D) {
             // directions in the room: the presets (Up = the old Rise) or a swipe on the 3D view
@@ -213,6 +214,7 @@ fun EffectsPanel(
                 recent = colors.recent,
                 onPick = { c -> onParams { it.copy(color = c, solid = true) } },
                 onCustom = { c -> colorActions?.picked(c); onParams { it.copy(color = c, solid = true) } },
+                actions = colorActions,
             )
         }
         if ((!kind.usesColor || kind.colorOrPalette) && kind != EffectKind.PATH) {
@@ -249,7 +251,18 @@ private fun PaletteChoice(
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
         EffectPalette.entries.forEach { pal ->
             val on = p.custom == null && p.palette == pal && usesPalette
-            PaletteChip(pal, selected = on, onClick = { onParams { it.copy(palette = pal, custom = null, solid = false) } }, modifier = Modifier.weight(1f))
+            PaletteChip(
+                pal, selected = on, onClick = { onParams { it.copy(palette = pal, custom = null, solid = false) } }, modifier = Modifier.weight(1f),
+                // long press on a built-in palette: a copy of it to edit (the built-in ones stay as they are)
+                onLongClick = if (colorActions != null) ({
+                    isNew = true
+                    editing = de.soerface.raumlicht.effects.CustomPalette(
+                        java.util.UUID.randomUUID().toString(),
+                        "${pal.label} (mine)",
+                        (0 until 4).map { pal.sample(it / 4f) and 0xFFFFFF },
+                    )
+                }) else null,
+            )
         }
     }
     Row(
@@ -260,11 +273,18 @@ private fun PaletteChoice(
         colors.palettes.forEach { cp ->
             // the effect keeps a copy: the saved one (maybe edited since) counts as the same by its id
             val on = usesPalette && p.custom?.id == cp.id
-            CustomPaletteChip(cp, selected = on, onClick = { onParams { it.copy(custom = cp, solid = false) } })
+            // long press: edit or delete it
+            CustomPaletteChip(
+                cp, selected = on, onClick = { onParams { it.copy(custom = cp, solid = false) } },
+                onLongClick = if (colorActions != null) ({ isNew = false; editing = cp }) else null,
+            )
         }
         // a palette from a preset that is no longer in the app's list
         p.custom?.takeIf { c -> colors.palettes.none { it.id == c.id } }?.let { cp ->
-            CustomPaletteChip(cp, selected = usesPalette, onClick = { onParams { it.copy(custom = cp, solid = false) } })
+            CustomPaletteChip(
+                cp, selected = usesPalette, onClick = { onParams { it.copy(custom = cp, solid = false) } },
+                onLongClick = if (colorActions != null) ({ isNew = true; editing = cp }) else null,
+            )
         }
         if (colorActions != null) {
             TextButton(onClick = {
@@ -298,14 +318,14 @@ private fun paletteBrush(palette: EffectPalette, cycles: Float = 1f): Brush =
     Brush.horizontalGradient((0..12).map { ledColor(palette.sample(it / 12f * cycles)) })
 
 @Composable
-private fun PaletteChip(palette: EffectPalette, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun PaletteChip(palette: EffectPalette, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(17.dp))
             .border(2.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(17.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(3.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(paletteBrush(palette)),
