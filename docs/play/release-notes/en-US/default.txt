@@ -1,1 +1,0 @@
-First release on Google Play: map LED strips with the camera (2D and 3D), paint on the map, effects in space, presets, playlists and music reaction. For WLED.

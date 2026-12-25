@@ -1,36 +1,82 @@
-# Build the signed Android App Bundle and upload it to Google Play (docs/play-release.md, "CI").
+# Google Play: build the signed Android App Bundle and upload it, or move a release between
+# tracks (docs/play-release.md, "Release flow").
 #
-# Runs on a tag push (v*: internal track, rolled out) or by hand (Actions > Google Play > Run
-# workflow: track, status, upload on/off). Needs the repository secrets PLAY_UPLOAD_KEYSTORE_B64,
-# PLAY_UPLOAD_KEYSTORE_PASSWORD, PLAY_UPLOAD_KEY_ALIAS, PLAY_UPLOAD_KEY_PASSWORD and (to upload)
-# PLAY_SERVICE_ACCOUNT_JSON.
+#   push to main      -> track internal, completed; release notes = commit subjects since the
+#                        last upload (skipped if only docs/** or *.md changed; a newer push
+#                        cancels a run of an older one)
+#   tag v*            -> track alpha (closed testing), completed; release notes from
+#                        docs/play/release-notes/<lang>/<tag>.txt (the run fails without them)
+#   Run workflow      -> mode build: like a push, to the chosen testing track
+#                        mode promote: copy a release (no rebuild) from source_track to
+#                        target_track, e.g. alpha -> production, staged to user_fraction
+#                        mode rollout: change the staged rollout on target_track to user_fraction
+#                        mode complete-rollout: roll it out to everyone
 #
-# Tags: the defaults for a tag push can be changed with the repository variables PLAY_TAG_TRACK
-# (default internal) and PLAY_TAG_STATUS (default completed).
+# Production is only reached through promote (by hand); pushes and tags never touch it, and
+# scripts/play-upload.py refuses to upload a bundle to production.
+#
+# Needs the repository secrets PLAY_UPLOAD_KEYSTORE_B64, PLAY_UPLOAD_KEYSTORE_PASSWORD,
+# PLAY_UPLOAD_KEY_ALIAS, PLAY_UPLOAD_KEY_PASSWORD (build) and PLAY_SERVICE_ACCOUNT_JSON (upload,
+# promote).
 name: Google Play
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    # only for branch pushes (Forgejo, like GitHub, ignores path filters for tags)
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "build = build and upload to a testing track; promote = copy a release to another track (e.g. production); rollout = change a staged rollout; complete-rollout = roll it out to everyone"
+        type: choice
+        default: build
+        options: [build, promote, rollout, complete-rollout]
       track:
-        description: "Play track (alpha = closed testing, beta = open testing)"
+        description: "build: testing track (alpha = closed testing, beta = open testing)"
         type: choice
         default: internal
-        options: [internal, alpha, beta, production]
+        options: [internal, alpha, beta]
       status:
-        description: "completed = roll out now; draft = prepare, roll out in the Play Console"
+        description: "build: completed = roll out now; draft = prepare, roll out in the Play Console"
         type: choice
         default: completed
         options: [completed, draft]
       upload:
-        description: "Upload to Google Play (off: only build the signed bundle)"
+        description: "build: upload to Google Play (off: only build the signed bundle)"
         type: boolean
         default: true
+      source_track:
+        description: "promote: from this track"
+        type: choice
+        default: alpha
+        options: [alpha, beta, internal]
+      target_track:
+        description: "promote / rollout / complete-rollout: this track"
+        type: choice
+        default: production
+        options: [production, beta, alpha]
+      version_code:
+        description: "promote: versionCode to promote (empty = the current release on source_track); rollout: the staged one (empty = the current)"
+        type: string
+        default: ""
+      user_fraction:
+        description: "promote / rollout: share of users for a staged rollout, 0 < f <= 1 (1 = everyone at once)"
+        type: string
+        default: "0.2"
+
+# A newer push to main cancels the run of an older one (its upload would be superseded anyway; a
+# cancelled upload never commits its edit). Tags and manual runs queue instead.
+concurrency:
+  group: play-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
   play:
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.mode == 'build'
     # RUNNER LABEL: "docker" is the forgejo-runner default for running jobs in containers.
     # Change it to a label your runner has (Settings > Actions > Runners shows the labels).
     runs-on: docker
@@ -44,9 +90,11 @@ jobs:
       ANDROID_CMDLINE_TOOLS_SHA1: "004febf4fc1c08a429c3a8bb9811ce5b48c69652"
       # Keep in sync with compileSdk / buildToolsVersion (app/build.gradle.kts, flake.nix).
       ANDROID_PACKAGES: "platforms;android-37.0 build-tools;37.0.0"
-      TRACK: ${{ github.event.inputs.track || vars.PLAY_TAG_TRACK || 'internal' }}
-      STATUS: ${{ github.event.inputs.status || vars.PLAY_TAG_STATUS || 'completed' }}
+      # push to main: internal; tag v*: alpha (closed testing); by hand: the chosen testing track
+      TRACK: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.track || (startsWith(github.ref, 'refs/tags/') && 'alpha' || 'internal') }}
+      STATUS: ${{ github.event.inputs.status || 'completed' }}
       UPLOAD: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.upload }}
+      TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
     steps:
       - name: Check secrets
         env:
@@ -66,11 +114,19 @@ jobs:
             echo "::error::Missing repository secrets:$missing (Settings > Actions > Secrets; see docs/play-release.md)"
             exit 1
           fi
-          echo "Track: $TRACK, status: $STATUS, upload: $UPLOAD"
+          case "$TRACK" in internal|alpha|beta) ;; *) echo "::error::not a testing track: $TRACK"; exit 1 ;; esac
+          echo "Track: $TRACK, status: $STATUS, upload: $UPLOAD${TAG:+, tag: $TAG}"
 
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # versionCode = commit count: needs the full history
+          fetch-depth: 0   # versionCode = commit count: needs the full history (and the tags)
+
+      - name: Check the release notes of the tag
+        if: env.TAG != ''
+        run: |
+          # Fails before the long build if docs/play/release-notes/<lang>/$TAG.txt is missing.
+          command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3 >/dev/null; }
+          python3 scripts/play-upload.py notes --notes-dir docs/play/release-notes --notes-key "$TAG"
 
       - name: Install JDK 21 and the Android SDK
         run: |
@@ -101,6 +157,8 @@ jobs:
             echo "ANDROID_SDK_ROOT=$sdk"
           } >> "$GITHUB_ENV"
           git config --global --add safe.directory "$PWD"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          echo "versionCode will be $(git rev-list --count HEAD)"
           java -version
 
       - name: Build the signed bundle
@@ -124,11 +182,16 @@ jobs:
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
-          python3 scripts/play-upload.py "${{ steps.build.outputs.aab }}" \
+          if [ -n "$TAG" ]; then
+            notes="--notes-dir docs/play/release-notes --notes-key $TAG"
+          else
+            notes="--notes-from-git"
+          fi
+          python3 scripts/play-upload.py upload "${{ steps.build.outputs.aab }}" \
             --track "$TRACK" --status "$STATUS" \
             --version-code "${{ steps.build.outputs.version_code }}" \
             --release-name "${{ steps.build.outputs.version_name }}" \
-            --release-notes docs/play/release-notes
+            --draft-on-draft-app $notes
 
       - name: Keep the bundle as an artifact
         if: success()
@@ -143,3 +206,44 @@ jobs:
         if: always()
         run: |
           if [ -f /tmp/raumlicht-keydir ]; then rm -rf "$(cat /tmp/raumlicht-keydir)" /tmp/raumlicht-keydir; fi
+
+  # Moves an existing release between tracks or changes a staged rollout: no build, no upload key.
+  play-release:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode != 'build'
+    runs-on: docker
+    container:
+      image: node:22-trixie
+    timeout-minutes: 15
+    env:
+      MODE: ${{ github.event.inputs.mode }}
+      SOURCE_TRACK: ${{ github.event.inputs.source_track }}
+      TARGET_TRACK: ${{ github.event.inputs.target_track }}
+      VERSION_CODE: ${{ github.event.inputs.version_code }}
+      USER_FRACTION: ${{ github.event.inputs.user_fraction }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          if ! command -v python3 >/dev/null || ! command -v openssl >/dev/null; then
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 openssl ca-certificates >/dev/null
+          fi
+
+      - name: ${{ github.event.inputs.mode }} on Google Play
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -eu
+          [ -n "$PLAY_SERVICE_ACCOUNT_JSON" ] || { echo "::error::Missing repository secret PLAY_SERVICE_ACCOUNT_JSON"; exit 1; }
+          vc=""
+          [ -n "$VERSION_CODE" ] && vc="--version-code $VERSION_CODE"
+          case "$MODE" in
+            promote)
+              python3 scripts/play-upload.py promote --from-track "$SOURCE_TRACK" --to-track "$TARGET_TRACK" \
+                --user-fraction "$USER_FRACTION" $vc ;;
+            rollout)
+              python3 scripts/play-upload.py rollout --track "$TARGET_TRACK" --user-fraction "$USER_FRACTION" $vc ;;
+            complete-rollout)
+              python3 scripts/play-upload.py complete --track "$TARGET_TRACK" $vc ;;
+            *) echo "::error::unknown mode $MODE"; exit 1 ;;
+          esac

@@ -5,10 +5,10 @@ with an **upload key**. Google Play re-signs the app for users with the **app si
 keeps (Play App Signing); the upload key only proves to Play that a bundle comes from us, and a
 lost upload key can be reset through Play support.
 
-The builds on our Forgejo release (`scripts/publish-apk.sh`) stay signed with the public key in
-`keystore/` and are a separate install source: an APK from Forgejo and the app from Play do not
-install over each other (different signatures). Use one or the other on a phone, and move
-between them with **Export backup** / **Import backup**.
+The APK on our Forgejo release (`scripts/publish-apk.sh`) is a separate app, **Raumlicht Dev**
+(`de.soerface.raumlicht.dev`, build type `dev`, signed with the public key in `keystore/`, icon
+with a yellow DEV band). It installs next to the Play app with its own data; move rooms between
+the two with **Export backup** / **Import backup**. See "Release flow" below.
 
 ## The upload key (once)
 
@@ -93,27 +93,113 @@ soerface.de.
 Keep the URL stable: it is entered in the Play Console (App content > Privacy policy) and
 changes there are reviewed.
 
-## Publishing from Forgejo CI
+## Release flow
 
-`.forgejo/workflows/play.yml` builds the bundle with `scripts/build-play-bundle.sh` (in a
-`node:22-trixie` container: it installs JDK 21 and the Android SDK, no nix) and uploads it with
-`scripts/play-upload.py` (Python standard library + `openssl`; androidpublisher v3: edit,
-bundle upload, track update, commit, all in one edit).
+| What | Where it goes | Who sees it |
+|---|---|---|
+| `scripts/publish-apk.sh` (by hand) | Forgejo release `latest`: `raumlicht-dev-latest.apk` | anyone with the link; devices without Google, or Dev next to Play |
+| push to `main` | Play **internal testing**, rolled out | internal testers (up to 100, instant, no review) |
+| tag `v*` | Play **closed testing** (track `alpha`), rolled out | closed testers (opt-in link; Google reviews it) |
+| "Google Play" workflow, mode `promote` | Play **production**, staged | everyone, after Google's review |
 
-- **Tag push** `v*` (e.g. `git tag v0.1.120 && git push origin v0.1.120`): uploads to the
-  `internal` track and rolls it out (`completed`). Change the defaults with the repository
-  variables `PLAY_TAG_TRACK` / `PLAY_TAG_STATUS`.
-- **By hand**: Actions > "Google Play" > Run workflow, with `track` (internal, alpha = closed
-  testing, beta = open testing, production), `status` (completed = roll out now, draft = prepare
-  it and roll out in the console) and `upload` (off: only build the signed bundle, kept as a
-  workflow artifact for 30 days).
-- Release notes: `docs/play/release-notes/<lang>/<versionCode>.txt`, else `default.txt`
-  (max. 500 characters; update `default.txt` before a release).
-- The tag only names the commit: `versionCode` is still the commit count, so tag commits on
-  `main` in order. A build is never rebuilt with the same `versionCode` twice (Play refuses it).
-- Locally: `scripts/play-upload.py build/play/raumlicht-<v>.aab --dry-run --version-code <n>
-  --release-notes docs/play/release-notes` prints the planned calls;
-  `python3 scripts/test_play_upload.py` runs the offline tests (needs `openssl`).
+Production is only ever reached through the manual `promote`, and only after the owner's
+explicit go-ahead for that version. Pushes and tags never touch production, the build mode of
+the workflow offers only testing tracks, and `scripts/play-upload.py upload` refuses production.
+
+### Raumlicht Dev (Forgejo)
+
+`scripts/publish-apk.sh` builds `assembleDev` (the release build with `applicationIdSuffix
+".dev"`, label "Raumlicht Dev", icon from `app/src/dev/res`) and replaces the rolling release
+`latest` with `raumlicht-dev-latest.apk` and `raumlicht-dev-<sha>.apk`. It is for devices
+without Google and for running the newest build next to the Play version; testers use Play.
+The Play bundle is not affected: `bundleRelease` is still `de.soerface.raumlicht` (never change
+that, Play identifies the app by it).
+
+### main -> internal testing (automatic)
+
+Every push to `main` (`.forgejo/workflows/play.yml`) builds the bundle and uploads it to the
+`internal` track as `completed`. Pushes that only change `docs/**` or `*.md` do not run it. A
+newer push cancels a still running upload of an older one (an upload that is cancelled never
+commits its edit, so nothing half-done reaches Play).
+
+While the app is still a draft on Play (no release ever rolled out), Play only accepts draft
+releases: then the upload falls back to `draft` with a warning in the log, and the release has
+to be rolled out once in the Play Console (Test and release > Internal testing).
+
+Release notes are generated: the commit subjects since the highest versionCode on any Play track
+(the last upload), newest first, `• <subject>` per line, the same English text for en-US and
+de-DE, cut cleanly at 500 characters (`• … and N more`). Preview them locally:
+
+```sh
+python3 scripts/play-upload.py notes --notes-from-git --since-code <last uploaded versionCode>
+```
+
+### tag -> closed testing (automatic)
+
+A tag `v*` uploads its commit to the `alpha` track (closed testing) as `completed`. Its release
+notes come from **`docs/play/release-notes/<lang>/<tag>.txt`**, for every language folder
+(`de-DE`, `en-US`), at most 500 characters each. **If one is missing, the run fails** right at
+the start, before the build: testers of a closed test should get real notes, not commit
+subjects or stale text (fix: write the notes, commit, and tag the new commit).
+
+Cutting a release, e.g. `v0.2.0`:
+
+```sh
+$EDITOR docs/play/release-notes/en-US/v0.2.0.txt docs/play/release-notes/de-DE/v0.2.0.txt
+python3 scripts/play-upload.py notes --notes-dir docs/play/release-notes --notes-key v0.2.0  # check
+git add docs/play/release-notes && git commit -m "Release notes for v0.2.0"
+git push origin main
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+(Pushing only the notes is docs-only and does not trigger an internal upload.) The tag name is
+free (`v` + anything); the app's `versionName` stays `0.1.<versionCode>-<sha>`. If Play has the
+tagged commit's versionCode already (it went to internal before), the tag run reuses that
+bundle and only adds it to closed testing. Tag commits on `main` in order: Play needs higher
+versionCodes for newer releases.
+
+### promote -> production (by hand, after the owner's go-ahead)
+
+Actions > "Google Play" > Run workflow, **mode `promote`**: copies a release from
+`source_track` (default `alpha`) to `target_track` (default `production`), **without
+rebuilding**: the exact bundle the testers had, with its release notes.
+- `version_code`: which release; empty = the current release on the source track.
+- `user_fraction`: share of users for a **staged rollout**, default `0.2` (20 %); `1` = everyone
+  at once. The previous production release stays for the others.
+
+Then, while it is staged:
+- mode **`rollout`** with a new `user_fraction` (e.g. `0.5`) widens it (or resumes a rollout
+  halted in the Play Console),
+- mode **`complete-rollout`** rolls it out to everyone.
+
+Each production change goes through Google's review first (Play Console > Publishing overview);
+with "Managed publishing" on, it waits for you to publish it there. To stop a bad rollout,
+halt it in the Play Console (Test and release > Production > Halt rollout). The first production
+release of the app may not allow a staged rollout (**verify in console**); then promote with
+`user_fraction` `1`.
+
+The same from a shell (needs the service account key; `--dry-run` prints the calls):
+
+```sh
+python3 scripts/play-upload.py promote --from-track alpha --to-track production --user-fraction 0.2
+python3 scripts/play-upload.py rollout --track production --user-fraction 0.5
+python3 scripts/play-upload.py complete --track production
+```
+
+### Manual builds
+
+Mode **`build`** builds and uploads like a push, to a testing track of your choice (`internal`,
+`alpha`, `beta`), with `status` (`completed`, or `draft` to roll it out in the console) and
+`upload` (off: only build the signed bundle, kept as a workflow artifact for 30 days). Release
+notes are generated from git as for `main`.
+
+### Versions and the CI checkout
+
+`versionCode` is the commit count, so the checkout has the full history (`fetch-depth: 0`;
+`scripts/build-play-bundle.sh` refuses a shallow clone). A versionCode is never uploaded twice
+(Play refuses it); a re-run of the same commit reuses the bundle on Play.
+
+Offline tests of the upload script: `python3 scripts/test_play_upload.py` (needs `openssl`).
 
 ### Setup (once, owner)
 
@@ -151,7 +237,9 @@ bundle upload, track update, commit, all in one edit).
 5. **Closed test before production** (new personal developer accounts, **verify in console**):
    at least **12 testers** opted in to a closed test (track `alpha` or a custom closed track) for
    **14 consecutive days** before you can apply for production access. Create a Google Group or
-   an email list of testers, share the opt-in link, then publish builds there
-   (`track: alpha`). The internal track does not count for this.
+   an email list of testers, share the opt-in link, then publish builds there (tags `v*`).
+   The internal track does not count for this. The `alpha` track ("Closed testing" in the
+   console) exists by default; set up its testers (Test and release > Testing > Closed testing >
+   Manage track > Testers) before the first tag.
 6. **Identity verification** of the developer account must be finished before the app can be
    published beyond internal testing (**verify in console**).
