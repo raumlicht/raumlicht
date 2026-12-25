@@ -55,6 +55,8 @@ data class CalibrationUiState(
     val analysing: Boolean = false,
     /** The capture was stopped (the camera moved too much, or the strip stopped responding). */
     val aborted: String? = null,
+    /** Why the capture was stopped (for the text shown; [aborted] is the technical message). */
+    val abortReason: de.soerface.raumlicht.calibration.CaptureAbort? = null,
     /** The strip stopped following the stream during the capture: paused, reconnecting. */
     val stripLost: Boolean = false,
     val result: CalibrationResult? = null,
@@ -208,7 +210,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                 when (outcome) {
                     is CaptureOutcome.Aborted -> {
                         linkJob?.cancel()
-                        _state.update { it.copy(aborted = outcome.message, holdStill = false, stripLost = false, details = details(runner, diagnostics)) }
+                        _state.update { it.copy(aborted = outcome.message, abortReason = outcome.reason, holdStill = false, stripLost = false, details = details(runner, diagnostics)) }
                         showFramingFrame(out)
                     }
                     is CaptureOutcome.Completed -> {
@@ -303,7 +305,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         _state.update {
             it.copy(
                 step = CalibrationStep.CAPTURE, captured = false, analysing = false, refining = true, refineFrame = 0, refineTotal = 0,
-                aborted = null, error = null, stripLost = false, holdStill = false, merge = null,
+                aborted = null, abortReason = null, error = null, stripLost = false, holdStill = false, merge = null,
             )
         }
         job = viewModelScope.launch {

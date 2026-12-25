@@ -1,5 +1,11 @@
 package de.soerface.raumlicht.ui.calibration
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import de.soerface.raumlicht.ui.theme.RlIcons
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -68,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import de.soerface.raumlicht.ui.map.quality
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -95,6 +102,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
         LaunchedEffect(Unit) { onDone() }
         return
     }
+    val context = LocalContext.current
     val vm: CalibrationViewModel = viewModel()
     vm.stripBreaks = session.addressing.breaks.sorted()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -114,7 +122,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             (0 until a.size).map { d ->
                 val id = a.segments[d].deviceId
                 RecalibrationTarget(
-                    d, session.devices.firstOrNull { it.deviceId == id }?.label ?: "Strip ${d + 1}", a.range(d),
+                    d, session.devices.firstOrNull { it.deviceId == id }?.label ?: context.getString(R.string.strip_n, d + 1), a.range(d),
                     base?.second?.let { c -> a.range(d).all { c[it] } } ?: false,
                 )
             },
@@ -215,7 +223,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                         vm.config.maxSide,
                     )
                 } catch (e: Exception) {
-                    cameraError = "Camera unavailable: ${e.message}"
+                    cameraError = context.getString(R.string.camera_unavailable, e.message ?: e.toString())
                 }
             }
             DisposableEffect(capture) { onDispose { capture.close() } }
@@ -232,7 +240,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             }
             CalibrationScreen(
                 state = (if (cameraError != null) state.copy(error = cameraError) else state).copy(
-                    motionNote = if (sensorSilent) "The motion sensor sends no data (on GrapheneOS: allow the Sensors permission). Using the camera image only." else null,
+                    motionNote = if (sensorSilent) stringResource(R.string.calib_no_sensor) else null,
                 ),
                 demo = false,
                 onBack = back,
@@ -305,24 +313,22 @@ internal fun CameraPermissionGate(onBack: () -> Unit, content: @Composable () ->
     }
     CalibrationScaffold(onBack = onBack) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Camera access", style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.calib_camera_title), style = MaterialTheme.typography.headlineSmall)
             Text(
-                "To learn where each LED is, the app watches the strip with the camera while it " +
-                    "lights up different LEDs. The images are only analysed on this phone and are " +
-                    "not stored or sent anywhere.",
+                stringResource(R.string.calib_camera_text),
             )
             if (denied) {
                 Text(
-                    "Camera access was denied. If Android no longer asks, enable it in the app settings.",
+                    stringResource(R.string.calib_camera_denied),
                     color = MaterialTheme.colorScheme.error,
                 )
                 OutlinedButton(onClick = {
                     context.startActivity(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
                     )
-                }) { Text("Open app settings") }
+                }) { Text(stringResource(R.string.action_app_settings)) }
             }
-            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
+            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text(stringResource(R.string.calib_allow_camera)) }
         }
     }
 }
@@ -333,8 +339,8 @@ private fun CalibrationScaffold(onBack: () -> Unit, content: @Composable () -> U
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Calibrate") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                title = { Text(stringResource(R.string.calib_title)) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
             )
         },
     ) { padding ->
@@ -405,7 +411,7 @@ fun CalibrationScreen(
 @Composable
 private fun StepIndicator(step: CalibrationStep) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf("Frame", "Capture", "Check").forEachIndexed { i, label ->
+        listOf(stringResource(R.string.calib_step_frame), stringResource(R.string.calib_step_capture), stringResource(R.string.calib_step_check)).forEachIndexed { i, label ->
             val active = i == step.ordinal
             val done = i < step.ordinal
             Box(
@@ -437,32 +443,31 @@ private fun FramePanel(
         val only = targets.firstOrNull { it.device == state.only }
         if (targets.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = only == null, onClick = { onOnly(null) }, label = { Text("Whole room") })
+                FilterChip(selected = only == null, onClick = { onOnly(null) }, label = { Text(stringResource(R.string.calib_whole_room)) })
                 for (t in targets) {
                     FilterChip(
                         selected = only == t,
                         onClick = { onOnly(t.device) },
-                        label = { Text(if (t.inMap) "Only ${t.label}" else "Add ${t.label}") },
+                        label = { Text(stringResource(if (t.inMap) R.string.room_only_strip else R.string.calib_add_strip, t.label)) },
                     )
                 }
             }
         }
         Text(
-            if (only == null) "Fit the whole strip inside the corners."
-            else "Fit ${only.label} and part of another strip inside the corners.",
+            if (only == null) stringResource(R.string.calib_fit_all)
+            else stringResource(R.string.calib_fit_one, only.label),
             style = MaterialTheme.typography.titleMedium,
         )
         if (only != null) {
             Text(
-                (if (only.inMap) "Only ${only.label}'s place in the map changes. " else "${only.label} is not in the room's map yet. ") +
-                    "The other strips' LEDs in the picture place it in the map; the more of them, the better.",
+                stringResource(if (only.inMap) R.string.calib_only_changes else R.string.calib_not_in_map, only.label) + " " +
+                    stringResource(R.string.calib_others_place),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Text(
-            if (demo) "Demo mode: a virtual camera looks at the simulated strip. Long-press the stability indicator to shake it."
-            else "Prop the phone up or hold it still. A dim room works best.",
+            stringResource(if (demo) R.string.calib_demo_help else R.string.calib_frame_help),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -477,7 +482,7 @@ private fun FramePanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             StabilityChip(state.stability, onShake)
             Spacer(Modifier.weight(1f))
-            Button(onClick = onStart) { Text("Start") }
+            Button(onClick = onStart) { Text(stringResource(R.string.calib_start_capture)) }
         }
     }
 }
@@ -487,18 +492,26 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
     val aborted = state.aborted
     if (aborted != null) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Capture stopped", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-            Text(aborted, style = MaterialTheme.typography.bodyMedium)
-            state.details?.let { DetailsToggle(it) }
-            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Retry") }
+            Text(stringResource(R.string.calib_stopped), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            Text(
+                when (state.abortReason) {
+                    de.soerface.raumlicht.calibration.CaptureAbort.SHAKING -> stringResource(R.string.calib_abort_shaking)
+                    de.soerface.raumlicht.calibration.CaptureAbort.DRIFT, de.soerface.raumlicht.calibration.CaptureAbort.ROTATION -> stringResource(R.string.calib_abort_drift)
+                    de.soerface.raumlicht.calibration.CaptureAbort.STRIP_NOT_RESPONDING -> stringResource(R.string.calib_abort_strip)
+                    null -> aborted
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            DetailsToggle(listOfNotNull(aborted, state.details).joinToString("\n"))
+            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_try_again)) }
         }
         return
     }
     if (state.captured) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("All pictures taken – you can put the phone down.", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.calib_all_taken), style = MaterialTheme.typography.titleMedium)
             Text(
-                "Working out where each LED is. This takes a few seconds.",
+                stringResource(R.string.calib_working),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -509,7 +522,7 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (state.refineTotal == 0) "Checking for missed LEDs…" else "Looking again for missed LEDs: ${state.refineFrame}/${state.refineTotal}",
+                    if (state.refineTotal == 0) stringResource(R.string.calib_refine_checking) else stringResource(R.string.calib_refine_progress, state.refineFrame, state.refineTotal),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -518,7 +531,7 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
             if (state.refineTotal == 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Amber)
             else LinearProgressIndicator(progress = { state.refineFrame.toFloat() / state.refineTotal }, modifier = Modifier.fillMaxWidth(), color = Amber)
             Text(
-                "Experimental: only the LEDs the camera missed blink now; a few found ones glow dim blue. Keep the camera still.",
+                stringResource(R.string.calib_refine_help),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -528,10 +541,8 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                buildString {
-                    append(if (state.frame == 0 && state.retakes == 0) "Getting ready…" else "Frame ${state.frame}/${state.totalFrames}")
-                    if (state.retakes > 0) append(" · ${state.retakes} re-take${if (state.retakes == 1) "" else "s"}")
-                },
+                (if (state.frame == 0 && state.retakes == 0) stringResource(R.string.calib_getting_ready) else stringResource(R.string.calib_frame_of, state.frame, state.totalFrames)) +
+                    if (state.retakes > 0) " · " + pluralStringResource(R.plurals.calib_retakes, state.retakes, state.retakes) else "",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
@@ -543,22 +554,22 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
             color = Amber,
         )
         if (state.stripLost) {
-            Text("Lost connection to the strip – reconnecting…", style = MaterialTheme.typography.titleMedium, color = MovingRed)
+            Text(stringResource(R.string.calib_strip_lost), style = MaterialTheme.typography.titleMedium, color = MovingRed)
             Text(
-                "The strip stopped showing the patterns. Keep the phone where it is; the affected pictures are taken again once it responds.",
+                stringResource(R.string.calib_strip_lost_help),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else if (state.holdStill) {
-            Text("Hold still…", style = MaterialTheme.typography.titleMedium, color = MovingRed)
+            Text(stringResource(R.string.identify_hold_still), style = MaterialTheme.typography.titleMedium, color = MovingRed)
             Text(
-                "The camera moved while taking a picture. It is taken again once the phone is steady.",
+                stringResource(R.string.calib_moved_help),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
             Text(
-                "Keep the camera still while the strip blinks.",
+                stringResource(R.string.calib_keep_still),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -574,7 +585,7 @@ private fun AnalysingView(reference: GrayImage) {
         Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator(color = Amber)
-            Text("Analysing…", style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Text(stringResource(R.string.calib_analysing), style = MaterialTheme.typography.titleMedium, color = Color.White)
         }
     }
 }
@@ -593,25 +604,24 @@ private fun CheckPanel(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val merged = merge.map
             if (merged != null) {
-                Text("Strip placed into the room's map", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.calib_merged), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "${merge.targetFound} of its LEDs were found; ${merge.inliers} LEDs of the other strips placed it " +
-                        "(they agree to %.1f px).".format(merge.rmsPx) +
-                        if (merge.model == de.soerface.raumlicht.calibration.MapMerge.Model.SIMILARITY) " With so few of them the placement is approximate; more of the other strips in view make it exact." else "",
+                    stringResource(R.string.calib_merged_text, merge.targetFound, merge.inliers, "%.1f".format(merge.rmsPx)) +
+                        if (merge.model == de.soerface.raumlicht.calibration.MapMerge.Model.SIMILARITY) " " + stringResource(R.string.calib_merged_approx) else "",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Text("Could not place the strip", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.calib_merge_failed), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                 Text(merge.failure ?: "", style = MaterialTheme.typography.bodyMedium)
             }
             LookAgainButton(onLookAgain)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Retry") }
-                if (merged != null) Button(onClick = { onSave(merged) }, modifier = Modifier.weight(1f)) { Text("Save") }
+                OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_try_again)) }
+                if (merged != null) Button(onClick = { onSave(merged) }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_save)) }
             }
             if (map.foundCount > 0) {
-                TextButton(onClick = { onSave(map) }) { Text("Save this picture as the whole room's map instead") }
+                TextButton(onClick = { onSave(map) }) { Text(stringResource(R.string.calib_save_whole)) }
             }
             state.details?.let { DetailsToggle(it) }
         }
@@ -619,33 +629,36 @@ private fun CheckPanel(
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (map != null) {
-            Text("${map.foundCount} of ${map.ledCount} LEDs found", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.calib_found, map.foundCount, map.ledCount), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                de.soerface.raumlicht.ui.map.QualityBadge(map.quality())
+            }
             Text(
-                buildString {
-                    if (map.estimatedCount > 0) append(
-                        "Hollow circles: ${map.estimatedCount} LEDs the camera did not see; their position " +
-                            "is guessed from their neighbours (they are not broken). ",
-                    )
-                    append("Filled dots were seen. Colors run from LED 0 (red) along the strip; check they follow it.")
-                    if (result.stats.saturation > 0.4f) append(" The LEDs look overexposed; a darker room may give a better map.")
-                    result.stats.refineTried?.let { tried ->
-                        append(" Experimental second look: ${result.stats.recovered} of the $tried missed LEDs found.")
-                    }
-                    state.refine?.takeIf { it.recovered == 0 && it.message != null }?.let { r ->
-                        append(" Second look: ${r.message}.")
-                    }
-                },
+                listOfNotNull(
+                    if (map.estimatedCount > 0) stringResource(R.string.calib_hollow, map.estimatedCount) else null,
+                    stringResource(R.string.calib_filled),
+                    if (result.stats.saturation > 0.4f) stringResource(R.string.calib_overexposed) else null,
+                    result.stats.refineTried?.let { tried -> stringResource(R.string.calib_second_look, result.stats.recovered, tried) },
+                    state.refine?.takeIf { it.recovered == 0 && it.message != null }?.let { r -> stringResource(R.string.calib_second_look_failed, r.message ?: "") },
+                ).joinToString(" "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            Text("Calibration failed", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-            Text(result.failure?.message ?: "", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.calib_failed), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            Text(
+                when (result.failure?.reason) {
+                    de.soerface.raumlicht.calibration.FailureReason.MOTION -> stringResource(R.string.calib_fail_motion)
+                    de.soerface.raumlicht.calibration.FailureReason.NOT_ENOUGH_LEDS -> stringResource(R.string.calib_fail_leds, result.stats.found, result.stats.ledCount)
+                    null -> ""
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         LookAgainButton(onLookAgain)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Retry") }
-            Button(onClick = { map?.let(onSave) }, enabled = map != null, modifier = Modifier.weight(1f)) { Text("Save map") }
+            OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_try_again)) }
+            Button(onClick = { map?.let(onSave) }, enabled = map != null, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.calib_save_map)) }
         }
         state.details?.let { DetailsToggle(it) }
     }
@@ -663,9 +676,9 @@ private const val LOOK_AGAIN_SETTLE_MILLIS = 800L
 private fun LookAgainButton(onLookAgain: (() -> Unit)?) {
     if (onLookAgain == null) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick = onLookAgain, modifier = Modifier.fillMaxWidth()) { Text("Look again for missed LEDs") }
+        OutlinedButton(onClick = onLookAgain, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.calib_look_again)) }
         Text(
-            "Experimental: point the phone at the strip again from where you captured it.",
+            stringResource(R.string.calib_look_again_help),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -681,7 +694,7 @@ fun ExperimentalDetectionSettings(detection: ExperimentalDetection, onChange: (E
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Experimental detection",
+                stringResource(R.string.calib_experimental),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f).clickable { onChange(detection.copy(enabled = !detection.enabled)) },
             )
@@ -695,8 +708,8 @@ fun ExperimentalDetectionSettings(detection: ExperimentalDetection, onChange: (E
                     Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).clickable { onToggle(!checked) })
                 }
             }
-            Option("Colour patterns (fewer frames)", detection.colorPatterns) { onChange(detection.copy(colorPatterns = it)) }
-            Option("Look again for missed LEDs", detection.refineMissing) { onChange(detection.copy(refineMissing = it)) }
+            Option(stringResource(R.string.calib_color_patterns), detection.colorPatterns) { onChange(detection.copy(colorPatterns = it)) }
+            Option(stringResource(R.string.calib_look_again), detection.refineMissing) { onChange(detection.copy(refineMissing = it)) }
         }
     }
 }
@@ -707,7 +720,7 @@ private fun DetailsToggle(details: String) {
     var open by remember { mutableStateOf(false) }
     Column {
         Text(
-            if (open) "Hide details" else "Details",
+            stringResource(if (open) R.string.action_hide_details else R.string.action_details),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clickable { open = !open }.padding(vertical = 4.dp),
@@ -731,9 +744,9 @@ private val MovingRed = Color(0xFFFF6B5E)
 @Composable
 private fun StabilityChip(stability: Stability, onLongPress: (() -> Unit)? = null) {
     val (label, color) = when (stability) {
-        Stability.STEADY -> "Steady" to Color(0xFF6FCF7F)
-        Stability.SLIGHT -> "Slight movement" to Amber
-        Stability.MOVING -> "Moving" to MovingRed
+        Stability.STEADY -> stringResource(R.string.stab_steady) to Color(0xFF6FCF7F)
+        Stability.SLIGHT -> stringResource(R.string.stab_slight) to Amber
+        Stability.MOVING -> stringResource(R.string.stab_moving) to MovingRed
     }
     val modifier = if (onLongPress == null) Modifier else Modifier.pointerInput(onLongPress) {
         detectTapGestures(onLongPress = { onLongPress() })
