@@ -63,6 +63,7 @@ import de.soerface.raumlicht.rooms.RoomsEditor
 import de.soerface.raumlicht.wled.Blink
 import de.soerface.raumlicht.wled.RoomLinkMonitor
 import de.soerface.raumlicht.wled.RoomOutput
+import de.soerface.raumlicht.wled.StreamLinkWatch
 import de.soerface.raumlicht.wled.StripLinkMonitor
 import de.soerface.raumlicht.wled.sim.LayoutShape
 import de.soerface.raumlicht.wled.sim.SimulatedRoomScene
@@ -310,6 +311,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var room: Room? = null
     private var patternJob: Job? = null
     private var pollJob: Job? = null
+
+    /**
+     * While painting, an effect or a test pattern streams to the strips: why they do not follow
+     * it (a device stopped answering or left realtime mode), null while they do. The map screen
+     * shows it with "Reconnect", like the calibration's "Lost connection to the strip".
+     */
+    private val linkWatch = StreamLinkWatch(
+        streaming = { paintSession?.streaming == true || effectPlayer?.playing == true || _state.value.pattern != null },
+        monitor = ::linkMonitor,
+    )
+    val linkLost: StateFlow<String?> get() = linkWatch.lost
+    private var linkJob: Job? = null
     private var openJob: Job? = null
     private var nextSessionId = 1L
 
@@ -592,6 +605,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 if (_effects.value.mode == MapMode.EFFECTS) startEffects()
                 else if (colors != null && colors.any { it != 0 }) paintSession?.start()
                 startPolling()
+                linkJob?.cancel()
+                linkJob = viewModelScope.launch { linkWatch.run() }
             } catch (e: CancellationException) {
                 created.forEach { it.close() }
                 throw e
@@ -660,6 +675,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         openJob = null
         pollJob?.cancel()
         pollJob = null
+        linkJob?.cancel()
+        linkJob = null
         flushSave()
         handedBack = false
         setupPainting(null, null, null)

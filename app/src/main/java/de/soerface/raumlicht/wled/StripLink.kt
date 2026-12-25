@@ -1,7 +1,12 @@
 package de.soerface.raumlicht.wled
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -31,7 +36,7 @@ interface StripLinkMonitor : StripLink {
  */
 class RoomLinkMonitor(private val links: List<Pair<String, StripLinkMonitor>>) : StripLinkMonitor {
     override suspend fun run() {
-        kotlinx.coroutines.coroutineScope {
+        coroutineScope {
             for ((_, l) in links) launch { l.run() }
         }
     }
@@ -145,4 +150,46 @@ class WledLinkMonitor(
     @Synchronized
     override fun summary(): String =
         "WLED polls $polls, failed $failures, left realtime $liveDrops times" + if (polls > 0 && !seenLive) ", never reported live" else ""
+}
+
+/**
+ * Watches the link to the strips while something of ours streams to them (painting, an effect, a
+ * test pattern): a fresh monitor from [monitor] runs while [streaming] is true (so a strip that
+ * left realtime mode because the stream was handed back does not count) and [lost] says why the
+ * strips do not follow it ([StripLink.describe]), null while they do or nothing streams. Checked
+ * every [checkMillis] while [run] runs.
+ */
+class StreamLinkWatch(
+    private val streaming: () -> Boolean,
+    private val monitor: () -> StripLinkMonitor?,
+    private val checkMillis: Long = 500,
+) {
+    private val _lost = MutableStateFlow<String?>(null)
+    val lost: StateFlow<String?> = _lost.asStateFlow()
+
+    /** Watches until cancelled. */
+    suspend fun run() {
+        coroutineScope {
+            var current: StripLinkMonitor? = null
+            var job: Job? = null
+            try {
+                while (isActive) {
+                    val on = streaming()
+                    if (on && current == null) {
+                        current = monitor()
+                        job = current?.let { m -> launch { m.run() } }
+                    } else if (!on && current != null) {
+                        job?.cancel()
+                        job = null
+                        current = null
+                    }
+                    _lost.value = current?.takeIf { !it.following() }?.describe()
+                    delay(checkMillis)
+                }
+            } finally {
+                job?.cancel()
+                _lost.value = null
+            }
+        }
+    }
 }

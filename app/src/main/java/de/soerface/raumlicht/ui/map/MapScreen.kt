@@ -84,7 +84,9 @@ import de.soerface.raumlicht.map.StrokeStart
 import de.soerface.raumlicht.map.Viewport
 import de.soerface.raumlicht.ui.DeviceUiState
 import de.soerface.raumlicht.ui.DeviceViewModel
+import de.soerface.raumlicht.ui.rooms.OfflineRed
 import de.soerface.raumlicht.ui.rooms.RoomViewBar
+import de.soerface.raumlicht.ui.rooms.StatusDot
 import de.soerface.raumlicht.ui.EffectsUiState
 import de.soerface.raumlicht.ui.MapMode
 import de.soerface.raumlicht.ui.Palette
@@ -131,6 +133,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
     val music by viewModel.music.collectAsStateWithLifecycle()
     val savedColors by viewModel.colors.collectAsStateWithLifecycle()
     val correction by viewModel.colorCorrection.collectAsStateWithLifecycle()
+    val linkLost by viewModel.linkLost.collectAsStateWithLifecycle()
     val colorActions = remember(viewModel) {
         object : ColorActions {
             override fun picked(rgb: Int) = viewModel.colorPicked(rgb)
@@ -252,6 +255,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
         onCalibrate3D = onCalibrate3D,
         onRoom = onRoom,
         onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
+        linkLost = linkLost,
         canCalibrate = viewModel.canCalibrate,
         geometry3D = geometry3D,
         space = space,
@@ -310,6 +314,8 @@ fun MapScreen(
     onRoom: () -> Unit = {},
     /** Whole room (null) or one strip of it. */
     onView: (String?) -> Unit = {},
+    /** The strips stopped following our stream (why), null while they follow or nothing streams. */
+    linkLost: String? = null,
     canCalibrate: Boolean = true,
     geometry3D: MapGeometry3D? = null,
     space: EffectSpace? = null,
@@ -429,6 +435,9 @@ fun MapScreen(
                     onSelect = onView,
                     onRetry = { onView(session.soloDeviceId) },
                 )
+            }
+            if (linkLost != null && session != null) {
+                LinkLostBar(linkLost, onReconnect = { onView(session.soloDeviceId) })
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 MapMode.entries.forEachIndexed { i, m ->
@@ -703,6 +712,23 @@ internal fun HueSlider(hue: Float, onHue: (Float) -> Unit) {
                 inactiveTrackColor = Color.Transparent,
             ),
         )
+    }
+}
+
+/**
+ * The strips stopped following what we stream (painting, effect, test pattern): [reason] (which
+ * device, no answer or left realtime mode). The stream goes on, so they follow again by themselves
+ * once they are back; "Reconnect" opens the view again.
+ */
+@Composable
+private fun LinkLostBar(reason: String, onReconnect: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StatusDot(false)
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text("Lost connection to the strip – reconnecting…", style = MaterialTheme.typography.titleSmall, color = OfflineRed)
+            Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(onClick = onReconnect) { Text("Reconnect") }
     }
 }
 

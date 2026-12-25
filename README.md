@@ -40,7 +40,11 @@ and says which one is missing ("Reconnect" tries again).
   (`/json/info` `leds.rgbw`) get DDP data type 0x1B with 4 bytes per LED: the white channel takes
   min(R, G, B), so white shows on the strip's white LEDs. Matrices are just LEDs.
 - The devices are polled every 4 s while a room is open (status); during a calibration the
-  stream check (`live`) covers every device that answered when the room was opened.
+  stream check (`live`) covers every device that answered when the room was opened, and so it
+  does on the map while painting, an effect or a test pattern streams (`wled/StreamLinkWatch`,
+  polled every second): a device that stops answering for 3 s or leaves realtime mode shows
+  "Lost connection to the strip – reconnecting…" with the reason and "Reconnect" above the map;
+  the stream goes on, so the bar goes away by itself once the strip follows again.
 - **Calibration of a room** runs over all LEDs at once: one Gray-code sequence over the room's
   LED index, all strips in the picture. The decoder knows where each strip begins (no strip
   prior across a boundary: a hidden strip end is not pulled towards the next strip), and every
