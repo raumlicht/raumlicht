@@ -30,10 +30,4 @@ object LocalNetworkPermission {
         )
     }
 
-    const val RATIONALE =
-        "To talk to your WLED strip, the app needs access to devices on your local network. " +
-            "Android will ask you for this permission."
-    const val DENIED =
-        "Local network access is not allowed, so the app cannot reach your WLED strip. " +
-            "Allow \"Nearby devices\" / local network access in the app settings."
 }

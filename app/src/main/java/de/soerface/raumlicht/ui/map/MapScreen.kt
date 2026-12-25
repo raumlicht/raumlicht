@@ -1,5 +1,7 @@
 package de.soerface.raumlicht.ui.map
 
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -581,7 +583,7 @@ fun InteractiveMap(
             FilterChip(
                 selected = false,
                 onClick = { viewport = viewport?.let { Viewport(geometry.bounds, it.viewWidth, it.viewHeight) } },
-                label = { Text("Fit") },
+                label = { Text(stringResource(R.string.map_fit)) },
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
             )
         }

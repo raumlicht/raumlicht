@@ -1,5 +1,12 @@
 package de.soerface.raumlicht.ui.test
 
+import de.soerface.raumlicht.ui.common.labelRes
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import de.soerface.raumlicht.ui.theme.RlIcons
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -54,7 +61,8 @@ fun TestRoute(
     viewModel: DeviceViewModel,
     onBack: () -> Unit,
     onCalibrate: () -> Unit,
-    backLabel: String = "Close",
+    /** The top bar closes (an X) instead of going back. */
+    closes: Boolean = true,
     on3D: (() -> Unit)? = null,
     /** "Recalibrate" (a map exists): the choice of 2D or 3D; default: the 2D calibration. */
     onRecalibrate: () -> Unit = onCalibrate,
@@ -72,7 +80,7 @@ fun TestRoute(
         onToggle = viewModel::setOn,
         onPattern = viewModel::setPattern,
         onCalibrate = onCalibrate,
-        backLabel = backLabel,
+        closes = closes,
         on3D = on3D,
         onRecalibrate = onRecalibrate,
         onCalibrate3D = onCalibrate3D,
@@ -92,7 +100,8 @@ fun TestScreen(
     onToggle: (Boolean) -> Unit,
     onPattern: (TestPattern?) -> Unit,
     onCalibrate: () -> Unit,
-    backLabel: String = "Close",
+    /** The top bar closes (an X) instead of going back. */
+    closes: Boolean = true,
     on3D: (() -> Unit)? = null,
     /** "Recalibrate" (a map exists): the choice of 2D or 3D; default: the 2D calibration. */
     onRecalibrate: () -> Unit = onCalibrate,
@@ -110,10 +119,14 @@ fun TestScreen(
                 title = {
                     Text(
                         (if (session != null && (session.devices.size > 1 || session.soloDeviceId != null)) session.label else null)
-                            ?: session?.info?.name?.ifEmpty { null } ?: "LED test",
+                            ?: session?.info?.name?.ifEmpty { null } ?: stringResource(R.string.test_title),
                     )
                 },
-                actions = { TextButton(onClick = onBack) { Text(backLabel) } },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(if (closes) RlIcons.Close else RlIcons.Back, contentDescription = stringResource(if (closes) R.string.action_close else R.string.action_back))
+                    }
+                },
             )
         },
     ) { padding ->
@@ -126,7 +139,7 @@ fun TestScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (session == null) {
-                Text("Not connected")
+                Text(stringResource(R.string.test_not_connected))
                 return@Column
             }
             if (session.roomDevices.size > 1 || session.offline.isNotEmpty()) {
@@ -136,69 +149,66 @@ fun TestScreen(
 
             val map = state.ledMap
             if (map != null) {
-                Text("Map", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.setup_map), style = MaterialTheme.typography.titleMedium)
                 LedMapView(map, preview)
                 Text(
-                    "${map.foundCount} of ${map.ledCount} LEDs located" +
-                        (if (map.estimatedCount > 0) ", ${map.estimatedCount} estimated (rings)" else "") +
-                        ". Colors are live.",
+                    stringResource(R.string.setup_map_found, map.foundCount, map.ledCount) +
+                        (if (map.estimatedCount > 0) " · " + stringResource(R.string.setup_map_guessed, map.estimatedCount) else "") +
+                        ". " + stringResource(R.string.test_colors_live),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canCalibrate) OutlinedButton(onClick = onRecalibrate) { Text("Recalibrate") }
-                    if (state.ledMap3D != null) on3D?.let { OutlinedButton(onClick = it) { Text("3D map") } }
-                    onCalibrate3D?.let { OutlinedButton(onClick = it) { Text("3D calibration") } }
+                    if (canCalibrate) OutlinedButton(onClick = onRecalibrate) { Text(stringResource(R.string.recal_title)) }
+                    if (state.ledMap3D != null) on3D?.let { OutlinedButton(onClick = it) { Text(stringResource(R.string.setup_map_3d)) } }
+                    onCalibrate3D?.let { OutlinedButton(onClick = it) { Text(stringResource(R.string.calib_3d)) } }
                 }
             } else if (!canCalibrate) {
                 Text(
-                    "This strip has no position in the room's map yet. Calibrate the room with all strips (\"All strips\").",
+                    stringResource(R.string.test_no_position),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (session.devices.size > 1) "Map the strips" else "Map the strip", style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(if (session.devices.size > 1) R.string.test_map_strips else R.string.test_map_strip), style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (session.devices.size > 1) "Point the camera so that it sees all strips of the room; the app blinks the LEDs of all of them to learn where each one is."
-                            else "Point the camera at the strip; the app blinks the LEDs to learn where each one is.",
+                            stringResource(if (session.devices.size > 1) R.string.test_map_strips_help else R.string.test_map_strip_help),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onCalibrate) { Text("Calibrate") }
-                            onCalibrate3D?.let { OutlinedButton(onClick = it) { Text("3D calibration") } }
+                            Button(onClick = onCalibrate) { Text(stringResource(R.string.calib_start)) }
+                            onCalibrate3D?.let { OutlinedButton(onClick = it) { Text(stringResource(R.string.calib_3d)) } }
                         }
                     }
                 }
             }
 
-            Text("Strip", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.test_strip), style = MaterialTheme.typography.titleMedium)
             StripPreview(preview)
             Text(
-                if (session.demo) "What the simulated LEDs show right now"
-                else "What the app last sent",
+                stringResource(if (session.demo) R.string.test_preview_demo else R.string.test_preview_sent),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Text("Test patterns", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.setup_test_patterns), style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TestPattern.entries.forEach { p ->
                     FilterChip(
                         selected = state.pattern == p,
                         onClick = { onPattern(p) },
-                        label = { Text(p.label) },
+                        label = { Text(stringResource(p.labelRes())) },
                     )
                 }
             }
             OutlinedButton(onClick = { onPattern(null) }, enabled = state.pattern != null) {
-                Text("Stop streaming")
+                Text(stringResource(R.string.test_stop_streaming))
             }
             Text(
-                "Patterns are streamed live (DDP). After stopping, WLED returns to its own effect " +
-                    "within a few seconds.",
+                stringResource(R.string.test_patterns_help),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -206,11 +216,10 @@ fun TestScreen(
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             session.layout?.let { layout ->
-                Text("Simulated strip layout", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.test_layout), style = MaterialTheme.typography.titleMedium)
                 LayoutPreview(layout, preview)
                 Text(
-                    "${layout.shape.label}, ${layout.size} LEDs, " +
-                        "%.0f × %.0f cm: the ground truth the calibration should find.".format(layout.width, layout.height),
+                    stringResource(R.string.test_layout_help, layout.shape.label, layout.size, "%.0f × %.0f".format(layout.width, layout.height)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -225,24 +234,24 @@ private fun DeviceCard(session: Session, onToggle: (Boolean) -> Unit, blinking: 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (session.devices.size <= 1 && session.soloDeviceId == null) {
                 Text(session.info.name.ifEmpty { "WLED" }, style = MaterialTheme.typography.titleLarge)
-                Text(if (session.demo) "Simulated device, no hardware" else session.devices.firstOrNull()?.host ?: session.label)
-                Text("${session.info.leds.count} LEDs${if (session.devices.firstOrNull()?.rgbw == true) " (RGBW)" else ""} · WLED ${session.info.ver}")
+                Text(if (session.demo) stringResource(R.string.test_simulated) else session.devices.firstOrNull()?.host ?: session.label)
+                Text(stringResource(R.string.leds_count, session.info.leds.count) + (if (session.devices.firstOrNull()?.rgbw == true) " (RGBW)" else "") + " · WLED ${session.info.ver}")
             } else {
                 Text(session.label, style = MaterialTheme.typography.titleLarge)
-                Text("${session.devices.size} strip${if (session.devices.size == 1) "" else "s"} · ${session.addressing.total} LEDs")
+                Text(pluralStringResource(R.plurals.strips_count, session.devices.size, session.devices.size) + " · " + stringResource(R.string.leds_count, session.addressing.total))
             }
             if (session.devices.size > 1 || session.soloDeviceId != null || session.devices.any { it.online == false }) {
                 session.devices.forEach { d ->
                     DeviceRow(d, highlight = blinking == d.deviceId) {
-                        TextButton(onClick = { onBlink(d.deviceId) }, enabled = blinking == null && d.ledCount > 0) { Text("Blink") }
+                        IconButton(onClick = { onBlink(d.deviceId) }, enabled = blinking == null && d.ledCount > 0) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, d.label)) }
                     }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("Power", modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.test_power), modifier = Modifier.weight(1f))
                 Switch(checked = session.on == true, onCheckedChange = onToggle, enabled = session.on != null)
             }
-            onRoom?.let { TextButton(onClick = it) { Text("Strips & room") } }
+            onRoom?.let { TextButton(onClick = it) { Text(stringResource(R.string.setup_edit_strips)) } }
         }
     }
 }

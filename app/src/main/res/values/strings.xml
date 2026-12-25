@@ -455,4 +455,95 @@
     <string name="rate_4_per_beat">4 per beat</string>
     <string name="rate_every_2_bars">every 2 bars</string>
     <string name="rate_every_4_bars">every 4 bars</string>
+    <string name="action_close">Close</string>
+    <string name="test_title">LED test</string>
+    <string name="test_not_connected">Not connected</string>
+    <string name="test_colors_live">Colours are live.</string>
+    <string name="recal_title">Redo map</string>
+    <string name="calib_2d">2D calibration</string>
+    <string name="calib_3d">3D calibration</string>
+    <string name="calib_start">Calibrate</string>
+    <string name="test_no_position">This strip has no position in the room\'s map yet. Calibrate the room with all strips (\"All strips\").</string>
+    <string name="test_map_strips">Map the strips</string>
+    <string name="test_map_strip">Map the strip</string>
+    <string name="test_map_strips_help">Point the camera so that it sees all strips of the room; the app blinks the LEDs of all of them to learn where each one is.</string>
+    <string name="test_map_strip_help">Point the camera at the strip; the app blinks the LEDs to learn where each one is.</string>
+    <string name="test_strip">Strip</string>
+    <string name="test_preview_demo">What the simulated LEDs show right now</string>
+    <string name="test_preview_sent">What the app last sent</string>
+    <string name="test_stop_streaming">Stop streaming</string>
+    <string name="test_patterns_help">Patterns are streamed live (DDP). After stopping, WLED returns to its own effect within a few seconds.</string>
+    <string name="test_layout">Simulated strip layout</string>
+    <string name="test_layout_help">%1$s, %2$d LEDs, %3$s cm: the ground truth the calibration should find.</string>
+    <string name="test_simulated">Simulated device, no hardware</string>
+    <string name="test_power">Power</string>
+    <string name="recal_start_over_title">Start the 3D map over?</string>
+    <string name="recal_start_over_text">The walk starts without the saved views. The new 3D map replaces the saved one when you save it; until then the old one stays.</string>
+    <string name="recal_start_over">Start over</string>
+    <string name="recal_2d_help">One picture from where you stand: for strips on a wall.</string>
+    <string name="recal_3d_add">3D: add views</string>
+    <string name="recal_3d_over">3D: start over</string>
+    <string name="recal_3d_help">3D: walk around the setup with the phone (a tree, a shelf corner, a whole room).</string>
+    <string name="map3d_located">Located</string>
+    <string name="map3d_one_view">One view</string>
+    <string name="map3d_guessed">Guessed</string>
+    <string name="map3d_counts">%1$d located · %2$d one view · %3$d guessed</string>
+    <string name="map3d_flat">Your strip is flat – the 2D map is all you need.</string>
+    <string name="map3d_orbit_hint">Drag to orbit · pinch to zoom</string>
+    <string name="map3d_details">Per-LED details</string>
+    <string name="map3d_hide_details">Hide per-LED details</string>
+    <string name="map_fit">Fit</string>
+    <plurals name="map3d_views">
+        <item quantity="one">%d view</item>
+        <item quantity="other">%d views</item>
+    </plurals>
+    <string name="map3d_reprojection">mean reprojection error %s px</string>
+    <string name="map3d_about_cm">about ±%s cm</string>
+    <string name="map3d_length_check">Strip length check: %1$s %% of %2$d LEDs/m</string>
+    <string name="map3d_length_ok">looks right.</string>
+    <string name="map3d_length_off">off by more than 3 %. Check the LED spacing, or add views.</string>
+    <plurals name="issue_second_view">
+        <item quantity="one">%d LED needs a second view</item>
+        <item quantity="other">%d LEDs need a second view</item>
+    </plurals>
+    <plurals name="issue_wider_angle">
+        <item quantity="one">%d LED needs a wider angle</item>
+        <item quantity="other">%d LEDs need a wider angle</item>
+    </plurals>
+    <plurals name="issue_imprecise">
+        <item quantity="one">%d LED is blurry or far away in its views</item>
+        <item quantity="other">%d LEDs are blurry or far away in their views</item>
+    </plurals>
+    <plurals name="issue_inconsistent">
+        <item quantity="one">%d LED has inconsistent views</item>
+        <item quantity="other">%d LEDs have inconsistent views</item>
+    </plurals>
+    <plurals name="issue_unlinked">
+        <item quantity="one">%d LED is only in views that aren\'t connected</item>
+        <item quantity="other">%d LEDs are only in views that aren\'t connected</item>
+    </plurals>
+    <plurals name="issue_not_seen">
+        <item quantity="one">%d LED was not seen</item>
+        <item quantity="other">%d LEDs were not seen</item>
+    </plurals>
+    <string name="err_room_gone">The room no longer exists</string>
+    <string name="err_room_empty">This room has no WLED devices yet: add one first</string>
+    <string name="err_none_answers">None of the %d devices answers.</string>
+    <string name="err_save_map">Could not save the map: %s</string>
+    <string name="err_save_map3d">Could not save the 3D map: %s</string>
+    <string name="err_save_front">Could not save the front: %s</string>
+    <string name="err_save_presets">Could not save the scenes: %s</string>
+    <string name="err_preset_needs_3d">This scene needs a 3D map</string>
+    <string name="err_playlist_none">None of the playlist\'s scenes can play here</string>
+    <string name="preset_before_merge">%s (before the merge)</string>
+    <string name="playing_painting">Painting</string>
+    <string name="notif_playlist_in">Playlist in %s</string>
+    <string name="notif_holding">holding this scene</string>
+    <string name="notif_effect_in">Effect in %s</string>
+    <string name="notif_painted_in">Painted in %s</string>
+    <string name="notif_listening">listening to the music</string>
+    <string name="notif_channel">Playing on the LEDs</string>
+    <string name="notif_channel_desc">Shown while the app streams an effect, a playlist or a painting to the LEDs</string>
+    <string name="notif_resume">Resume</string>
+    <string name="notif_next">Next</string>
 </resources>

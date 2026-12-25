@@ -1,5 +1,8 @@
 package de.soerface.raumlicht.ui.calibration3d
 
+import androidx.compose.ui.res.pluralStringResource
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
@@ -9,7 +12,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.font.FontFamily
 import de.soerface.raumlicht.mapping3d.LedIssue
-import de.soerface.raumlicht.mapping3d.issueSummary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -162,9 +164,9 @@ fun LedMap3DView(map: LedMap3D, modifier: Modifier = Modifier, showViews: Boolea
 @Composable
 fun Map3DLegend() {
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        LegendDot(Amber, "Located")
-        LegendDot(OneViewBlue, "One view")
-        LegendDot(GuessedGrey, "Guessed", ring = true)
+        LegendDot(Amber, stringResource(R.string.map3d_located))
+        LegendDot(OneViewBlue, stringResource(R.string.map3d_one_view))
+        LegendDot(GuessedGrey, stringResource(R.string.map3d_guessed), ring = true)
     }
 }
 
@@ -186,35 +188,33 @@ fun Map3DStats(map: LedMap3D) {
     val guessed = map.leds.count { it.status == LedStatus.UNSEEN || it.estimated }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            "${map.locatedCount} located · ${map.oneViewCount} one view · $guessed guessed",
+            stringResource(R.string.map3d_counts, map.locatedCount, map.oneViewCount, guessed),
             style = MaterialTheme.typography.titleMedium,
         )
         val sub = MaterialTheme.colorScheme.onSurfaceVariant
-        val accuracy = buildString {
-            append("${map.views.size} view${if (map.views.size == 1) "" else "s"}")
-            if (!map.meanReprojectionErrorPx.isNaN()) append(" · mean reprojection error %.2f px".format(map.meanReprojectionErrorPx))
-            val cm = map.meanErrorCm
-            if (!cm.isNaN()) append(" · about ±%.1f cm".format(cm))
-        }
+        val views = pluralStringResource(R.plurals.map3d_views, map.views.size, map.views.size)
+        val reproj = if (!map.meanReprojectionErrorPx.isNaN()) " · " + stringResource(R.string.map3d_reprojection, "%.2f".format(map.meanReprojectionErrorPx)) else ""
+        val cmText = map.meanErrorCm.takeIf { !it.isNaN() }?.let { " · " + stringResource(R.string.map3d_about_cm, "%.1f".format(it)) } ?: ""
+        val accuracy = views + reproj + cmText
         Text(accuracy, style = MaterialTheme.typography.bodyMedium, color = sub)
         val ratio = map.stripLengthRatio
         if (!ratio.isNaN()) {
             val ok = abs(ratio - 1) <= 0.03
             Text(
-                "Strip length check: %.1f %% of %d LEDs/m".format(ratio * 100, (1 / map.spacingM).toInt()) +
-                    if (ok) " – looks right." else " – off by more than 3 %. Check the LED spacing, or add views.",
+                stringResource(R.string.map3d_length_check, "%.1f".format(ratio * 100), (1 / map.spacingM).toInt()) + " – " +
+                    stringResource(if (ok) R.string.map3d_length_ok else R.string.map3d_length_off),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (ok) sub else MaterialTheme.colorScheme.error,
             )
         }
-        val summary = issueSummary(map.leds.map { it.issue })
+        val summary = issueSummaryText(map.leds.map { it.issue })
         if (summary.isNotEmpty()) {
             Text(summary.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Amber)
         }
         LedDiagnostics(map)
         if (map.isFlat && map.locatedCount >= 6) {
             Text(
-                "Your strip is flat – the 2D map is all you need.",
+                stringResource(R.string.map3d_flat),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Amber,
             )
@@ -222,7 +222,21 @@ fun Map3DStats(map: LedMap3D) {
     }
 }
 
-/** Why an LED is not located, in a few words. */
+/** [issueSummary] in the app's language: "3 LEDs need a second view", one line per kind of issue. */
+@Composable
+fun issueSummaryText(issues: List<LedIssue>): List<String> {
+    val n = issues.groupingBy { it }.eachCount()
+    return listOfNotNull(
+        n[LedIssue.NEEDS_SECOND_VIEW]?.let { pluralStringResource(R.plurals.issue_second_view, it, it) },
+        n[LedIssue.NEEDS_WIDER_ANGLE]?.let { pluralStringResource(R.plurals.issue_wider_angle, it, it) },
+        n[LedIssue.IMPRECISE]?.let { pluralStringResource(R.plurals.issue_imprecise, it, it) },
+        n[LedIssue.INCONSISTENT]?.let { pluralStringResource(R.plurals.issue_inconsistent, it, it) },
+        n[LedIssue.ONLY_IN_UNLINKED_VIEW]?.let { pluralStringResource(R.plurals.issue_unlinked, it, it) },
+        n[LedIssue.NOT_SEEN]?.let { pluralStringResource(R.plurals.issue_not_seen, it, it) },
+    )
+}
+
+/** Why an LED is not located, in a few words (the per-LED diagnostics table, kept in English). */
 fun issueText(issue: LedIssue): String = when (issue) {
     LedIssue.NONE -> "located"
     LedIssue.NOT_SEEN -> "not seen"
@@ -255,7 +269,7 @@ private fun LedDiagnostics(map: LedMap3D) {
     var open by remember { mutableStateOf(false) }
     Column {
         Text(
-            if (open) "Hide per-LED details" else "Per-LED details",
+            stringResource(if (open) R.string.map3d_hide_details else R.string.map3d_details),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clickable { open = !open }.padding(vertical = 2.dp),
@@ -286,7 +300,7 @@ fun Map3DPanel(map: LedMap3D, modifier: Modifier = Modifier) {
         ) {
             LedMap3DView(map, Modifier.fillMaxSize())
             Text(
-                "Drag to orbit · pinch to zoom",
+                stringResource(R.string.map3d_orbit_hint),
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.5f),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),

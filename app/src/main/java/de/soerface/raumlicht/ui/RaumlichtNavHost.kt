@@ -171,7 +171,7 @@ fun RaumlichtNavHost() {
                     onRoom = roomSetup,
                 )
             } else {
-                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate, on3D = map3D, onRoom = roomSetup, backLabel = "Close", onRecalibrate = recalibrate, onCalibrate3D = calibrate3D)
+                TestRoute(viewModel = deviceViewModel, onBack = disconnect, onCalibrate = calibrate, on3D = map3D, onRoom = roomSetup, closes = true, onRecalibrate = recalibrate, onCalibrate3D = calibrate3D)
             }
         }
         composable(Routes.TEST) {
@@ -179,7 +179,7 @@ fun RaumlichtNavHost() {
                 viewModel = deviceViewModel,
                 onBack = { navController.popBackStack() },
                 onCalibrate = calibrate,
-                backLabel = "Back",
+                closes = false,
                 on3D = map3D,
                 onRecalibrate = recalibrate,
                 onCalibrate3D = calibrate3D,

@@ -1,5 +1,7 @@
 package de.soerface.raumlicht.ui.calibration
 
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,42 +28,42 @@ fun RecalibrateDialog(can2D: Boolean, has3D: Boolean, onDismiss: () -> Unit, on2
     if (confirmStartOver) {
         AlertDialog(
             onDismissRequest = { confirmStartOver = false },
-            title = { Text("Start the 3D map over?") },
+            title = { Text(stringResource(R.string.recal_start_over_title)) },
             text = {
-                Text("The walk starts without the saved views. The new 3D map replaces the saved one when you save it; until then the old one stays.")
+                Text(stringResource(R.string.recal_start_over_text))
             },
-            confirmButton = { TextButton(onClick = { on3D(true) }) { Text("Start over") } },
-            dismissButton = { TextButton(onClick = { confirmStartOver = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { on3D(true) }) { Text(stringResource(R.string.recal_start_over)) } },
+            dismissButton = { TextButton(onClick = { confirmStartOver = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
         return
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Recalibrate") },
+        title = { Text(stringResource(R.string.recal_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (can2D) {
-                    OutlinedButton(onClick = on2D, modifier = Modifier.fillMaxWidth()) { Text("2D calibration") }
+                    OutlinedButton(onClick = on2D, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.calib_2d)) }
                     Text(
-                        "One picture from where you stand: for strips on a wall.",
+                        stringResource(R.string.recal_2d_help),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (has3D) {
-                    OutlinedButton(onClick = { on3D(false) }, modifier = Modifier.fillMaxWidth()) { Text("3D: add views") }
-                    OutlinedButton(onClick = { confirmStartOver = true }, modifier = Modifier.fillMaxWidth()) { Text("3D: start over") }
+                    OutlinedButton(onClick = { on3D(false) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.recal_3d_add)) }
+                    OutlinedButton(onClick = { confirmStartOver = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.recal_3d_over)) }
                 } else {
-                    OutlinedButton(onClick = { on3D(false) }, modifier = Modifier.fillMaxWidth()) { Text("3D calibration") }
+                    OutlinedButton(onClick = { on3D(false) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.calib_3d)) }
                 }
                 Text(
-                    "3D: walk around the setup with the phone (a tree, a shelf corner, a whole room).",
+                    stringResource(R.string.recal_3d_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

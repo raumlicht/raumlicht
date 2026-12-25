@@ -1,5 +1,7 @@
 package de.soerface.raumlicht.ui
 
+import de.soerface.raumlicht.ui.common.labelRes
+import de.soerface.raumlicht.R
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
@@ -292,6 +294,8 @@ object Palette {
  * painting and effects, shared by all screens.
  */
 class DeviceViewModel(application: Application) : AndroidViewModel(application) {
+    private fun str(@androidx.annotation.StringRes id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
+
     private val store = RoomStore.get(application)
     private val maps = LedMapRepository(application)
     private val paints = PaintRepository(application)
@@ -487,9 +491,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             val created = ArrayList<WledDevice>()
             try {
                 store.data()
-                val r = store.room(roomId) ?: throw IllegalStateException("The room no longer exists")
+                val r = store.room(roomId) ?: throw IllegalStateException(str(R.string.err_room_gone))
                 val inView = if (soloDeviceId != null) listOfNotNull(r.device(soloDeviceId)) else r.devices
-                if (inView.isEmpty()) throw IllegalStateException("This room has no WLED devices yet: add one first")
+                if (inView.isEmpty()) throw IllegalStateException(str(R.string.err_room_empty))
                 // the 3D demo room: its strips' 2D layouts are the front view of its 3D scene
                 val demo3D = if (r.id == DemoRooms.three.id) demo3DLayout(r) else null
                 // the devices: simulated ones in demo rooms, else WLED over the network
@@ -514,7 +518,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     val e = answers.first().exceptionOrNull()
                     throw IllegalStateException(
                         if (inView.size == 1) e?.message ?: e.toString()
-                        else "None of the ${inView.size} devices answers. ${e?.message ?: ""}".trim(),
+                        else (str(R.string.err_none_answers, inView.size) + " " + (e?.message ?: "")).trim(),
                     )
                 }
                 // remember what the devices said (MAC, LED count, RGBW)
@@ -801,7 +805,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val bitmap = maps.loadPhoto(key)
                 _state.update { if (it.ledMap === m) it.copy(mapPhoto = bitmap) else it }
             } catch (e: Exception) {
-                _state.update { it.copy(error = "Could not save the map: ${e.message}") }
+                _state.update { it.copy(error = str(R.string.err_save_map, e.message ?: e.toString())) }
             }
         }
     }
@@ -852,7 +856,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 maps.save3D(key, s)
             } catch (e: Exception) {
-                _state.update { it.copy(error = "Could not save the 3D map: ${e.message}") }
+                _state.update { it.copy(error = str(R.string.err_save_map3d, e.message ?: e.toString())) }
             }
         }
     }
@@ -879,7 +883,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val saved = maps.load3D(key) ?: return@launch
                 maps.save3D(key, saved.copy(map = saved.map.copy(frontYaw = front)))
             } catch (e: Exception) {
-                _state.update { it.copy(error = "Could not save the front: ${e.message}") }
+                _state.update { it.copy(error = str(R.string.err_save_front, e.message ?: e.toString())) }
             }
         }
     }
@@ -1476,7 +1480,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         var s = saved ?: SavedPresets()
         if (leftovers.isNotEmpty() && space != null && addressing != null) {
             for ((label, kind, params) in leftovers) {
-                val name = Presets.newName("$label (before the merge)", s.presets)
+                val name = Presets.newName(str(R.string.preset_before_merge, label), s.presets)
                 s = s.copy(presets = s.presets + Presets.capture(newPathId(), name, kind, params, space, addressing))
             }
             presetRepo.save(key, s)
@@ -1496,7 +1500,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 presetRepo.save(key, after)
             } catch (e: Exception) {
-                _state.update { it.copy(error = "Could not save the presets: ${e.message}") }
+                _state.update { it.copy(error = str(R.string.err_save_presets, e.message ?: e.toString())) }
             }
         }
         if (after.playlist != before.playlist && _presets.value.playing) playlistChanged()
@@ -1543,7 +1547,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     fun applyPreset(id: String) {
         stopPlaylist()
         if (!showPreset(id, 0.0)) {
-            _state.update { it.copy(error = "This preset needs a 3D map") }
+            _state.update { it.copy(error = str(R.string.err_preset_needs_3d)) }
         }
     }
 
@@ -1670,7 +1674,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             k = r.next(nowSeconds())
         }
         stopPlaylist()
-        _state.update { it.copy(error = "None of the playlist's presets can play here") }
+        _state.update { it.copy(error = str(R.string.err_playlist_none)) }
         return false
     }
 
@@ -1845,7 +1849,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             runner != null && entry != null -> PlaybackBridge.Status(
                 kind = PlaybackBridge.Kind.PLAYLIST,
                 room = room,
-                title = st.saved.preset(entry.presetId)?.name ?: "Playlist",
+                title = st.saved.preset(entry.presetId)?.name ?: str(R.string.playlist),
                 endsAt = st.entryEndsAt,
                 held = st.held,
                 bars = if (st.barsLeft >= 0) st.saved.playlist.bars else 0,
@@ -1853,9 +1857,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             effect != null -> PlaybackBridge.Status(
                 kind = PlaybackBridge.Kind.EFFECT,
                 room = room,
-                title = st.activePreset?.let { id -> st.saved.preset(id)?.name } ?: _effects.value.kind.label,
+                title = st.activePreset?.let { id -> st.saved.preset(id)?.name } ?: str(_effects.value.kind.labelRes()),
             )
-            paint != null && _state.value.pattern == null -> PlaybackBridge.Status(PlaybackBridge.Kind.PAINT, room, "Painting")
+            paint != null && _state.value.pattern == null -> PlaybackBridge.Status(PlaybackBridge.Kind.PAINT, room, str(R.string.playing_painting))
             else -> null
         }
         val before = PlaybackBridge.status.value

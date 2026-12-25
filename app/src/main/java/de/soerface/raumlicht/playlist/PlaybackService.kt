@@ -1,5 +1,6 @@
 package de.soerface.raumlicht.playlist
 
+import androidx.compose.material3.Icon
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -44,8 +45,8 @@ class PlaybackService : Service() {
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel("playlist") != null) nm.deleteNotificationChannel("playlist")
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Playing on the LEDs", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Shown while the app streams an effect, a playlist or a painting to the LEDs"
+                NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = getString(R.string.notif_channel_desc)
                     setShowBadge(false)
                 },
             )
@@ -130,12 +131,12 @@ class PlaybackService : Service() {
         val playlist = s?.kind == PlaybackBridge.Kind.PLAYLIST
         val where = s?.room?.takeIf { it.isNotBlank() }
         val text = when (s?.kind) {
-            PlaybackBridge.Kind.PLAYLIST -> (where?.let { "Playlist in $it" } ?: "Playlist") +
-                (if (s.held) " · holding this preset" else if (s.bars > 0) " · every ${s.bars} bars" else "")
-            PlaybackBridge.Kind.EFFECT -> where?.let { "Effect in $it" } ?: "Effect"
-            PlaybackBridge.Kind.PAINT -> where?.let { "Painted in $it" } ?: "Painted"
+            PlaybackBridge.Kind.PLAYLIST -> (where?.let { getString(R.string.notif_playlist_in, it) } ?: getString(R.string.playlist)) +
+                (if (s.held) " · " + getString(R.string.notif_holding) else if (s.bars > 0) " · " + resources.getQuantityString(R.plurals.playlist_every_bars, s.bars, s.bars) else "")
+            PlaybackBridge.Kind.EFFECT -> where?.let { getString(R.string.notif_effect_in, it) } ?: getString(R.string.tab_effects)
+            PlaybackBridge.Kind.PAINT -> where?.let { getString(R.string.notif_painted_in, it) } ?: getString(R.string.playing_painting)
             null -> ""
-        } + if (PlaybackBridge.micActive.value) " · listening to the music" else ""
+        } + if (PlaybackBridge.micActive.value) " · " + getString(R.string.notif_listening) else ""
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_playlist)
             .setContentTitle(if (s != null) "Raumlicht: ${s.title}" else "Raumlicht")
@@ -147,10 +148,10 @@ class PlaybackService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openApp())
         if (playlist) {
-            b.addAction(0, if (s.held) "Resume" else "Hold", action(ACTION_HOLD, 3))
-            b.addAction(0, "Next", action(ACTION_NEXT, 1))
+            b.addAction(0, getString(if (s.held) R.string.notif_resume else R.string.playlist_hold), action(ACTION_HOLD, 3))
+            b.addAction(0, getString(R.string.notif_next), action(ACTION_NEXT, 1))
         }
-        b.addAction(0, "Stop", action(ACTION_STOP, 2))
+        b.addAction(0, getString(R.string.action_stop), action(ACTION_STOP, 2))
         return b.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
     }
 

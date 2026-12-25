@@ -454,4 +454,95 @@
     <string name="rate_4_per_beat">4 pro Beat</string>
     <string name="rate_every_2_bars">alle 2 Takte</string>
     <string name="rate_every_4_bars">alle 4 Takte</string>
+    <string name="action_close">Schließen</string>
+    <string name="test_title">LED-Test</string>
+    <string name="test_not_connected">Nicht verbunden</string>
+    <string name="test_colors_live">Die Farben sind live.</string>
+    <string name="recal_title">Karte neu aufnehmen</string>
+    <string name="calib_2d">2D-Kalibrierung</string>
+    <string name="calib_3d">3D-Kalibrierung</string>
+    <string name="calib_start">Kalibrieren</string>
+    <string name="test_no_position">Dieser Streifen hat noch keinen Platz in der Karte des Raums. Kalibriere den Raum mit allen Streifen („Alle Streifen“).</string>
+    <string name="test_map_strips">Streifen erfassen</string>
+    <string name="test_map_strip">Streifen erfassen</string>
+    <string name="test_map_strips_help">Richte die Kamera so aus, dass sie alle Streifen des Raums sieht; die App lässt alle LEDs blinken, um zu lernen, wo jede ist.</string>
+    <string name="test_map_strip_help">Richte die Kamera auf den Streifen; die App lässt die LEDs blinken, um zu lernen, wo jede ist.</string>
+    <string name="test_strip">Streifen</string>
+    <string name="test_preview_demo">Was die simulierten LEDs gerade zeigen</string>
+    <string name="test_preview_sent">Was die App zuletzt gesendet hat</string>
+    <string name="test_stop_streaming">Senden beenden</string>
+    <string name="test_patterns_help">Muster werden live gesendet (DDP). Nach dem Beenden kehrt WLED innerhalb weniger Sekunden zu seinem eigenen Effekt zurück.</string>
+    <string name="test_layout">Simulierte Streifenanordnung</string>
+    <string name="test_layout_help">%1$s, %2$d LEDs, %3$s cm: das, was die Kalibrierung finden sollte.</string>
+    <string name="test_simulated">Simuliertes Gerät, keine Hardware</string>
+    <string name="test_power">Strom</string>
+    <string name="recal_start_over_title">3D-Karte neu beginnen?</string>
+    <string name="recal_start_over_text">Der Rundgang beginnt ohne die gespeicherten Ansichten. Die neue 3D-Karte ersetzt die gespeicherte erst beim Speichern; bis dahin bleibt die alte.</string>
+    <string name="recal_start_over">Neu beginnen</string>
+    <string name="recal_2d_help">Ein Bild von deinem Standort aus: für Streifen an einer Wand.</string>
+    <string name="recal_3d_add">3D: Ansichten hinzufügen</string>
+    <string name="recal_3d_over">3D: neu beginnen</string>
+    <string name="recal_3d_help">3D: mit dem Handy um den Aufbau herumgehen (ein Baum, eine Regalecke, ein ganzer Raum).</string>
+    <string name="map3d_located">Gefunden</string>
+    <string name="map3d_one_view">Eine Ansicht</string>
+    <string name="map3d_guessed">Geschätzt</string>
+    <string name="map3d_counts">%1$d gefunden · %2$d eine Ansicht · %3$d geschätzt</string>
+    <string name="map3d_flat">Dein Streifen ist flach – die 2D-Karte reicht völlig.</string>
+    <string name="map3d_orbit_hint">Ziehen zum Drehen · zwei Finger zum Zoomen</string>
+    <string name="map3d_details">Details pro LED</string>
+    <string name="map3d_hide_details">Details pro LED ausblenden</string>
+    <string name="map_fit">Einpassen</string>
+    <plurals name="map3d_views">
+        <item quantity="one">%d Ansicht</item>
+        <item quantity="other">%d Ansichten</item>
+    </plurals>
+    <string name="map3d_reprojection">mittlerer Reprojektionsfehler %s px</string>
+    <string name="map3d_about_cm">etwa ±%s cm</string>
+    <string name="map3d_length_check">Längenprüfung: %1$s %% von %2$d LEDs/m</string>
+    <string name="map3d_length_ok">sieht stimmig aus.</string>
+    <string name="map3d_length_off">weicht um mehr als 3 % ab. Prüf den LED-Abstand oder füge Ansichten hinzu.</string>
+    <plurals name="issue_second_view">
+        <item quantity="one">%d LED braucht eine zweite Ansicht</item>
+        <item quantity="other">%d LEDs brauchen eine zweite Ansicht</item>
+    </plurals>
+    <plurals name="issue_wider_angle">
+        <item quantity="one">%d LED braucht einen weiteren Winkel</item>
+        <item quantity="other">%d LEDs brauchen einen weiteren Winkel</item>
+    </plurals>
+    <plurals name="issue_imprecise">
+        <item quantity="one">%d LED ist in ihren Ansichten unscharf oder weit weg</item>
+        <item quantity="other">%d LEDs sind in ihren Ansichten unscharf oder weit weg</item>
+    </plurals>
+    <plurals name="issue_inconsistent">
+        <item quantity="one">%d LED hat widersprüchliche Ansichten</item>
+        <item quantity="other">%d LEDs haben widersprüchliche Ansichten</item>
+    </plurals>
+    <plurals name="issue_unlinked">
+        <item quantity="one">%d LED ist nur in nicht verbundenen Ansichten</item>
+        <item quantity="other">%d LEDs sind nur in nicht verbundenen Ansichten</item>
+    </plurals>
+    <plurals name="issue_not_seen">
+        <item quantity="one">%d LED wurde nicht gesehen</item>
+        <item quantity="other">%d LEDs wurden nicht gesehen</item>
+    </plurals>
+    <string name="err_room_gone">Den Raum gibt es nicht mehr</string>
+    <string name="err_room_empty">Dieser Raum hat noch keine WLED-Geräte: füge zuerst eins hinzu</string>
+    <string name="err_none_answers">Keines der %d Geräte antwortet.</string>
+    <string name="err_save_map">Die Karte konnte nicht gespeichert werden: %s</string>
+    <string name="err_save_map3d">Die 3D-Karte konnte nicht gespeichert werden: %s</string>
+    <string name="err_save_front">Die Vorderseite konnte nicht gespeichert werden: %s</string>
+    <string name="err_save_presets">Die Szenen konnten nicht gespeichert werden: %s</string>
+    <string name="err_preset_needs_3d">Diese Szene braucht eine 3D-Karte</string>
+    <string name="err_playlist_none">Keine Szene der Playlist kann hier laufen</string>
+    <string name="preset_before_merge">%s (vor dem Zusammenführen)</string>
+    <string name="playing_painting">Malerei</string>
+    <string name="notif_playlist_in">Playlist in %s</string>
+    <string name="notif_holding">diese Szene wird gehalten</string>
+    <string name="notif_effect_in">Effekt in %s</string>
+    <string name="notif_painted_in">Gemalt in %s</string>
+    <string name="notif_listening">hört der Musik zu</string>
+    <string name="notif_channel">Läuft auf den LEDs</string>
+    <string name="notif_channel_desc">Wird angezeigt, solange die App einen Effekt, eine Playlist oder eine Malerei an die LEDs sendet</string>
+    <string name="notif_resume">Weiter</string>
+    <string name="notif_next">Nächste</string>
 </resources>
