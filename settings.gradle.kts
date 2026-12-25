@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ledstripapp"
+rootProject.name = "raumlicht"
 include(":app")

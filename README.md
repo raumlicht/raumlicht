@@ -771,8 +771,8 @@ version are refused. Code: `data/Backup.kt` (tested in `BackupTest`).
 ## Download
 
 The latest build of `main` is published as the rolling pre-release
-[`latest`](https://code.soerface.de/soerface/ledstripapp/releases/tag/latest):
-[raumlicht-latest.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/latest/raumlicht-latest.apk)
+[`latest`](https://code.soerface.de/raumlicht/raumlicht/releases/tag/latest):
+[raumlicht-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-latest.apk)
 (for now also under its old name `ledstrip-latest.apk`, so old links keep working).
 The version shown at the bottom of the app (`0.1.<commit count>-<sha>`) tells which commit it is.
 It is a **release build** (R8 optimized, not debuggable): debuggable builds run largely
@@ -786,11 +786,11 @@ starts empty. To take your rooms, calibrations, paintings, paths, presets, colou
 along:
 
 1. Update the old app to its last build,
-   [ledstrip-0.1.95-759fe7ec.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/ledstrip-final/ledstrip-0.1.95-759fe7ec.apk)
-   (release [`ledstrip-final`](https://code.soerface.de/soerface/ledstripapp/releases/tag/ledstrip-final);
+   [ledstrip-0.1.95-759fe7ec.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/ledstrip-final/ledstrip-0.1.95-759fe7ec.apk)
+   (release [`ledstrip-final`](https://code.soerface.de/raumlicht/raumlicht/releases/tag/ledstrip-final);
    it installs over earlier LED Strip builds).
 2. In the old app: **⋮** on the rooms screen > **Export backup…**, save the file (e.g. to Downloads).
-3. Install Raumlicht ([raumlicht-latest.apk](https://code.soerface.de/soerface/ledstripapp/releases/download/latest/raumlicht-latest.apk)).
+3. Install Raumlicht ([raumlicht-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-latest.apk)).
 4. In Raumlicht: **⋮** > **Import backup…**, pick the file, confirm. The app restarts with your rooms.
 5. Check that everything is there, then uninstall the old "LED Strip".
 

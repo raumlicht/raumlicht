@@ -12,7 +12,7 @@
 set -euo pipefail
 
 API="${FORGEJO_API:-https://code.soerface.de/api/v1}"
-REPO="${FORGEJO_REPO:-soerface/ledstripapp}"
+REPO="${FORGEJO_REPO:-raumlicht/raumlicht}"
 TAG="latest"
 
 cd "$(dirname "$0")/.."
