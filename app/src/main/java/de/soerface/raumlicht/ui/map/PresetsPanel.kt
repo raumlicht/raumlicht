@@ -43,6 +43,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import de.soerface.raumlicht.R
+import de.soerface.raumlicht.ui.common.labelRes
+import de.soerface.raumlicht.ui.theme.RlIcons
 import androidx.core.content.ContextCompat
 import de.soerface.raumlicht.rooms.Playlist
 import de.soerface.raumlicht.rooms.PlaylistEntry
@@ -74,51 +92,9 @@ interface PresetActions {
     fun stop()
 }
 
-/**
- * The top of the effects panel: the presets to tap, "Save", the playlist's play button (or what
- * plays, with Next and Stop), and the dialog to manage both.
- */
-@Composable
-fun PresetBar(state: PresetsUiState, actions: PresetActions, effectLabel: String) {
-    var saving by remember { mutableStateOf(false) }
-    var managing by rememberSaveable { mutableStateOf(false) }
-    val play = rememberPlayWithPermission(actions)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (state.playing) PlayingRow(state, actions)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        ) {
-            if (!state.playing && state.saved.playable.isNotEmpty()) {
-                AssistChip(onClick = { play(0) }, label = { Text("▶ Playlist") })
-            }
-            AssistChip(onClick = { saving = true }, label = { Text("+ Save as preset") })
-            state.saved.presets.forEach { p ->
-                FilterChip(
-                    selected = state.activePreset == p.id,
-                    onClick = { actions.apply(p.id) },
-                    label = { Text(p.name, maxLines = 1) },
-                )
-            }
-            TextButton(onClick = { managing = true }) { Text(if (state.saved.presets.isEmpty()) "Playlist…" else "Edit…") }
-        }
-    }
-    if (saving) {
-        NameDialog(
-            title = "Save as preset",
-            initial = "",
-            placeholder = effectLabel,
-            onDone = { actions.save(it); saving = false },
-            onDismiss = { saving = false },
-        )
-    }
-    if (managing) PresetsDialog(state, actions, play, onDismiss = { managing = false })
-}
-
 /** Starts the playlist, asking for the notification permission first (Android 13+): its notification has Next and Stop. */
 @Composable
-private fun rememberPlayWithPermission(actions: PresetActions): (Int) -> Unit {
+internal fun rememberPlayWithPermission(actions: PresetActions): (Int) -> Unit {
     val context = LocalContext.current
     var pending by remember { mutableStateOf(-1) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -137,7 +113,7 @@ private fun rememberPlayWithPermission(actions: PresetActions): (Int) -> Unit {
 }
 
 @Composable
-private fun PlayingRow(state: PresetsUiState, actions: PresetActions) {
+internal fun PlayingRow(state: PresetsUiState, actions: PresetActions) {
     val entry = state.saved.playlist.entries.getOrNull(state.playingEntry)
     val name = entry?.let { e -> state.saved.preset(e.presetId)?.name } ?: "…"
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -151,119 +127,150 @@ private fun PlayingRow(state: PresetsUiState, actions: PresetActions) {
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Playlist: $name", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.playlist_playing, name), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    (if (state.held) "holding" + if (state.barsLeft < 0) " · ${formatSeconds(left.toFloat())} left" else ""
-                    else if (state.barsLeft >= 0) "next in ${state.barsLeft} bar${if (state.barsLeft == 1) "" else "s"}"
-                    else "next in ${formatSeconds(left.toFloat())}") +
-                        if (state.saved.playlist.shuffle) " · shuffle" else "",
+                    (if (state.held) stringResource(R.string.playlist_holding) + if (state.barsLeft < 0) " · " + stringResource(R.string.playlist_left, formatSeconds(left.toFloat())) else ""
+                    else if (state.barsLeft >= 0) pluralStringResource(R.plurals.playlist_next_bars, state.barsLeft, state.barsLeft)
+                    else stringResource(R.string.playlist_next_in, formatSeconds(left.toFloat()))) +
+                        if (state.saved.playlist.shuffle) " · " + stringResource(R.string.playlist_shuffle_short) else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.held) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            FilterChip(selected = state.held, onClick = actions::hold, label = { Text(if (state.held) "Holding" else "Hold") })
-            TextButton(onClick = actions::next) { Text("Next") }
-            TextButton(onClick = actions::stop) { Text("Stop") }
+            FilterChip(selected = state.held, onClick = actions::hold, label = { Text(stringResource(if (state.held) R.string.playlist_holding_chip else R.string.playlist_hold)) })
+            IconButton(onClick = actions::next) { Icon(RlIcons.SkipNext, stringResource(R.string.playlist_next)) }
+            IconButton(onClick = actions::stop) { Icon(RlIcons.Stop, stringResource(R.string.action_stop)) }
         }
     }
 }
 
-/** Presets (apply, rename, update, delete, add to the playlist) and the playlist (order, durations, shuffle, crossfade). */
+/**
+ * The room's Scenes tab: the saved scenes (presets) with a preview, play and a menu each, and the
+ * playlist (order, durations, shuffle, beat, crossfade) under them.
+ */
 @Composable
-private fun PresetsDialog(state: PresetsUiState, actions: PresetActions, play: (Int) -> Unit, onDismiss: () -> Unit) {
+fun ScenesPage(
+    state: PresetsUiState?,
+    actions: PresetActions?,
+    effectLabel: String,
+    onShowEffects: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (state == null || actions == null) return
+    val play = rememberPlayWithPermission(actions)
+    var saving by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<String?>(null) }
-    var menuFor by remember { mutableStateOf<String?>(null) }
     val saved = state.saved
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        title = { Text("Presets & playlist") },
-        text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Presets", style = MaterialTheme.typography.titleSmall)
-                if (saved.presets.isEmpty()) {
-                    Text(
-                        "None yet. Set up an effect and tap \"Save as preset\": it keeps the effect with all its settings, also its centre or path.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                saved.presets.forEach { p ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            p.name,
-                            color = if (state.activePreset == p.id) Amber else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).clickable { actions.apply(p.id) }.padding(vertical = 8.dp),
-                        )
-                        Text(p.effectKind?.label ?: "?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = { actions.addToPlaylist(p.id) }) { Text("+ List") }
-                        TextButton(onClick = { menuFor = if (menuFor == p.id) null else p.id }) { Text("…") }
-                    }
-                    if (menuFor == p.id) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                            TextButton(onClick = { renaming = p.id; menuFor = null }) { Text("Rename") }
-                            TextButton(onClick = { actions.update(p.id); menuFor = null }) { Text("Save current effect here") }
-                            TextButton(onClick = { actions.delete(p.id); menuFor = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                        }
-                    }
-                }
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Playlist", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    if (state.playing) TextButton(onClick = actions::stop) { Text("Stop") }
-                    else if (saved.playable.isNotEmpty()) TextButton(onClick = { play(0) }) { Text("▶ Play") }
-                }
-                if (saved.playlist.entries.isEmpty()) {
-                    Text(
-                        "Add presets with \"+ List\". The playlist plays them one after the other, also with the screen off.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                saved.playlist.entries.forEachIndexed { i, e ->
-                    PlaylistRow(i, e, saved.preset(e.presetId)?.name, playing = state.playingEntry == i, count = saved.playlist.entries.size, actions = actions, play = play)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Shuffle", modifier = Modifier.weight(1f))
-                    Switch(checked = saved.playlist.shuffle, onCheckedChange = actions::shuffle)
-                }
-                Text("With music (\"React to music\" on and a beat found)", style = MaterialTheme.typography.bodyMedium)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (state.playing) PlayingRow(state, actions)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            Text(stringResource(R.string.tab_scenes), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            FilledTonalButton(onClick = { saving = true }) {
+                Icon(RlIcons.Add, null, Modifier.size(18.dp))
+                Text(stringResource(R.string.scene_save_current), Modifier.padding(start = 6.dp))
+            }
+        }
+        if (saved.presets.isEmpty()) {
+            Text(stringResource(R.string.scenes_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onShowEffects) { Text(stringResource(R.string.scenes_go_effects)) }
+        }
+        saved.presets.forEach { p ->
+            var menu by remember { mutableStateOf(false) }
+            val active = state.activePreset == p.id
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable { actions.apply(p.id) }.padding(vertical = 4.dp),
+            ) {
+                val k = p.effectKind
+                Box(
+                    Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (active) Amber else MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .padding(if (active) 2.dp else 0.dp).clip(RoundedCornerShape(10.dp)),
                 ) {
-                    Playlist.BAR_OPTIONS.forEach { b ->
-                        FilterChip(
-                            selected = saved.playlist.bars == b,
-                            onClick = { actions.bars(b) },
-                            label = { Text(if (b == 0) "By time" else "Every $b bars") },
-                        )
-                    }
+                    if (k != null) Canvas(Modifier.fillMaxSize()) { drawEffectPreview(k, p.params) }
                 }
-                Text("Transition", style = MaterialTheme.typography.bodyMedium)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    val fade = saved.playlist.fadeSeconds.toFloat()
-                    // an older stored value that is not one of the options is shown too
-                    val options = (Playlist.CROSSFADE_OPTIONS + fade).distinct().sorted()
-                    options.forEach { o ->
-                        FilterChip(
-                            selected = fade == o,
-                            onClick = { actions.crossfade(o) },
-                            label = { Text(if (o <= 0f) "Hard cut" else if (o == o.roundToInt().toFloat()) "${o.roundToInt()} s" else "%.1f s".format(o)) },
-                        )
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(p.name, style = MaterialTheme.typography.bodyLarge, color = if (active) Amber else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(k?.let { stringResource(it.labelRes()) } ?: "?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { actions.apply(p.id) }) { Icon(RlIcons.Play, stringResource(R.string.scene_play, p.name), tint = if (active) Amber else MaterialTheme.colorScheme.onSurface) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(RlIcons.More, stringResource(R.string.action_more)) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.scene_add_to_playlist)) }, leadingIcon = { Icon(RlIcons.Scenes, null) }, onClick = { menu = false; actions.addToPlaylist(p.id) })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.action_rename)) }, leadingIcon = { Icon(RlIcons.Edit, null) }, onClick = { menu = false; renaming = p.id })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.scene_overwrite)) }, leadingIcon = { Icon(RlIcons.Bookmark, null) }, onClick = { menu = false; actions.update(p.id) })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(RlIcons.Delete, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; actions.delete(p.id) })
                     }
                 }
             }
-        },
-    )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.playlist), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    pluralStringResource(R.plurals.playlist_summary, saved.playlist.entries.size, saved.playlist.entries.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state.playing) FilledTonalButton(onClick = actions::stop) { Icon(RlIcons.Stop, null, Modifier.size(18.dp)); Text(stringResource(R.string.action_stop), Modifier.padding(start = 6.dp)) }
+            else if (saved.playable.isNotEmpty()) Button(onClick = { play(0) }) { Icon(RlIcons.Play, null, Modifier.size(18.dp)); Text(stringResource(R.string.action_play), Modifier.padding(start = 6.dp)) }
+        }
+        if (saved.playlist.entries.isEmpty()) {
+            Text(stringResource(R.string.playlist_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        saved.playlist.entries.forEachIndexed { i, e ->
+            PlaylistRow(i, e, saved.preset(e.presetId)?.name, playing = state.playingEntry == i, count = saved.playlist.entries.size, actions = actions, play = play)
+        }
+        if (saved.playlist.entries.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.playlist_shuffle), modifier = Modifier.weight(1f))
+                Switch(checked = saved.playlist.shuffle, onCheckedChange = actions::shuffle)
+            }
+            Text(stringResource(R.string.playlist_with_music), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                Playlist.BAR_OPTIONS.forEach { b ->
+                    FilterChip(
+                        selected = saved.playlist.bars == b,
+                        onClick = { actions.bars(b) },
+                        label = { Text(if (b == 0) stringResource(R.string.playlist_by_time) else pluralStringResource(R.plurals.playlist_every_bars, b, b)) },
+                    )
+                }
+            }
+            Text(stringResource(R.string.playlist_transition), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                val fade = saved.playlist.fadeSeconds.toFloat()
+                // an older stored value that is not one of the options is shown too
+                val options = (Playlist.CROSSFADE_OPTIONS + fade).distinct().sorted()
+                options.forEach { o ->
+                    FilterChip(
+                        selected = fade == o,
+                        onClick = { actions.crossfade(o) },
+                        label = { Text(if (o <= 0f) stringResource(R.string.playlist_hard_cut) else if (o == o.roundToInt().toFloat()) "${o.roundToInt()} s" else "%.1f s".format(o)) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+    if (saving) {
+        PresetNameDialog(
+            title = stringResource(R.string.scene_save),
+            initial = "",
+            placeholder = effectLabel,
+            onDone = { actions.save(it); saving = false },
+            onDismiss = { saving = false },
+        )
+    }
     renaming?.let { id ->
-        NameDialog(
-            title = "Rename preset",
+        PresetNameDialog(
+            title = stringResource(R.string.scene_rename),
             initial = saved.preset(id)?.name ?: "",
             placeholder = "",
             onDone = { n -> if (n != null) actions.rename(id, n); renaming = null },
@@ -272,7 +279,6 @@ private fun PresetsDialog(state: PresetsUiState, actions: PresetActions, play: (
     }
 }
 
-/** Durations offered for an entry. */
 private val DURATIONS = listOf(10f, 20f, 30f, 60f, 120f, 300f, 600f, 1800f)
 
 @Composable
@@ -280,15 +286,15 @@ private fun PlaylistRow(i: Int, e: PlaylistEntry, name: String?, playing: Boolea
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                (if (playing) "▶ " else "${i + 1}. ") + (name ?: "(deleted)"),
+                (if (playing) "▶ " else "${i + 1}. ") + (name ?: stringResource(R.string.scene_deleted)),
                 color = if (playing) Amber else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).clickable { play(i) }.padding(vertical = 6.dp),
             )
-            TextButton(onClick = { actions.move(i, -1) }, enabled = i > 0) { Text("▲") }
-            TextButton(onClick = { actions.move(i, 1) }, enabled = i < count - 1) { Text("▼") }
-            TextButton(onClick = { actions.removeFromPlaylist(i) }) { Text("✕") }
+            IconButton(onClick = { actions.move(i, -1) }, enabled = i > 0) { Icon(RlIcons.ArrowUp, stringResource(R.string.action_move_up)) }
+            IconButton(onClick = { actions.move(i, 1) }, enabled = i < count - 1) { Icon(RlIcons.ArrowDown, stringResource(R.string.action_move_down)) }
+            IconButton(onClick = { actions.removeFromPlaylist(i) }) { Icon(RlIcons.Close, stringResource(R.string.playlist_remove)) }
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -314,7 +320,7 @@ internal fun formatSeconds(s: Float): String {
 }
 
 @Composable
-private fun NameDialog(title: String, initial: String, placeholder: String, onDone: (String?) -> Unit, onDismiss: () -> Unit) {
+internal fun PresetNameDialog(title: String, initial: String, placeholder: String, onDone: (String?) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -327,7 +333,7 @@ private fun NameDialog(title: String, initial: String, placeholder: String, onDo
                 placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
             )
         },
-        confirmButton = { TextButton(onClick = { onDone(name.trim().ifEmpty { null }) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onDone(name.trim().ifEmpty { null }) }) { Text(stringResource(R.string.action_save)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

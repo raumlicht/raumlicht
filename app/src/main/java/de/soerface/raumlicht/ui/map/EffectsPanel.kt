@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +42,24 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.stringResource
+import de.soerface.raumlicht.R
+import de.soerface.raumlicht.ui.common.descRes
+import de.soerface.raumlicht.ui.common.direction3DRes
+import de.soerface.raumlicht.ui.common.labelRes
+import de.soerface.raumlicht.ui.common.shortRes
+import de.soerface.raumlicht.ui.common.sizeRes
+import de.soerface.raumlicht.ui.theme.RlIcons
 import de.soerface.raumlicht.effects.EffectKind
 import de.soerface.raumlicht.effects.EffectPalette
 import de.soerface.raumlicht.effects.EffectParams
@@ -55,159 +75,129 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Effects mode of the map screen: effect cards and the selected effect's parameters. */
+/**
+ * Effects under the map: what plays (playlist), the effect carousel, one line about the effect,
+ * its two main sliders (Path: its path tools), and buttons for the settings sheet and "Save as scene".
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EffectsPanel(
+fun EffectsQuickPanel(
     effects: EffectsUiState,
     brightness: Float,
     onEffect: (EffectKind) -> Unit,
     onParams: ((EffectParams) -> EffectParams) -> Unit,
     onReset: () -> Unit,
     onBrightness: (Float) -> Unit,
-    /** The room has a 3D map: the 3D effects are offered. */
     has3D: Boolean = false,
-    /** 3D view: the origin of the selected effect can be reset to the room centre. */
     onCentre: () -> Unit = {},
-    /** The room's light paths, for the Path effect. */
     paths: de.soerface.raumlicht.ui.PathUiState? = null,
     pathActions: PathActions? = null,
     presets: de.soerface.raumlicht.ui.PresetsUiState? = null,
     presetActions: PresetActions? = null,
     music: de.soerface.raumlicht.ui.MusicUiState? = null,
     musicActions: MusicActions? = null,
-    /** The app's custom colours and palettes, and how to change them. */
+    colors: de.soerface.raumlicht.effects.SavedColors = de.soerface.raumlicht.effects.SavedColors(),
+    colorActions: ColorActions? = null,
+    onScenes: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val kind = effects.kind
+    val p = effects.current
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth().padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (presets != null && presetActions != null && presets.playing) PlayingRow(presets, presetActions)
+        val kinds = EffectKind.entries.filter { has3D || !it.needs3D }
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = kinds.indexOf(kind).coerceAtLeast(0))
+        LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            items(kinds) { k ->
+                EffectCard(k, effects.params[k] ?: k.defaults, selected = k == kind, onClick = { onEffect(k) }, modifier = Modifier.width(96.dp))
+            }
+        }
+        Text(
+            stringResource(kind.shortRes()) + if (music?.on == true) "  ·  ♪ " + stringResource(R.string.music_on_short) else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+        )
+        if (kind == EffectKind.PATH && paths != null && pathActions != null) {
+            Column(Modifier.heightIn(max = 230.dp).verticalScroll(rememberScrollState())) {
+                PathPanel(paths, p, pathActions, onParams, colors.recent, colorActions) { c -> colorActions?.picked(c) }
+            }
+        } else {
+            LabeledSlider(stringResource(R.string.fx_speed), p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
+            LabeledSlider(
+                stringResource(kind.sizeRes()), p.size, { v -> onParams { it.copy(size = v) } }, 0f..1f,
+                "${(p.size * 100).roundToInt()} %",
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { settings = true }, modifier = Modifier.weight(1f)) {
+                Icon(RlIcons.Tune, null, Modifier.size(18.dp))
+                Text(stringResource(R.string.fx_settings), Modifier.padding(start = 8.dp), maxLines = 1)
+            }
+            if (presetActions != null) {
+                FilledTonalButton(onClick = { saving = true }, modifier = Modifier.weight(1f)) {
+                    Icon(RlIcons.Bookmark, null, Modifier.size(18.dp))
+                    Text(stringResource(R.string.scene_save), Modifier.padding(start = 8.dp), maxLines = 1)
+                }
+            }
+        }
+    }
+    if (settings) {
+        ModalBottomSheet(onDismissRequest = { settings = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                EffectSettings(
+                    effects = effects, brightness = brightness, onParams = onParams, onReset = onReset, onBrightness = onBrightness,
+                    has3D = has3D, onCentre = onCentre, music = music, musicActions = musicActions, colors = colors, colorActions = colorActions,
+                )
+            }
+        }
+    }
+    if (saving && presetActions != null) {
+        PresetNameDialog(
+            title = stringResource(R.string.scene_save),
+            initial = "",
+            placeholder = stringResource(kind.labelRes()),
+            onDone = { presetActions.save(it); saving = false },
+            onDismiss = { saving = false },
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, color = Amber, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+}
+
+/** The effect settings sheet: Look, Motion, Music, in this order; the effect's long description first. */
+@Composable
+fun EffectSettings(
+    effects: EffectsUiState,
+    brightness: Float,
+    onParams: ((EffectParams) -> EffectParams) -> Unit,
+    onReset: () -> Unit,
+    onBrightness: (Float) -> Unit,
+    has3D: Boolean = false,
+    onCentre: () -> Unit = {},
+    music: de.soerface.raumlicht.ui.MusicUiState? = null,
+    musicActions: MusicActions? = null,
     colors: de.soerface.raumlicht.effects.SavedColors = de.soerface.raumlicht.effects.SavedColors(),
     colorActions: ColorActions? = null,
 ) {
     val kind = effects.kind
     val p = effects.current
-    Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 400.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 8.dp),
-    ) {
-        if (presets != null && presetActions != null) PresetBar(presets, presetActions, kind.label)
-        val kinds = EffectKind.entries.filter { has3D || !it.needs3D }
-        kinds.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                row.forEach { k ->
-                    EffectCard(k, effects.params[k] ?: k.defaults, selected = k == kind, onClick = { onEffect(k) }, modifier = Modifier.weight(1f))
-                }
-                // keep the cards of a short last row as wide as the others
-                repeat(3 - row.size) { Box(Modifier.weight(1f)) }
-            }
-        }
-        if (!has3D) {
-            Text(
-                "With a 3D map (menu › 3D map) the effects run through the room, and Spin, Rain and Fire join them.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                kind.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onReset) { Text("Reset") }
+            Text(stringResource(kind.labelRes()), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = onReset) { Text(stringResource(R.string.action_reset)) }
         }
-        if (music != null && musicActions != null) MusicSection(music, musicActions, kind, p, onParams)
-        if (kind == EffectKind.SPECTRUM) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            ) {
-                FilterChip(selected = !p.alongStrip, onClick = { onParams { it.copy(alongStrip = false) } }, label = { Text("Along the direction") })
-                FilterChip(selected = p.alongStrip, onClick = { onParams { it.copy(alongStrip = true) } }, label = { Text("Along the strip") })
-                FilterChip(selected = !p.bars, onClick = { onParams { it.copy(bars = false) } }, label = { Text("Brightness") })
-                FilterChip(selected = p.bars, onClick = { onParams { it.copy(bars = true) } }, label = { Text("Bars (height)") })
-            }
-            if (p.bars) {
-                Text(
-                    "Bars: each band's level is a height, measured up the room (or the map). Lay the bands out sideways (Right, or along the strip) for a classic analyser.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Text(stringResource(kind.descRes()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!has3D) {
+            Text(stringResource(R.string.fx_more_with_3d), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (kind == EffectKind.PATH && paths != null && pathActions != null) {
-            PathPanel(paths, p, pathActions, onParams, colors.recent, colorActions) { c -> colorActions?.picked(c) }
-        }
-        if (kind.usesDirection && has3D) {
-            // directions in the room: the presets (Up = the old Rise) or a swipe on the 3D view
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            ) {
-                FilterChip(selected = !p.inSpace, onClick = { onParams { it.copy(inSpace = false) } }, label = { Text("Flat") })
-                Direction3D.entries.forEach { d ->
-                    val on = p.inSpace && p.dir3X == d.dx && p.dir3Y == d.dy && p.dir3Z == d.dz
-                    FilterChip(
-                        selected = on,
-                        onClick = { onParams { it.copy(inSpace = true, dir3X = d.dx, dir3Y = d.dy, dir3Z = d.dz) } },
-                        label = { Text(d.label) },
-                    )
-                }
-            }
-        }
-        if (kind.usesDirection && !(kind == EffectKind.SPECTRUM && p.alongStrip) && has3D && p.inSpace) {
-            Text(
-                "Direction in space: ${describeDirection(p.dir3X, p.dir3Y, p.dir3Z)}. Swipe on the 3D view for any other.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else if (kind.usesDirection && !(kind == EffectKind.SPECTRUM && p.alongStrip)) {
-            LabeledSlider("Direction", p.angle, { a -> onParams { it.copy(angle = a, inSpace = false) } }, 0f..360f, "${p.angle.roundToInt()}°")
-            if (has3D) {
-                Text(
-                    "Flat: along the front view. Swipe on the 3D view (or pick a direction) for one in space.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (kind == EffectKind.SWEEP) {
-            LabeledSlider(
-                "Waves", p.waves, { v -> onParams { it.copy(waves = if (v < 1.15f) 1f else v) } }, 1f..SweepEffect.MAX_WAVES,
-                if (p.waves <= 1f) "one band" else "%.1f".format(p.waves),
-            )
-            if (p.waves <= 1f) {
-                LabeledSlider("Trail", p.trail, { v -> onParams { it.copy(trail = v) } }, 0f..1f, if (p.trail <= 0f) "none" else "${(p.trail * 100).roundToInt()} %")
-            }
-        }
-        if (kind.directions3D.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            ) {
-                kind.directions3D.forEach { (d, label) ->
-                    FilterChip(selected = p.direction3D == d, onClick = { onParams { it.copy(direction3D = d) } }, label = { Text(label) })
-                }
-            }
-        }
-        if (kind.usesOrigin3D && has3D) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (kind == EffectKind.SPIN) "Axis: tap an LED in the 3D view." else "Centre: tap an LED (on the map or in the 3D view).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onCentre) { Text("Room centre") }
-            }
-        }
-        LabeledSlider("Speed", p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
-        LabeledSlider(
-            kind.sizeLabel, p.size, { v -> onParams { it.copy(size = v) } }, 0f..1f,
-            if (kind == EffectKind.PATH) "%.0f cm".format(de.soerface.raumlicht.effects.PathEffect.headRadiusM(p.size) * 100) else "${(p.size * 100).roundToInt()} %",
-        )
+
+        SectionLabel(stringResource(R.string.fx_section_look))
         if (kind.usesColor) {
             ColorChoice(
                 selected = p.color.takeIf { p.solid || !kind.colorOrPalette },
@@ -220,20 +210,109 @@ fun EffectsPanel(
         if ((!kind.usesColor || kind.colorOrPalette) && kind != EffectKind.PATH) {
             PaletteChoice(p, kind, colors, colorActions, onParams)
         }
+        LabeledSlider(
+            stringResource(kind.sizeRes()), p.size, { v -> onParams { it.copy(size = v) } }, 0f..1f,
+            if (kind == EffectKind.PATH) "%.0f cm".format(de.soerface.raumlicht.effects.PathEffect.headRadiusM(p.size) * 100) else "${(p.size * 100).roundToInt()} %",
+        )
+        if (kind == EffectKind.SWEEP) {
+            LabeledSlider(
+                stringResource(R.string.fx_waves), p.waves, { v -> onParams { it.copy(waves = if (v < 1.15f) 1f else v) } }, 1f..SweepEffect.MAX_WAVES,
+                if (p.waves <= 1f) stringResource(R.string.fx_waves_one) else "%.1f".format(p.waves),
+            )
+            if (p.waves <= 1f) {
+                LabeledSlider(stringResource(R.string.fx_trail), p.trail, { v -> onParams { it.copy(trail = v) } }, 0f..1f, if (p.trail <= 0f) stringResource(R.string.fx_trail_none) else "${(p.trail * 100).roundToInt()} %")
+            }
+        }
+        if (kind == EffectKind.SPECTRUM) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                FilterChip(selected = !p.bars, onClick = { onParams { it.copy(bars = false) } }, label = { Text(stringResource(R.string.fx_spectrum_brightness)) })
+                FilterChip(selected = p.bars, onClick = { onParams { it.copy(bars = true) } }, label = { Text(stringResource(R.string.fx_spectrum_bars)) })
+            }
+            if (p.bars) Text(stringResource(R.string.fx_spectrum_bars_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         BrightnessRow(brightness, onBrightness)
+
+        SectionLabel(stringResource(R.string.fx_section_motion))
+        LabeledSlider(stringResource(R.string.fx_speed), p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
+        if (kind == EffectKind.SPECTRUM) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                FilterChip(selected = !p.alongStrip, onClick = { onParams { it.copy(alongStrip = false) } }, label = { Text(stringResource(R.string.fx_along_direction)) })
+                FilterChip(selected = p.alongStrip, onClick = { onParams { it.copy(alongStrip = true) } }, label = { Text(stringResource(R.string.fx_along_strip)) })
+            }
+        }
+        if (kind.usesDirection && has3D) {
+            // directions in the room: the presets (Up = the old Rise) or a swipe on the 3D view
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                FilterChip(selected = !p.inSpace, onClick = { onParams { it.copy(inSpace = false) } }, label = { Text(stringResource(R.string.fx_flat)) })
+                Direction3D.entries.forEach { d ->
+                    val on = p.inSpace && p.dir3X == d.dx && p.dir3Y == d.dy && p.dir3Z == d.dz
+                    FilterChip(
+                        selected = on,
+                        onClick = { onParams { it.copy(inSpace = true, dir3X = d.dx, dir3Y = d.dy, dir3Z = d.dz) } },
+                        label = { Text(stringResource(d.labelRes())) },
+                    )
+                }
+            }
+        }
+        if (kind.usesDirection && !(kind == EffectKind.SPECTRUM && p.alongStrip) && has3D && p.inSpace) {
+            Text(
+                stringResource(R.string.fx_direction_in_space, describeDirection(p.dir3X, p.dir3Y, p.dir3Z)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (kind.usesDirection && !(kind == EffectKind.SPECTRUM && p.alongStrip)) {
+            LabeledSlider(stringResource(R.string.fx_direction), p.angle, { a -> onParams { it.copy(angle = a, inSpace = false) } }, 0f..360f, "${p.angle.roundToInt()}°")
+            Text(
+                stringResource(if (has3D) R.string.fx_direction_flat_help_3d else R.string.fx_direction_flat_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (kind.directions3D.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                kind.directions3D.forEach { (d, _) ->
+                    FilterChip(selected = p.direction3D == d, onClick = { onParams { it.copy(direction3D = d) } }, label = { Text(stringResource(kind.direction3DRes(d))) })
+                }
+            }
+        }
+        if (kind.usesOrigin3D && has3D) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(if (kind == EffectKind.SPIN) R.string.fx_axis_help else R.string.fx_centre_help),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCentre) { Text(stringResource(R.string.fx_room_centre)) }
+            }
+        }
+
+        if (music != null && musicActions != null) {
+            SectionLabel(stringResource(R.string.fx_section_music))
+            MusicSection(music, musicActions, kind, p, onParams)
+        }
     }
 }
 
 /** A room-frame direction in words: its largest components ("right, a bit up"). */
+@Composable
 internal fun describeDirection(x: Float, y: Float, z: Float): String {
     val parts = listOf(
-        kotlin.math.abs(x) to if (x >= 0) "right" else "left",
-        kotlin.math.abs(y) to if (y >= 0) "up" else "down",
-        kotlin.math.abs(z) to if (z >= 0) "to the front" else "to the back",
+        kotlin.math.abs(x) to stringResource(if (x >= 0) R.string.dir_w_right else R.string.dir_w_left),
+        kotlin.math.abs(y) to stringResource(if (y >= 0) R.string.dir_w_up else R.string.dir_w_down),
+        kotlin.math.abs(z) to stringResource(if (z >= 0) R.string.dir_w_front else R.string.dir_w_back),
     ).sortedByDescending { it.first }
     val main = parts[0].second
-    val second = parts[1].takeIf { it.first > 0.3f }?.let { (if (it.first > 0.6f) ", " else ", a bit ") + it.second } ?: ""
-    return main + second
+    val second = parts[1].takeIf { it.first > 0.3f }
+    return when {
+        second == null -> main
+        second.first > 0.6f -> stringResource(R.string.dir_w_and, main, second.second)
+        else -> stringResource(R.string.dir_w_a_bit, main, second.second)
+    }
 }
 
 /** The built-in palettes, the user's own (with "+ Palette" to make one and "Edit" for the selected one). */
@@ -246,6 +325,7 @@ private fun PaletteChoice(
     onParams: ((EffectParams) -> EffectParams) -> Unit,
 ) {
     val usesPalette = !kind.colorOrPalette || !p.solid
+    val context = androidx.compose.ui.platform.LocalContext.current
     var editing by remember { mutableStateOf<de.soerface.raumlicht.effects.CustomPalette?>(null) }
     var isNew by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -258,7 +338,7 @@ private fun PaletteChoice(
                     isNew = true
                     editing = de.soerface.raumlicht.effects.CustomPalette(
                         java.util.UUID.randomUUID().toString(),
-                        "${pal.label} (mine)",
+                        context.getString(R.string.palette_mine, context.getString(pal.labelRes())),
                         (0 until 4).map { pal.sample(it / 4f) and 0xFFFFFF },
                     )
                 }) else null,
@@ -294,10 +374,10 @@ private fun PaletteChoice(
                     de.soerface.raumlicht.effects.SavedColors.newName(colors.palettes),
                     p.custom?.stops ?: de.soerface.raumlicht.effects.CustomPalette.NEW_STOPS,
                 )
-            }) { Text("+ Palette") }
+            }) { Text(stringResource(R.string.palette_add)) }
             val cur = p.custom
             if (cur != null && usesPalette) {
-                TextButton(onClick = { isNew = colors.palettes.none { it.id == cur.id }; editing = colors.palettes.firstOrNull { it.id == cur.id } ?: cur }) { Text("Edit") }
+                TextButton(onClick = { isNew = colors.palettes.none { it.id == cur.id }; editing = colors.palettes.firstOrNull { it.id == cur.id } ?: cur }) { Text(stringResource(R.string.action_edit)) }
             }
         }
     }
@@ -331,7 +411,7 @@ private fun PaletteChip(palette: EffectPalette, selected: Boolean, onClick: () -
             .background(paletteBrush(palette)),
     ) {
         Text(
-            palette.label,
+            stringResource(palette.labelRes()),
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             modifier = Modifier
@@ -343,7 +423,7 @@ private fun PaletteChip(palette: EffectPalette, selected: Boolean, onClick: () -
 }
 
 @Composable
-private fun EffectCard(kind: EffectKind, params: EffectParams, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun EffectCard(kind: EffectKind, params: EffectParams, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
@@ -354,10 +434,10 @@ private fun EffectCard(kind: EffectKind, params: EffectParams, selected: Boolean
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Canvas(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(6.dp))) { drawPreview(kind, params) }
+        Canvas(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(6.dp))) { drawEffectPreview(kind, params) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                kind.label,
+                stringResource(kind.labelRes()),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) Amber else MaterialTheme.colorScheme.onSurface,
@@ -369,7 +449,7 @@ private fun EffectCard(kind: EffectKind, params: EffectParams, selected: Boolean
 }
 
 /** A small static picture of what the effect looks like. */
-private fun DrawScope.drawPreview(kind: EffectKind, p: EffectParams) {
+internal fun DrawScope.drawEffectPreview(kind: EffectKind, p: EffectParams) {
     drawRect(Color(0xFF0A0A0C))
     val c = ledColor(p.color)
     when (kind) {

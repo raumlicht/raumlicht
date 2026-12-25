@@ -1,5 +1,7 @@
 package de.soerface.raumlicht.ui.map
 
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -361,22 +363,17 @@ fun InteractiveMap3D(
             val facingFront = abs(MapGeometry3D.wrap(cam.yaw - geometry.frontYaw)) < Math.toRadians(3.0)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
             ) {
-                if (!atFront) FilterChip(selected = false, onClick = { camera = front }, label = { Text("Front view") })
-                if (!facingFront) FilterChip(selected = false, onClick = { onSetFront(cam.yaw) }, label = { Text("Set as front") })
+                if (!atFront) FilterChip(selected = false, onClick = { camera = front }, label = { Text(stringResource(R.string.map3d_front_view)) })
+                if (!facingFront) FilterChip(selected = false, onClick = { onSetFront(cam.yaw) }, label = { Text(stringResource(R.string.map3d_set_front)) })
             }
         }
-        Text(
-            when {
-                pathOverlay?.editing == true -> "Tap an LED or empty space to add a point · drag a point · long press deletes"
-                effects != null && effects.kind.usesDirection -> "Swipe: direction in space · two fingers turn · double tap: front"
-                orbit || effects != null -> "Drag to turn · pinch to zoom · double tap: front"
-                else -> "Two fingers turn and zoom · double tap: front"
-            },
+        if (pathOverlay?.editing == true) Text(
+            stringResource(R.string.hint_path_edit),
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.45f),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 84.dp, end = 8.dp),
+            color = Color.White.copy(alpha = 0.6f),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 8.dp, end = 64.dp),
         )
     }
 }
