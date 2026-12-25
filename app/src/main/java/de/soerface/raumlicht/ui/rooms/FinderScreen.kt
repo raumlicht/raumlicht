@@ -1,5 +1,14 @@
 package de.soerface.raumlicht.ui.rooms
 
+import de.soerface.raumlicht.ui.common.BannerKind
+import de.soerface.raumlicht.ui.common.StatusBanner
+import de.soerface.raumlicht.ui.common.friendlyError
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import de.soerface.raumlicht.ui.theme.RlIcons
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -90,17 +99,17 @@ fun FinderRoute(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Find WLED devices")
+                        Text(stringResource(R.string.home_find_devices))
                         Text(
-                            "Adding to " + (room?.label(data?.rooms?.indexOf(room) ?: 0) ?: "a new room"),
+                            stringResource(R.string.finder_adding_to, room?.let { roomLabel(it, data?.rooms?.indexOf(it) ?: 0) } ?: stringResource(R.string.finder_new_room)),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },
                 actions = {
-                    if (finder.scanning) TextButton(onClick = roomsViewModel::stopScan) { Text("Stop") }
-                    else TextButton(onClick = roomsViewModel::scan) { Text("Scan again") }
+                    if (finder.scanning) TextButton(onClick = roomsViewModel::stopScan) { Text(stringResource(R.string.action_stop)) }
+                    else TextButton(onClick = roomsViewModel::scan) { Icon(RlIcons.Refresh, null, Modifier.size(18.dp)); Text(stringResource(R.string.finder_scan_again), Modifier.padding(start = 6.dp)) }
                 },
             )
         },
@@ -117,9 +126,9 @@ fun FinderRoute(
             }
             Text(
                 when {
-                    finder.scanning -> "Searching ${finder.network ?: "the network"} (mDNS and ${finder.total} addresses)…"
-                    finder.found.isEmpty() -> "No WLED found on ${finder.network ?: "this network"}. Is the phone on the same Wi-Fi?"
-                    else -> "Found ${finder.found.size} WLED device${if (finder.found.size == 1) "" else "s"} on ${finder.network ?: "this network"}."
+                    finder.scanning -> stringResource(R.string.finder_searching, finder.network ?: stringResource(R.string.finder_this_network), finder.total)
+                    finder.found.isEmpty() -> stringResource(R.string.finder_none, finder.network ?: stringResource(R.string.finder_this_network))
+                    else -> pluralStringResource(R.plurals.finder_found, finder.found.size, finder.found.size, finder.network ?: stringResource(R.string.finder_this_network))
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -144,22 +153,22 @@ fun FinderRoute(
                             val blinking = blinkingHost == f.host
                             val inSession = saved != null && deviceViewModel.isStreamingTo(saved.second.id)
                             DeviceRow(status, highlight = blinking || device.blinking == saved?.second?.id) {
-                                TextButton(
+                                IconButton(
                                     onClick = {
                                         if (inSession) deviceViewModel.blink(saved.second.id)
                                         else roomsViewModel.blink(f.host, f.info.leds.count, f.info.leds.rgbw)
                                     },
                                     enabled = !blinking && blinkingHost == null,
-                                ) { Text("Blink") }
+                                ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, status.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
                                 if (saved == null) {
-                                    TextButton(onClick = { add(f.host, f.info) }, enabled = !busy) { Text("Add") }
+                                    TextButton(onClick = { add(f.host, f.info) }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
                                 }
                             }
                             Text(
                                 listOfNotNull(
-                                    saved?.let { (r, _) -> "In ${r.label(data?.rooms?.indexOf(r) ?: 0)}" },
-                                    f.mac?.let { "MAC ${Mac.pretty(it)}" },
-                                    "via " + f.via.joinToString { it.label() },
+                                    saved?.let { (r, _) -> stringResource(R.string.finder_in_room, roomLabel(r, data?.rooms?.indexOf(r) ?: 0)) },
+                                    f.mac?.let { stringResource(R.string.mac_address, Mac.pretty(it)) },
+                                    stringResource(R.string.finder_via, f.via.map { it.label() }.joinToString()),
                                     f.info.ver.takeIf { it.isNotBlank() }?.let { "WLED $it" },
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
@@ -170,7 +179,7 @@ fun FinderRoute(
                     }
                 }
                 Text(
-                    "Not sure which is which? Tap Blink and watch the strips, or let the camera tell them apart.",
+                    stringResource(R.string.finder_which_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -178,15 +187,15 @@ fun FinderRoute(
                     onClick = { roomsViewModel.stopScan(); onIdentify(target) },
                     enabled = finder.found.any { it.info.leds.count > 0 },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Which is where? (camera)") }
+                ) { Icon(RlIcons.Camera, null, Modifier.size(18.dp)); Text(stringResource(R.string.roomsetup_identify), Modifier.padding(start = 8.dp)) }
             }
 
-            Text("Or enter an address", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+            Text(stringResource(R.string.finder_enter_address), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
-                    label = { Text("Host or IP") },
+                    label = { Text(stringResource(R.string.roomsetup_host)) },
                     placeholder = { Text("192.168.1.50") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
@@ -194,27 +203,35 @@ fun FinderRoute(
                     modifier = Modifier.weight(1f),
                 )
                 Button(onClick = { add(host, null) }, enabled = host.isNotBlank() && !busy) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Add")
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.action_add))
                 }
             }
             message?.let { m ->
-                Text(m.text, color = if (m.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                m.retryHost?.let { h ->
-                    TextButton(onClick = {
-                        roomsViewModel.addDevice(target, h, evenIfOffline = true) { id -> if (target == null) { target = id; onRoomCreated(id) } }
-                    }) { Text("Add anyway") }
-                }
+                if (m.isError) {
+                    val e = friendlyError(m.text)
+                    StatusBanner(
+                        BannerKind.ERROR,
+                        title = stringResource(e.title),
+                        text = e.text?.let { stringResource(it) },
+                        details = e.details,
+                        action = m.retryHost?.let { stringResource(R.string.roomsetup_add_anyway) },
+                        onAction = {
+                            m.retryHost?.let { h -> roomsViewModel.addDevice(target, h, evenIfOffline = true) { id -> if (target == null) { target = id; onRoomCreated(id) } } }
+                        },
+                    )
+                } else Text(m.text, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (room != null) {
-                TextButton(onClick = { roomsViewModel.stopScan(); onBack() }) { Text("Done") }
+                TextButton(onClick = { roomsViewModel.stopScan(); onBack() }) { Text(stringResource(R.string.action_done)) }
             }
         }
     }
 }
 
+@Composable
 private fun FoundVia.label(): String = when (this) {
     FoundVia.MDNS -> "mDNS"
-    FoundVia.SWEEP -> "scan"
-    FoundVia.NODES -> "WLED node list"
-    FoundVia.MANUAL -> "address"
+    FoundVia.SWEEP -> stringResource(R.string.finder_via_scan)
+    FoundVia.NODES -> stringResource(R.string.finder_via_nodes)
+    FoundVia.MANUAL -> stringResource(R.string.finder_via_address)
 }

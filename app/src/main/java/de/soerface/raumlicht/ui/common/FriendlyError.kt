@@ -11,7 +11,7 @@ data class FriendlyError(@param:StringRes val title: Int, @param:StringRes val t
 
 private val UNREACHABLE = listOf(
     "cannot reach", "failed to connect", "timeout", "timed out", "unable to resolve", "no route",
-    "econnrefused", "ehostunreach", "enetunreach", "connection refused", "network is unreachable",
+    "econnrefused", "ehostunreach", "nicht erreichbar", "enetunreach", "connection refused", "network is unreachable",
     "connection reset", "unexpected end of stream",
 )
 
@@ -20,7 +20,7 @@ fun friendlyError(raw: String): FriendlyError {
     return when {
         UNREACHABLE.any { it in low } -> FriendlyError(R.string.err_unreachable, R.string.err_unreachable_hint, raw)
         "permission" in low || "eperm" in low -> FriendlyError(R.string.err_permission, R.string.err_permission_hint, raw)
-        "not a wled" in low || "json" in low || "serial" in low -> FriendlyError(R.string.err_not_wled, R.string.err_not_wled_hint, raw)
+        "not a wled" in low || "kein wled" in low || "json" in low || "serial" in low -> FriendlyError(R.string.err_not_wled, R.string.err_not_wled_hint, raw)
         else -> FriendlyError(R.string.err_generic, null, raw)
     }
 }

@@ -45,6 +45,8 @@ data class IdentifyUiState(
     val totalFrames: Int = 0,
     val result: IdentifyResult? = null,
     val error: String? = null,
+    /** None of the candidates reported its LED count (nothing to identify). */
+    val noLedCount: Boolean = false,
 )
 
 /**
@@ -73,7 +75,7 @@ class IdentifyViewModel : ViewModel() {
         if (candidates.isNotEmpty() || list.isEmpty()) return
         candidates = list.filter { it.ledCount > 0 }
         if (candidates.isEmpty()) {
-            _state.update { it.copy(error = "None of these devices reported its LED count.") }
+            _state.update { it.copy(noLedCount = true) }
             return
         }
         if (demo) {

@@ -1,5 +1,6 @@
 package de.soerface.raumlicht.ui.rooms
 
+import de.soerface.raumlicht.R
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -76,6 +77,7 @@ data class RoomsMessage(val text: String, val isError: Boolean = true, val retry
  * device status while a room's setup is shown, blinking a device that is not streamed to.
  */
 class RoomsViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application
     private val store = RoomStore.get(application)
     val rooms: StateFlow<RoomsData?> = store.rooms
 
@@ -132,9 +134,9 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             _backup.value = try {
                 val n = backups.export(uri)
                 val rooms = store.data().rooms.size
-                BackupUiState(message = "Backup saved: $rooms room${if (rooms == 1) "" else "s"}, $n files")
+                BackupUiState(message = app.resources.getQuantityString(R.plurals.backup_saved, rooms, rooms, n))
             } catch (e: Exception) {
-                BackupUiState(message = "Backup failed: ${e.message ?: e}", isError = true)
+                BackupUiState(message = app.getString(R.string.backup_failed, e.message ?: e.toString()), isError = true)
             }
         }
     }
@@ -166,7 +168,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 backups.restore(contents)
                 onDone()
             } catch (e: Exception) {
-                _backup.value = BackupUiState(message = "Import failed: ${e.message ?: e}", isError = true)
+                _backup.value = BackupUiState(message = app.getString(R.string.backup_import_failed, e.message ?: e.toString()), isError = true)
             }
         }
     }
@@ -232,21 +234,21 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                     withTimeout(4_000) { WledClient(h).info() }
                 } catch (e: Exception) {
                     if (!evenIfOffline) {
-                        _message.value = RoomsMessage("Cannot reach $h: ${e.message ?: e}", retryHost = h)
+                        _message.value = RoomsMessage(app.getString(R.string.msg_cannot_reach, h, (e.message ?: e.toString()).removePrefix("Cannot reach $h: ")), retryHost = h)
                         return@launch
                     }
                     null
                 }
                 if (i != null && !WledFinder.isWled(i)) {
-                    _message.value = RoomsMessage("$h answers, but it is not a WLED device")
+                    _message.value = RoomsMessage(app.getString(R.string.msg_not_wled, h))
                     return@launch
                 }
                 val target = roomId ?: createRoom(null)
                 store.update { RoomsEditor.addDevice(it, target, h, i, newId = { UUID.randomUUID().toString().take(8) }) }
-                _message.value = RoomsMessage("Added ${i?.name?.ifBlank { null } ?: h}", isError = false)
+                _message.value = RoomsMessage(app.getString(R.string.msg_added, i?.name?.ifBlank { null } ?: h), isError = false)
                 onAdded(target)
             } catch (e: RoomsEditor.DeviceInOtherRoom) {
-                _message.value = RoomsMessage(e.message ?: "Already in another room")
+                _message.value = RoomsMessage(e.message ?: app.getString(R.string.msg_other_room))
             } catch (e: Exception) {
                 _message.value = RoomsMessage(e.message ?: e.toString())
             } finally {
@@ -302,7 +304,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 Blink.run(ledCount) { out.show(it) }
                 delay(50)
             } catch (e: Exception) {
-                _message.value = RoomsMessage("Blink failed: ${e.message ?: e}")
+                _message.value = RoomsMessage(app.getString(R.string.msg_blink_failed, e.message ?: e.toString()))
             } finally {
                 out.release()
                 out.close()
@@ -323,7 +325,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             scanning = true,
             total = hosts.size,
             network = own?.let { o -> Subnet.toInt(o.ip)?.let { "${Subnet.toIp(it and (-1 shl 8))}/24" } },
-            error = if (own == null) "Not connected to a Wi-Fi network: searching by mDNS only." else null,
+            error = if (own == null) app.getString(R.string.finder_no_wifi) else null,
         )
         scanJob = viewModelScope.launch {
             val collect = launch {

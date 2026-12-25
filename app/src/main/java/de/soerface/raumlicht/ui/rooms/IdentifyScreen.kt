@@ -1,5 +1,11 @@
 package de.soerface.raumlicht.ui.rooms
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import de.soerface.raumlicht.ui.theme.RlIcons
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -87,21 +93,21 @@ fun IdentifyRoute(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Which strip is where?")
+                        Text(stringResource(R.string.identify_title))
                         Text(
-                            "${vm.candidates.size} device${if (vm.candidates.size == 1) "" else "s"}" + if (vm.demo) " · demo" else "",
+                            pluralStringResource(R.plurals.strips_count, vm.candidates.size, vm.candidates.size) + if (vm.demo) " · " + stringResource(R.string.demo) else "",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },
-                navigationIcon = { TextButton(onClick = back) { Text("Back") } },
+                navigationIcon = { IconButton(onClick = back) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
             )
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             if (vm.candidates.isEmpty()) {
-                Text(state.error ?: "No devices to look for.", Modifier.padding(24.dp))
+                Text(state.error ?: stringResource(if (state.noLedCount) R.string.identify_no_led_count else R.string.identify_nothing), Modifier.padding(24.dp))
                 return@Box
             }
             if (state.phase == IdentifyPhase.RESULT) {
@@ -136,7 +142,7 @@ fun IdentifyRoute(
                         try {
                             capture.bind(owner, previewView.surfaceProvider)
                         } catch (e: Exception) {
-                            cameraError = "Camera unavailable: ${e.message}"
+                            cameraError = context.getString(R.string.camera_unavailable, e.message ?: e.toString())
                         }
                     }
                     DisposableEffect(capture) { onDispose { capture.close() } }
@@ -168,16 +174,16 @@ private fun CaptureView(state: IdentifyUiState, onStart: () -> Unit, camera: @Co
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    if (p?.holdStill == true) "Hold still…" else "The strips blink their codes. Hold the phone still.",
+                    if (p?.holdStill == true) stringResource(R.string.identify_hold_still) else stringResource(R.string.identify_blinking),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             } else {
                 Text(
-                    "All strips are lit. Point the camera at the ones you want to tell apart (they don't all need to be in the picture), then hold still.",
+                    stringResource(R.string.identify_intro),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Identify") }
+                Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.identify_start)) }
             }
         }
     }
@@ -197,9 +203,9 @@ private fun ResultView(
         if (result != null && result.success) {
             Text(
                 when (result.visible.size) {
-                    0 -> "None of the strips was in the picture."
-                    candidates.size -> "All strips were found."
-                    else -> "${result.visible.size} of ${candidates.size} strips were in the picture."
+                    0 -> stringResource(R.string.identify_none)
+                    candidates.size -> stringResource(R.string.identify_all)
+                    else -> stringResource(R.string.identify_some, result.visible.size, candidates.size)
                 },
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -210,7 +216,7 @@ private fun ResultView(
                     Column(Modifier.weight(1f)) {
                         Text(c.label, fontWeight = FontWeight.Medium)
                         Text(
-                            "${position(v)} · ${c.host} · ${c.ledCount} LEDs",
+                            "${position(v)} · ${c.host} · " + stringResource(R.string.leds_count, c.ledCount),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -220,16 +226,16 @@ private fun ResultView(
             }
             if (result.notSeen.isNotEmpty()) {
                 Text(
-                    "Not in the picture: " + result.notSeen.joinToString { candidates[it].label },
+                    stringResource(R.string.identify_not_seen, result.notSeen.joinToString { candidates[it].label }),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Try again") }
+        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_try_again)) }
         if (result != null) {
             Text(
-                "${result.frames} frames. Strips in view stay lit for a moment.",
+                stringResource(R.string.identify_frames, result.frames),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -238,18 +244,19 @@ private fun ResultView(
 }
 
 /** Rough place in the picture, for the list ("left, top"). */
+@Composable
 private fun position(v: IdentifiedDevice): String {
     val h = when {
-        v.x < 0.33f -> "left"
-        v.x > 0.67f -> "right"
-        else -> "centre"
+        v.x < 0.33f -> stringResource(R.string.pos_left)
+        v.x > 0.67f -> stringResource(R.string.pos_right)
+        else -> stringResource(R.string.pos_centre)
     }
     val vert = when {
-        v.y < 0.33f -> "top"
-        v.y > 0.67f -> "bottom"
+        v.y < 0.33f -> stringResource(R.string.pos_top)
+        v.y > 0.67f -> stringResource(R.string.pos_bottom)
         else -> null
     }
-    return if (vert == null) h else "$vert $h"
+    return if (vert == null) h else stringResource(R.string.pos_combined, vert, h)
 }
 
 @Composable
@@ -305,9 +312,9 @@ fun IdentifyDestination(
                     val f = finder.found.firstOrNull { it.key == c.key }
                     val saved = f?.let { roomsViewModel.savedAs(data, it) }
                     if (saved != null) {
-                        Text("In ${saved.first.label(data?.rooms?.indexOf(saved.first) ?: 0)}", style = MaterialTheme.typography.labelSmall)
+                        Text(stringResource(R.string.finder_in_room, roomLabel(saved.first, data?.rooms?.indexOf(saved.first) ?: 0)), style = MaterialTheme.typography.labelSmall)
                     } else {
-                        TextButton(onClick = { roomsViewModel.addDevice(target, c.host, c.info) { id -> if (target == null) target = id } }, enabled = !busy) { Text("Add") }
+                        TextButton(onClick = { roomsViewModel.addDevice(target, c.host, c.info) { id -> if (target == null) target = id } }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
                     }
                 }
             }
@@ -324,16 +331,16 @@ fun IdentifyDestination(
         }
         var renaming by remember { mutableStateOf<String?>(null) }
         IdentifyRoute(candidates, onBack) { c ->
-            if (!room.demo) TextButton(onClick = { renaming = c.key }) { Text("Rename") }
+            if (!room.demo) TextButton(onClick = { renaming = c.key }) { Text(stringResource(R.string.action_rename)) }
             if (room.devices.size > 1) {
-                TextButton(onClick = { deviceViewModel.openRoom(room.id, c.key) }) { Text("Open alone") }
+                TextButton(onClick = { deviceViewModel.openRoom(room.id, c.key) }) { Text(stringResource(R.string.identify_open_alone)) }
             }
         }
         renaming?.let { id ->
             val d = room.devices.firstOrNull { it.id == id }
             if (d != null) {
                 NameDialog(
-                    title = "Rename strip",
+                    title = stringResource(R.string.roomsetup_rename_strip),
                     initial = d.name,
                     hint = d.wledName ?: d.host,
                     onDismiss = { renaming = null },

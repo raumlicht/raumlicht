@@ -1,5 +1,14 @@
 package de.soerface.raumlicht.ui.rooms
 
+import de.soerface.raumlicht.ui.common.BannerKind
+import de.soerface.raumlicht.ui.common.StatusBanner
+import de.soerface.raumlicht.ui.common.friendlyError
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import de.soerface.raumlicht.ui.theme.RlIcons
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,16 +103,16 @@ fun RoomRoute(
             TopAppBar(
                 title = {
                     Column {
-                        Text(room.label())
+                        Text(roomLabel(room))
                         Text(
-                            "${room.devices.size} strip${if (room.devices.size == 1) "" else "s"}" + if (room.ledCount > 0) " · ${room.ledCount} LEDs" else "",
+                            pluralStringResource(R.plurals.strips_count, room.devices.size, room.devices.size) + if (room.ledCount > 0) " · " + stringResource(R.string.leds_count, room.ledCount) else "",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },
                 actions = {
-                    if (!room.demo) TextButton(onClick = { renamingRoom = true }) { Text("Rename") }
+                    if (!room.demo) IconButton(onClick = { renamingRoom = true }) { Icon(RlIcons.Edit, contentDescription = stringResource(R.string.home_rename_room)) }
                 },
             )
         },
@@ -114,7 +123,7 @@ fun RoomRoute(
         ) {
             if (room.devices.isEmpty()) {
                 Text(
-                    "No devices in this room yet. Find the WLEDs on your Wi-Fi, or enter an address.",
+                    stringResource(R.string.roomsetup_empty),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
@@ -130,13 +139,13 @@ fun RoomRoute(
                             val inSession = session != null && deviceViewModel.isStreamingTo(d.id)
                             val blinking = device.blinking == d.id || blinkingHost == d.host
                             DeviceRow(st.copy(label = d.label), highlight = blinking) {
-                                TextButton(
+                                IconButton(
                                     onClick = {
                                         if (inSession) deviceViewModel.blink(d.id)
                                         else gate { roomsViewModel.blink(d.host, st.ledCount, st.rgbw) }
                                     },
                                     enabled = !blinking && (inSession || (!d.simulated && st.ledCount > 0)),
-                                ) { Text("Blink") }
+                                ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, d.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
                                 if (!room.demo) DeviceMenu(
                                     first = i == 0,
                                     last = i == room.devices.size - 1,
@@ -148,7 +157,7 @@ fun RoomRoute(
                             }
                             d.mac?.let {
                                 Text(
-                                    "MAC ${Mac.pretty(it)}",
+                                    stringResource(R.string.mac_address, Mac.pretty(it)),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),
@@ -158,8 +167,7 @@ fun RoomRoute(
                     }
                 }
                 Text(
-                    "The strips are numbered in this order: the room's LEDs are those of the first strip, then the second, and so on. " +
-                        "Changing the order keeps the map.",
+                    stringResource(R.string.roomsetup_order_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -169,16 +177,16 @@ fun RoomRoute(
                 OutlinedButton(
                     onClick = { if (room.demo) onIdentify(room.id) else gate { onIdentify(room.id) } },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Which strip is where? (camera)") }
+                ) { Icon(RlIcons.Camera, null, Modifier.size(18.dp)); Text(stringResource(R.string.roomsetup_identify), Modifier.padding(start = 8.dp)) }
             }
 
             if (orderChanged) {
-                Text("The strips changed: reopen the room to use them.", color = Amber, style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.roomsetup_changed), color = Amber, style = MaterialTheme.typography.bodyMedium)
             }
             val openLabel = when {
-                session != null && orderChanged -> "Reopen room"
-                session != null -> "Back to the room"
-                else -> "Open room"
+                session != null && orderChanged -> stringResource(R.string.roomsetup_reopen)
+                session != null -> stringResource(R.string.roomsetup_back_to_room)
+                else -> stringResource(R.string.roomsetup_open)
             }
             Button(
                 onClick = {
@@ -191,16 +199,19 @@ fun RoomRoute(
             ) {
                 if (device.loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(openLabel)
             }
-            device.error?.takeIf { session == null }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            device.error?.takeIf { session == null }?.let { raw ->
+                val e = friendlyError(raw)
+                StatusBanner(BannerKind.ERROR, title = stringResource(e.title), text = e.text?.let { stringResource(it) }, details = e.details)
+            }
 
             if (!room.demo) {
-                Text("Add a device", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-                OutlinedButton(onClick = { gate { onFinder(room.id) } }, modifier = Modifier.fillMaxWidth()) { Text("Find WLED devices on this Wi-Fi") }
+                Text(stringResource(R.string.roomsetup_add_device), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                OutlinedButton(onClick = { gate { onFinder(room.id) } }, modifier = Modifier.fillMaxWidth()) { Icon(RlIcons.Search, null, Modifier.size(18.dp)); Text(stringResource(R.string.roomsetup_find), Modifier.padding(start = 8.dp)) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = host,
                         onValueChange = { host = it },
-                        label = { Text("Host or IP") },
+                        label = { Text(stringResource(R.string.roomsetup_host)) },
                         placeholder = { Text("192.168.1.50") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
@@ -208,18 +219,25 @@ fun RoomRoute(
                         modifier = Modifier.weight(1f),
                     )
                     Button(onClick = { gate { roomsViewModel.addDevice(room.id, host) { host = "" } } }, enabled = host.isNotBlank() && !busy) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Add")
+                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.action_add))
                     }
                 }
                 message?.let { m ->
-                    Text(m.text, color = if (m.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    m.retryHost?.let { h ->
-                        TextButton(onClick = { roomsViewModel.addDevice(room.id, h, evenIfOffline = true) { host = "" } }) { Text("Add anyway") }
-                    }
+                    if (m.isError) {
+                        val e = friendlyError(m.text)
+                        StatusBanner(
+                            BannerKind.ERROR,
+                            title = stringResource(e.title),
+                            text = e.text?.let { stringResource(it) },
+                            details = e.details,
+                            action = m.retryHost?.let { stringResource(R.string.roomsetup_add_anyway) },
+                            onAction = { m.retryHost?.let { h -> roomsViewModel.addDevice(room.id, h, evenIfOffline = true) { host = "" } } },
+                        )
+                    } else Text(m.text, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 Text(
-                    "A demo room: its strips are simulated in the app.",
+                    stringResource(R.string.roomsetup_demo),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -229,7 +247,7 @@ fun RoomRoute(
 
     renaming?.let { d ->
         NameDialog(
-            title = "Rename strip",
+            title = stringResource(R.string.roomsetup_rename_strip),
             initial = d.name,
             hint = d.wledName ?: d.host,
             onDismiss = { renaming = null },
@@ -238,16 +256,16 @@ fun RoomRoute(
     }
     removing?.let { d ->
         ConfirmDialog(
-            title = "Remove ${d.label}?",
-            text = "It is removed from this room (the WLED device itself is not changed). The room's map keeps the other strips.",
-            confirmLabel = "Remove",
+            title = stringResource(R.string.roomsetup_remove_title, d.label),
+            text = stringResource(R.string.roomsetup_remove_text),
+            confirmLabel = stringResource(R.string.action_remove),
             onDismiss = { removing = null },
             onConfirm = { roomsViewModel.removeDevice(d.id); removing = null },
         )
     }
     if (renamingRoom) {
         NameDialog(
-            title = "Rename room",
+            title = stringResource(R.string.home_rename_room),
             initial = room.name,
             hint = room.label(),
             onDismiss = { renamingRoom = false },
@@ -262,10 +280,10 @@ private fun DeviceMenu(first: Boolean, last: Boolean, onRename: () -> Unit, onUp
     Box {
         TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 20.sp) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
-            if (!first) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onUp() })
-            if (!last) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onDown() })
-            DropdownMenuItem(text = { Text("Remove from room") }, onClick = { menu = false; onRemove() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.action_rename)) }, onClick = { menu = false; onRename() })
+            if (!first) DropdownMenuItem(text = { Text(stringResource(R.string.action_move_up)) }, onClick = { menu = false; onUp() })
+            if (!last) DropdownMenuItem(text = { Text(stringResource(R.string.action_move_down)) }, onClick = { menu = false; onDown() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.roomsetup_remove)) }, onClick = { menu = false; onRemove() })
         }
     }
 }

@@ -1,5 +1,7 @@
 package de.soerface.raumlicht.ui.rooms
 
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -51,13 +53,14 @@ fun StatusDot(online: Boolean?, modifier: Modifier = Modifier) {
 }
 
 /** "139 LEDs · RGB · live · 192.168.1.50" */
+@Composable
 fun DeviceStatus.summary(): String = listOfNotNull(
-    if (ledCount > 0) "$ledCount LEDs" else "LEDs unknown",
+    if (ledCount > 0) stringResource(R.string.leds_count, ledCount) else stringResource(R.string.leds_unknown),
     if (rgbw) "RGBW" else "RGB",
     when {
-        simulated -> "simulated"
-        online == false -> "not reachable"
-        live -> "live"
+        simulated -> stringResource(R.string.simulated)
+        online == false -> stringResource(R.string.status_not_reachable)
+        live -> stringResource(R.string.status_live)
         else -> null
     },
     host.takeIf { !simulated },
@@ -92,7 +95,7 @@ fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Bo
 
 /** A dialog asking for an optional name. */
 @Composable
-fun NameDialog(title: String, initial: String?, hint: String, onDismiss: () -> Unit, onConfirm: (String?) -> Unit, confirmLabel: String = "Save") {
+fun NameDialog(title: String, initial: String?, hint: String, onDismiss: () -> Unit, onConfirm: (String?) -> Unit, confirmLabel: String? = null) {
     var text by remember { mutableStateOf(initial.orEmpty()) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -103,12 +106,12 @@ fun NameDialog(title: String, initial: String?, hint: String, onDismiss: () -> U
                 onValueChange = { text = it },
                 singleLine = true,
                 placeholder = { Text(hint) },
-                label = { Text("Name (optional)") },
+                label = { Text(stringResource(R.string.name_optional)) },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             )
         },
-        confirmButton = { TextButton(onClick = { onConfirm(text.trim().ifEmpty { null }) }) { Text(confirmLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onConfirm(text.trim().ifEmpty { null }) }) { Text(confirmLabel ?: stringResource(R.string.action_save)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
@@ -119,7 +122,7 @@ fun ConfirmDialog(title: String, text: String, confirmLabel: String, onDismiss: 
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = { TextButton(onClick = onConfirm) { Text(confirmLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
@@ -167,7 +170,7 @@ fun RoomViewBar(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilterChip(selected = session.soloDeviceId == null, onClick = { if (session.soloDeviceId != null) onSelect(null) }, label = { Text("All strips") })
+                FilterChip(selected = session.soloDeviceId == null, onClick = { if (session.soloDeviceId != null) onSelect(null) }, label = { Text(stringResource(R.string.room_all_strips)) })
                 roomDevices.forEach { d ->
                     FilterChip(
                         selected = session.soloDeviceId == d.id,
@@ -182,13 +185,13 @@ fun RoomViewBar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(false)
                 Text(
-                    (if (offline.size == 1) "${offline[0].label} does not answer" else "${offline.joinToString { it.label }} do not answer") +
-                        if (offline.size < session.devices.size) ": the other strips keep working." else ".",
+                    (if (offline.size == 1) stringResource(R.string.room_strip_offline, offline[0].label) else stringResource(R.string.room_strips_offline, offline.joinToString { it.label })) +
+                        if (offline.size < session.devices.size) ". " + stringResource(R.string.room_others_keep_playing) else ".",
                     style = MaterialTheme.typography.bodySmall,
                     color = OfflineRed,
                     modifier = Modifier.weight(1f).padding(start = 8.dp),
                 )
-                TextButton(onClick = onRetry) { Text("Reconnect") }
+                TextButton(onClick = onRetry) { Text(stringResource(R.string.action_reconnect)) }
             }
         }
     }
