@@ -85,6 +85,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
@@ -170,6 +171,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             },
             onRetry = vm::retry,
             onSave = save,
+            onLookAgain = { vm.lookAgain() }.takeIf { state.detection.enabled && vm.canLookAgain },
             targets = vm.targets,
             onOnly = vm::setOnly,
             onShake = demo::shake,
@@ -260,8 +262,25 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                 },
                 onRetry = vm::retry,
                 onSave = save,
-            targets = vm.targets,
-            onOnly = vm::setOnly,
+                onLookAgain = {
+                    vm.lookAgain(
+                        prepare = {
+                            // the camera starts again (the step is Capture): wait for it and its
+                            // exposure, then lock it as for the capture
+                            capture.colorFrames = state.colorPatterns
+                            withTimeoutOrNull(5_000) { while (capture.boundCamera == null) delay(50) }
+                            delay(LOOK_AGAIN_SETTLE_MILLIS)
+                            capture.lock()
+                        },
+                        onCaptured = { capture.unbind() },
+                        finish = {
+                            capture.unlock()
+                            capture.colorFrames = false
+                        },
+                    )
+                }.takeIf { state.detection.enabled && vm.canLookAgain },
+                targets = vm.targets,
+                onOnly = vm::setOnly,
                 onDetection = vm::setDetection,
                 camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
             )
@@ -331,6 +350,8 @@ fun CalibrationScreen(
     onStart: () -> Unit,
     onRetry: () -> Unit,
     onSave: (de.soerface.raumlicht.calibration.LedMap) -> Unit,
+    /** Check step: look again for the missed LEDs by hand (experimental detection), null: not offered. */
+    onLookAgain: (() -> Unit)? = null,
     onShake: (() -> Unit)? = null,
     onDetection: ((ExperimentalDetection) -> Unit)? = null,
     /** Strips that can be recalibrated alone (a room with a saved map), else empty. */
@@ -375,7 +396,7 @@ fun CalibrationScreen(
             when (state.step) {
                 CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onDetection, targets, onOnly)
                 CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
-                CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave)
+                CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave, onLookAgain)
             }
         }
     }
@@ -559,7 +580,12 @@ private fun AnalysingView(reference: GrayImage) {
 }
 
 @Composable
-private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (de.soerface.raumlicht.calibration.LedMap) -> Unit) {
+private fun CheckPanel(
+    state: CalibrationUiState,
+    onRetry: () -> Unit,
+    onSave: (de.soerface.raumlicht.calibration.LedMap) -> Unit,
+    onLookAgain: (() -> Unit)?,
+) {
     val result = state.result ?: return
     val map = result.map
     val merge = state.merge
@@ -579,6 +605,7 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
                 Text("Could not place the strip", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                 Text(merge.failure ?: "", style = MaterialTheme.typography.bodyMedium)
             }
+            LookAgainButton(onLookAgain)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Retry") }
                 if (merged != null) Button(onClick = { onSave(merged) }, modifier = Modifier.weight(1f)) { Text("Save") }
@@ -604,6 +631,9 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
                     result.stats.refineTried?.let { tried ->
                         append(" Experimental second look: ${result.stats.recovered} of the $tried missed LEDs found.")
                     }
+                    state.refine?.takeIf { it.recovered == 0 && it.message != null }?.let { r ->
+                        append(" Second look: ${r.message}.")
+                    }
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -612,11 +642,33 @@ private fun CheckPanel(state: CalibrationUiState, onRetry: () -> Unit, onSave: (
             Text("Calibration failed", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
             Text(result.failure?.message ?: "", style = MaterialTheme.typography.bodyMedium)
         }
+        LookAgainButton(onLookAgain)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Retry") }
             Button(onClick = { map?.let(onSave) }, enabled = map != null, modifier = Modifier.weight(1f)) { Text("Save map") }
         }
         state.details?.let { DetailsToggle(it) }
+    }
+}
+
+/** How long the camera runs again before "Look again" locks its exposure. */
+private const val LOOK_AGAIN_SETTLE_MILLIS = 800L
+
+/**
+ * "Look again for missed LEDs" by hand (the experimental second look, which otherwise runs only
+ * right after the capture when switched on): the camera starts again, so the phone should still
+ * point at the strip from where it took the capture.
+ */
+@Composable
+private fun LookAgainButton(onLookAgain: (() -> Unit)?) {
+    if (onLookAgain == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedButton(onClick = onLookAgain, modifier = Modifier.fillMaxWidth()) { Text("Look again for missed LEDs") }
+        Text(
+            "Experimental: point the phone at the strip again from where you captured it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

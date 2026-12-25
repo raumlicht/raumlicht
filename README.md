@@ -289,6 +289,11 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   its nearest found neighbours by index (the strip prior of the decoder) and does not sit on a
   found LED; the rest are interpolated again. The Check step says "Experimental second look: k
   of the n missed LEDs found", the Details "Refine missing LEDs: looked for n, found k, …".
+  With the experimental detection on, the Check step also offers **Look again for missed LEDs**
+  by hand (also when the automatic second look is off, or to try once more): the camera starts
+  again and locks its exposure as for the capture (lower with the colour patterns), and the
+  second look runs against the last capture, so the phone should point at the strip from where
+  it captured (the anchors compensate a small shift; a larger one is reported, nothing merged).
   In the 3D walk it runs only once at least 70 % of the LEDs are located, and then only for
   missed LEDs that still need work (not seen yet first, at most 15: 6 frames), announced with
   the capture's frame count before it starts; it runs before the view is analysed (the status

@@ -183,6 +183,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         if (job?.isActive == true) return
         output = out
+        lastCapture = null
         val cfg = config
         val runner = CalibrationRunner(out, source, cfg, motion = motion, motionConfig = motionConfig, link = link)
         runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
@@ -211,6 +212,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                         showFramingFrame(out)
                     }
                     is CaptureOutcome.Completed -> {
+                        lastCapture = runner to outcome
                         var details = details(runner, diagnostics)
                         val refineOn = cfg.refineMissing
                         val result: CalibrationResult
@@ -247,17 +249,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                             result = withContext(Dispatchers.Default) { runner.decode(outcome, System.currentTimeMillis()) }
                             decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
                         }
-                        val target = _state.value.only?.let { d -> targets.firstOrNull { it.device == d } }
-                        val b = base
-                        val merge = if (target != null && b != null && result.map != null && result.map.ledCount == b.first.ledCount) {
-                            withContext(Dispatchers.Default) { MapMerge.merge(b.first, b.second, result.map, target.range) }
-                        } else null
-                        val mergeLine = merge?.let { m ->
-                            "\nMerge into the room map: ${m.model ?: "failed"}, ${m.inliers}/${m.anchors} anchor LEDs, rms %.1f px".format(m.rmsPx)
-                        } ?: ""
-                        _state.update {
-                            it.copy(step = CalibrationStep.CHECK, result = result, merge = merge, error = null, analysing = false, details = "$details\nAnalysis $decodeMs ms$mergeLine")
-                        }
+                        showCheck(result, "$details\nAnalysis $decodeMs ms")
                     }
                 }
             } catch (e: CancellationException) {
@@ -269,6 +261,74 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                 }
             } finally {
                 linkJob?.cancel()
+                finish()
+            }
+        }
+    }
+
+    /** Check step: the result [result] (merged into the room's map when calibrating one strip). */
+    private suspend fun showCheck(result: CalibrationResult, details: String) {
+        val target = _state.value.only?.let { d -> targets.firstOrNull { it.device == d } }
+        val b = base
+        val merge = if (target != null && b != null && result.map != null && result.map.ledCount == b.first.ledCount) {
+            withContext(Dispatchers.Default) { MapMerge.merge(b.first, b.second, result.map, target.range) }
+        } else null
+        val mergeLine = merge?.let { m ->
+            "\nMerge into the room map: ${m.model ?: "failed"}, ${m.inliers}/${m.anchors} anchor LEDs, rms %.1f px".format(m.rmsPx)
+        } ?: ""
+        _state.update {
+            it.copy(step = CalibrationStep.CHECK, result = result, merge = merge, error = null, analysing = false, details = "$details$mergeLine")
+        }
+    }
+
+    /** The last completed capture (runner and frames), for [lookAgain]. */
+    private var lastCapture: Pair<CalibrationRunner, CaptureOutcome.Completed>? = null
+
+    /** The Check step can look again for missed LEDs ([lookAgain]). */
+    val canLookAgain: Boolean get() = lastCapture != null && _state.value.result?.map?.let { it.estimatedCount > 0 } == true
+
+    /**
+     * Check step, by hand: the experimental second look ([CalibrationRunner.refineMissing]) for
+     * the LEDs the result still misses, against the last capture (the phone should be where it
+     * was: anchor LEDs measure and compensate a small shift, a larger one is reported and nothing
+     * is merged). The camera runs again meanwhile; [prepare] waits for it and locks it as for the
+     * capture, [onCaptured] and [finish] as in [start].
+     */
+    fun lookAgain(prepare: suspend () -> Unit = {}, onCaptured: () -> Unit = {}, finish: () -> Unit = {}) {
+        if (job?.isActive == true) return
+        val (runner, outcome) = lastCapture ?: return
+        val before = _state.value.result?.takeIf { it.success } ?: return
+        val out = output ?: return
+        val detailsBefore = _state.value.details.orEmpty()
+        _state.update {
+            it.copy(
+                step = CalibrationStep.CAPTURE, captured = false, analysing = false, refining = true, refineFrame = 0, refineTotal = 0,
+                aborted = null, error = null, stripLost = false, holdStill = false, merge = null,
+            )
+        }
+        job = viewModelScope.launch {
+            try {
+                prepare()
+                val refine = try {
+                    withContext(Dispatchers.Default) {
+                        runner.refineMissing(outcome, before) { f, t -> _state.update { it.copy(refineFrame = f, refineTotal = t) } }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    RefineOutcome(before, 0, 0, message = "failed: ${e.message ?: e}")
+                }
+                _state.update { it.copy(captured = true, refining = false, analysing = true, refine = refine) }
+                onCaptured()
+                showFramingFrame(out)
+                showCheck(refine.result, "$detailsBefore\nLooked again by hand: ${refine.summary()}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // back to the result as it was
+                _state.update { it.copy(captured = false, refining = false, analysing = false) }
+                showCheck(before, "$detailsBefore\nLooked again by hand: failed: ${e.message ?: e}")
+            } finally {
                 finish()
             }
         }
@@ -290,6 +350,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     /** Back to framing. */
     fun retry() {
         job?.cancel()
+        lastCapture = null
         indicator.reset()
         _state.value = CalibrationUiState(detection = _state.value.detection, only = _state.value.only)
         output?.let { showFramingPattern(it) }
