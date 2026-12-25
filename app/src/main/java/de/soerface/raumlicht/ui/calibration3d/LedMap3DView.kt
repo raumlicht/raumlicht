@@ -73,7 +73,7 @@ fun LedMap3DView(map: LedMap3D, modifier: Modifier = Modifier, showViews: Boolea
     Canvas(
         modifier.pointerInput(Unit) {
             detectTransformGestures { _, pan, gestureZoom, _ ->
-                yaw += pan.x * 0.008f
+                yaw -= pan.x * 0.008f  // same direction as the map's 3D view (OrbitCamera.orbitedBy)
                 pitch = (pitch + pan.y * 0.008f).coerceIn(-1.45f, 1.45f)
                 zoom = (zoom * gestureZoom).coerceIn(0.4f, 8f)
             }
