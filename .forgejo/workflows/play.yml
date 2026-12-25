@@ -87,9 +87,13 @@ jobs:
           mv /tmp/cmdline-tools/cmdline-tools "$sdk/cmdline-tools/latest"
           rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
           export JAVA_HOME="$java_home"
-          # Since cmdline-tools 17093898, sdkmanager accepts the licenses itself and no longer
-          # reads them from stdin: `yes | sdkmanager --licenses` dies of SIGPIPE (exit 141).
-          "$sdk/cmdline-tools/latest/bin/sdkmanager" $ANDROID_PACKAGES </dev/null >/dev/null
+          # Since cmdline-tools 17093898, sdkmanager is a deprecated wrapper around the new Android
+          # CLI (`android sdk`): it accepts the licenses itself (`yes | sdkmanager --licenses` dies
+          # of SIGPIPE, exit 141) and the CLI collects usage data unless given --no-metrics, which
+          # the wrapper rejects ("Unknown option"). So call the CLI directly, with the wrapper's
+          # arguments: package paths with "/" instead of ";", and --no-downgrade.
+          "$sdk/cmdline-tools/latest/bin/android" --no-metrics --sdk="$sdk" sdk install --no-downgrade \
+            $(printf '%s\n' $ANDROID_PACKAGES | tr ';' '/') </dev/null >/dev/null
           test -f "$sdk/licenses/android-sdk-license"
           {
             echo "JAVA_HOME=$java_home"
