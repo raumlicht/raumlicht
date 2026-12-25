@@ -153,7 +153,7 @@
     <string name="reach_through">Durch alles</string>
     <string name="tool_brush">Pinsel</string>
     <string name="tool_tap">Tippen</string>
-    <string name="tool_light">Leuchtspur</string>
+    <string name="tool_light">Licht</string>
     <string name="tool_view">Drehen</string>
     <string name="room_all_strips">Alle Streifen</string>
     <string name="room_choose_strips">Streifen wählen</string>
@@ -345,7 +345,7 @@
     <string name="finder_via_scan">Suche</string>
     <string name="finder_via_nodes">WLED-Knotenliste</string>
     <string name="finder_via_address">Adresse</string>
-    <string name="finder_which_help">Unsicher, welcher welcher ist? Tippe auf Blinken und schau auf die Streifen, oder lass die Kamera sie unterscheiden.</string>
+    <string name="finder_which_help">Nicht sicher, welcher Streifen wo ist? Tippe auf Blinken und schau auf die Streifen, oder lass die Kamera sie unterscheiden.</string>
     <string name="finder_enter_address">Oder eine Adresse eingeben</string>
     <string name="finder_no_wifi">Nicht mit einem WLAN verbunden: Suche nur per mDNS.</string>
     <string name="identify_title">Welcher Streifen ist wo?</string>
@@ -500,7 +500,7 @@
     <string name="map3d_about_cm">etwa ±%s cm</string>
     <string name="map3d_length_check">Längenprüfung: %1$s %% von %2$d LEDs/m</string>
     <string name="map3d_length_ok">sieht stimmig aus.</string>
-    <string name="map3d_length_off">weicht um mehr als 3 % ab. Prüf den LED-Abstand oder füge Ansichten hinzu.</string>
+    <string name="map3d_length_off" formatted="false">weicht um mehr als %d %% ab. Prüf den LED-Abstand oder füge Ansichten hinzu.</string>
     <plurals name="issue_second_view">
         <item quantity="one">%d LED braucht eine zweite Ansicht</item>
         <item quantity="other">%d LEDs brauchen eine zweite Ansicht</item>
@@ -675,4 +675,7 @@
         <item quantity="one">%d noch nicht gesehen</item>
         <item quantity="other">%d noch nicht gesehen</item>
     </plurals>
+    <string name="demo_room_1">Demoraum</string>
+    <string name="demo_room_2">Demoraum, 2 Streifen</string>
+    <string name="demo_room_3d">Demoraum, 3D</string>
 </resources>

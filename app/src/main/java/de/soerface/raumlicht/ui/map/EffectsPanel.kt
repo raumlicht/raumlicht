@@ -325,7 +325,7 @@ private fun PaletteChoice(
     onParams: ((EffectParams) -> EffectParams) -> Unit,
 ) {
     val usesPalette = !kind.colorOrPalette || !p.solid
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     var editing by remember { mutableStateOf<de.soerface.raumlicht.effects.CustomPalette?>(null) }
     var isNew by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -338,7 +338,7 @@ private fun PaletteChoice(
                     isNew = true
                     editing = de.soerface.raumlicht.effects.CustomPalette(
                         java.util.UUID.randomUUID().toString(),
-                        context.getString(R.string.palette_mine, context.getString(pal.labelRes())),
+                        resources.getString(R.string.palette_mine, resources.getString(pal.labelRes())),
                         (0 until 4).map { pal.sample(it / 4f) and 0xFFFFFF },
                     )
                 }) else null,

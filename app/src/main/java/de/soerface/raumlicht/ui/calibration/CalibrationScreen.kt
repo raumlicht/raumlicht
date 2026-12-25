@@ -103,6 +103,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
         return
     }
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val vm: CalibrationViewModel = viewModel()
     vm.stripBreaks = session.addressing.breaks.sorted()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -122,7 +123,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             (0 until a.size).map { d ->
                 val id = a.segments[d].deviceId
                 RecalibrationTarget(
-                    d, session.devices.firstOrNull { it.deviceId == id }?.label ?: context.getString(R.string.strip_n, d + 1), a.range(d),
+                    d, session.devices.firstOrNull { it.deviceId == id }?.label ?: resources.getString(R.string.strip_n, d + 1), a.range(d),
                     base?.second?.let { c -> a.range(d).all { c[it] } } ?: false,
                 )
             },
@@ -191,6 +192,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
     } else {
         CameraPermissionGate(onBack = back) {
             val context = LocalContext.current
+            val resources = androidx.compose.ui.platform.LocalResources.current
             val lifecycleOwner = LocalLifecycleOwner.current
             val capture = remember { CameraCapture(context.applicationContext, vm.config.maxSide) }
             // a real sensor: no samples for 0.5 s (or only zeros) means no data, not "steady"
@@ -223,7 +225,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                         vm.config.maxSide,
                     )
                 } catch (e: Exception) {
-                    cameraError = context.getString(R.string.camera_unavailable, e.message ?: e.toString())
+                    cameraError = resources.getString(R.string.camera_unavailable, e.message ?: e.toString())
                 }
             }
             DisposableEffect(capture) { onDispose { capture.close() } }

@@ -164,6 +164,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
     } else {
         CameraPermissionGate(onBack = onDone) {
             val context = LocalContext.current
+            val resources = androidx.compose.ui.platform.LocalResources.current
             val lifecycleOwner = LocalLifecycleOwner.current
             val capture = remember { CameraCapture(context.applicationContext, 640, vm.frames) }
             val camera3D = remember { Camera3D(context.applicationContext, capture) }
@@ -185,7 +186,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
                     capture.bind(lifecycleOwner, previewView.surfaceProvider, camera3D::configure)
                     vm.attachCamera(capture, camera3D)
                 } catch (e: Exception) {
-                    cameraError = context.getString(R.string.camera_unavailable, e.message ?: e.toString())
+                    cameraError = resources.getString(R.string.camera_unavailable, e.message ?: e.toString())
                 }
             }
             DisposableEffect(capture) {

@@ -202,7 +202,7 @@ fun Map3DStats(map: LedMap3D) {
             val ok = abs(ratio - 1) <= 0.03
             Text(
                 stringResource(R.string.map3d_length_check, "%.1f".format(ratio * 100), (1 / map.spacingM).toInt()) + " – " +
-                    stringResource(if (ok) R.string.map3d_length_ok else R.string.map3d_length_off),
+                    if (ok) stringResource(R.string.map3d_length_ok) else stringResource(R.string.map3d_length_off, 3),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (ok) sub else MaterialTheme.colorScheme.error,
             )

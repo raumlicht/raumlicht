@@ -376,7 +376,8 @@ private fun StripChoice(label: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun roomTitle(session: Session?): String =
-    (if (session != null && (session.devices.size > 1 || session.soloDeviceId != null)) session.label else null)
+    (if (session?.demo == true && session.soloDeviceId == null) de.soerface.raumlicht.ui.rooms.demoRoomName(session.roomId) else null)
+        ?: (if (session != null && (session.devices.size > 1 || session.soloDeviceId != null)) session.label else null)
         ?: session?.info?.name?.ifEmpty { null } ?: stringResource(R.string.room_default_title)
 
 /** The map (2D or 3D) and, under it, the paint tools or the effects. */

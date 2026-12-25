@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Raumlicht</string>
+    <string name="app_name" translatable="false">Raumlicht</string>
     <string name="action_back">Back</string>
     <string name="action_blink_strip">Blink %s</string>
     <string name="action_cancel">Cancel</string>
@@ -501,7 +501,7 @@
     <string name="map3d_about_cm">about ±%s cm</string>
     <string name="map3d_length_check">Strip length check: %1$s %% of %2$d LEDs/m</string>
     <string name="map3d_length_ok">looks right.</string>
-    <string name="map3d_length_off">off by more than 3 %. Check the LED spacing, or add views.</string>
+    <string name="map3d_length_off" formatted="false">off by more than %d %%. Check the LED spacing, or add views.</string>
     <plurals name="issue_second_view">
         <item quantity="one">%d LED needs a second view</item>
         <item quantity="other">%d LEDs need a second view</item>
@@ -676,4 +676,7 @@
         <item quantity="one">%d not seen yet</item>
         <item quantity="other">%d not seen yet</item>
     </plurals>
+    <string name="demo_room_1">Demo room</string>
+    <string name="demo_room_2">Demo room, 2 strips</string>
+    <string name="demo_room_3d">Demo room, 3D</string>
 </resources>

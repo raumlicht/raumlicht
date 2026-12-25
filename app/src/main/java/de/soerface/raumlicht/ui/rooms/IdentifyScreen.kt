@@ -129,6 +129,7 @@ fun IdentifyRoute(
             } else {
                 CameraPermissionGate(onBack = back) {
                     val context = LocalContext.current
+                    val resources = androidx.compose.ui.platform.LocalResources.current
                     val owner = LocalLifecycleOwner.current
                     val capture = remember { CameraCapture(context.applicationContext) }
                     val previewView = remember {
@@ -142,7 +143,7 @@ fun IdentifyRoute(
                         try {
                             capture.bind(owner, previewView.surfaceProvider)
                         } catch (e: Exception) {
-                            cameraError = context.getString(R.string.camera_unavailable, e.message ?: e.toString())
+                            cameraError = resources.getString(R.string.camera_unavailable, e.message ?: e.toString())
                         }
                     }
                     DisposableEffect(capture) { onDispose { capture.close() } }
