@@ -47,6 +47,7 @@ import de.soerface.raumlicht.map.OrbitCamera
 import de.soerface.raumlicht.map.PaintTool
 import de.soerface.raumlicht.map.Projection3D
 import de.soerface.raumlicht.map.StrokeSize
+import de.soerface.raumlicht.map.StrokeStart
 import de.soerface.raumlicht.ui.BrushMode3D
 import de.soerface.raumlicht.ui.EffectsUiState
 import de.soerface.raumlicht.ui.theme.Amber
@@ -254,10 +255,16 @@ fun InteractiveMap3D(
                             PaintTool.TAP -> {}
                         }
                     }
-                    finger = down.position.takeIf { !turnOnly }
-                    stroke(last, last)
+                    // the first finger of a pinch must not paint: wait until it is known to be alone
+                    val (start, decided) = awaitStrokeStart(down, viewConfiguration.touchSlop)
+                    var pending = decided
+                    if (start != StrokeStart.Decision.PINCH) {
+                        finger = down.position.takeIf { !turnOnly }
+                        stroke(last, last)
+                    }
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = pending ?: awaitPointerEvent()
+                        pending = null
                         val pressed = event.changes.count { it.pressed }
                         if (pressed == 0) break
                         if (pressed >= 2 || transform) {
