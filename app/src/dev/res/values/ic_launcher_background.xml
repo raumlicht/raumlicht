@@ -1,0 +1,4 @@
+<resources>
+    <!-- Dev app: teal instead of the Play app's navy (#1B1B2F). -->
+    <color name="ic_launcher_background">#00695C</color>
+</resources>

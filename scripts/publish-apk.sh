@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Build the release APK (optimized, not debuggable, signed with the public key in keystore/,
-# never with a configured Play upload key) and publish it as the rolling "latest" release on
-# Forgejo, as raumlicht-latest.apk and raumlicht-<sha>.apk. For the move from the old app id it
-# is also uploaded as ledstrip-latest.apk (same file), so old links keep working.
+# Build "Raumlicht Dev" (build type dev: de.soerface.raumlicht.dev, the release build as a
+# separate app with its own label, icon and data, installable next to the Google Play app;
+# optimized, not debuggable, signed with the public key in keystore/, never with the Play upload
+# key) and publish it as the rolling "latest" release on Forgejo, as raumlicht-dev-latest.apk and
+# raumlicht-dev-<sha>.apk. Recreating the release drops every other asset (the old
+# raumlicht-latest.apk / ledstrip-latest.apk, which were de.soerface.raumlicht with the debug key).
 #
 #   scripts/publish-apk.sh            # build + publish
 #   SKIP_BUILD=1 scripts/publish-apk.sh   # publish the APK that is already built
@@ -35,12 +37,18 @@ if ! git merge-base --is-ancestor "$sha" origin/main; then
 fi
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
-  ./gradlew --console=plain -Praumlicht.debugSigning=true assembleRelease
+  ./gradlew --console=plain -Praumlicht.debugSigning=true assembleDev
 fi
-apk="app/build/outputs/apk/release/app-release.apk"
+apk="app/build/outputs/apk/dev/app-dev.apk"
 [[ -f "$apk" ]] || { echo "error: $apk not found" >&2; exit 1; }
 
-version_name="$(jq -r '.elements[0].versionName' app/build/outputs/apk/release/output-metadata.json)"
+meta="app/build/outputs/apk/dev/output-metadata.json"
+app_id="$(jq -r '.applicationId' "$meta")"
+if [[ "$app_id" != "de.soerface.raumlicht.dev" ]]; then
+  echo "error: built APK is $app_id, expected de.soerface.raumlicht.dev" >&2
+  exit 1
+fi
+version_name="$(jq -r '.elements[0].versionName' "$meta")"
 if [[ "$version_name" != *"-$short" ]]; then
   echo "error: built APK is $version_name, expected a clean build of $short" >&2
   exit 1
@@ -66,13 +74,18 @@ api -X DELETE "$API/repos/$REPO/tags/$TAG" >/dev/null 2>&1 || true
 body="$(jq -n --arg tag "$TAG" --arg sha "$sha" --arg v "$version_name" --arg short "$short" '{
   tag_name: $tag,
   target_commitish: $sha,
-  name: "Latest build (\($v))",
-  body: "Raumlicht, rolling release build (R8 optimized, not debuggable) of commit \($short), version \($v).\n\nInstall `raumlicht-latest.apk` (or the identical `raumlicht-\($short).apk`; `ledstrip-latest.apk` is the same file under its old name). Signed with the public key in `keystore/` (the same as the debug builds), so it installs over any earlier Raumlicht build.\n\nComing from the old \"LED Strip\" app (de.soerface.ledstrip)? Raumlicht is a separate app: update it to its last build (release `ledstrip-final`), export a backup there (menu on the rooms screen), install Raumlicht, import it.",
+  name: "Raumlicht Dev (\($v))",
+  body: ("**Raumlicht Dev**, the development build of commit \($short), version \($v), rebuilt from `main` whenever it is published.\n\n"
+    + "**Testers: please use Google Play** (internal or closed testing). This APK is for devices without Google, and for running the newest build next to the Play version.\n\n"
+    + "- Install `raumlicht-dev-latest.apk` (or the identical `raumlicht-dev-\($short).apk`).\n"
+    + "- It is a separate app, **Raumlicht Dev** (`de.soerface.raumlicht.dev`, icon with a yellow DEV band): it installs next to Raumlicht from Google Play, with its own rooms and settings. Move them between the two with **⋮ > Export backup… / Import backup…**.\n"
+    + "- Release build (R8 optimized, not debuggable), signed with the public key in `keystore/`; updates install over earlier Raumlicht Dev builds.\n\n"
+    + "Coming from an older `raumlicht-latest.apk` (app \"Raumlicht\" from Forgejo)? Export a backup there, install Raumlicht from Google Play or this APK, import the backup, then uninstall the old one. From the old \"LED Strip\" app: see release `ledstrip-final`."),
   prerelease: true
 }')"
 release_id="$(api -X POST -H 'Content-Type: application/json' -d "$body" "$API/repos/$REPO/releases" | jq -er .id)"
 
-for name in "raumlicht-$short.apk" "raumlicht-latest.apk" "ledstrip-latest.apk"; do
+for name in "raumlicht-dev-$short.apk" "raumlicht-dev-latest.apk"; do
   api -X POST -F "attachment=@$apk;type=application/vnd.android.package-archive" \
     "$API/repos/$REPO/releases/$release_id/assets?name=$name" >/dev/null
 done
@@ -80,6 +93,5 @@ done
 web="${API%/api/v1}/$REPO"
 echo "Published $version_name"
 echo "  $web/releases/tag/$TAG"
-echo "  $web/releases/download/$TAG/raumlicht-latest.apk"
-echo "  $web/releases/download/$TAG/raumlicht-$short.apk"
-echo "  $web/releases/download/$TAG/ledstrip-latest.apk (same file, old name)"
+echo "  $web/releases/download/$TAG/raumlicht-dev-latest.apk"
+echo "  $web/releases/download/$TAG/raumlicht-dev-$short.apk"

@@ -1,0 +1,4 @@
+<resources>
+    <!-- The dev build type (Forgejo APK, de.soerface.raumlicht.dev), see app/build.gradle.kts. -->
+    <string name="app_name">Raumlicht Dev</string>
+</resources>

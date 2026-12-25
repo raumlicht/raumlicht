@@ -780,13 +780,29 @@ version are refused. Code: `data/Backup.kt` (tested in `BackupTest`).
 
 ## Download
 
-The latest build of `main` is published as the rolling pre-release
+**Testers: use Google Play.** Raumlicht (`de.soerface.raumlicht`) is distributed through Google
+Play: internal testing gets every build of `main`, closed testing the tagged versions (see
+[docs/play-release.md](docs/play-release.md)). Ask the owner to be added as a tester.
+
+**Without Google** (or to run the newest build next to the Play version) there is
+**Raumlicht Dev** on our Forgejo, the rolling pre-release
 [`latest`](https://code.soerface.de/raumlicht/raumlicht/releases/tag/latest):
-[raumlicht-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-latest.apk)
-(for now also under its old name `ledstrip-latest.apk`, so old links keep working).
-The version shown at the bottom of the app (`0.1.<commit count>-<sha>`) tells which commit it is.
-It is a **release build** (R8 optimized, not debuggable): debuggable builds run largely
-interpreted on recent Android versions, which made the calibration ~50x slower on a Pixel 8a.
+[raumlicht-dev-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk).
+
+- It is a separate app, `de.soerface.raumlicht.dev`, labelled "Raumlicht Dev" with a teal icon
+  and a yellow **DEV** band. It installs next to the Play app and keeps its own rooms and
+  settings; move them between the two with **⋮ > Export backup… / Import backup…** (works in
+  both directions).
+- It is the same code as the Play build of that commit: a **release build** (R8 optimized, not
+  debuggable; debuggable builds run largely interpreted on recent Android versions, which made
+  the calibration ~50x slower on a Pixel 8a), signed with the public key in `keystore/`, so
+  newer Dev builds install over older ones.
+- The version shown at the bottom of the app (`0.1.<commit count>-<sha>`) tells which commit it is.
+
+Until December 2026 the Forgejo release had `raumlicht-latest.apk`, the app as
+`de.soerface.raumlicht` signed with the public key. It cannot be updated by the Play app (different
+signature): export a backup in it, install Raumlicht from Google Play (or Raumlicht Dev), import
+the backup, then uninstall the old one.
 
 ## Moving to Raumlicht
 
@@ -800,12 +816,12 @@ along:
    (release [`ledstrip-final`](https://code.soerface.de/raumlicht/raumlicht/releases/tag/ledstrip-final);
    it installs over earlier LED Strip builds).
 2. In the old app: **⋮** on the rooms screen > **Export backup…**, save the file (e.g. to Downloads).
-3. Install Raumlicht ([raumlicht-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-latest.apk)).
+3. Install Raumlicht from Google Play (or Raumlicht Dev, [raumlicht-dev-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk)).
 4. In Raumlicht: **⋮** > **Import backup…**, pick the file, confirm. The app restarts with your rooms.
 5. Check that everything is there, then uninstall the old "LED Strip".
 
-The same backup moves the app to another phone, or from a Forgejo build to the Google Play
-version later (they are signed differently and do not install over each other).
+The same backup moves the app to another phone, or between Raumlicht (Google Play) and
+Raumlicht Dev (Forgejo).
 
 ## Build
 
@@ -814,7 +830,8 @@ Everything comes from the Nix flake (JDK 21, Android SDK platform 37 and build-t
 ```sh
 nix develop                       # dev shell; writes local.properties with sdk.dir
 ./gradlew assembleDebug           # app/build/outputs/apk/debug/app-debug.apk (for development)
-./gradlew assembleRelease         # app/build/outputs/apk/release/app-release.apk (published)
+./gradlew assembleDev             # app/build/outputs/apk/dev/app-dev.apk ("Raumlicht Dev", published on Forgejo)
+./gradlew assembleRelease         # app/build/outputs/apk/release/app-release.apk (the Play app as an APK)
 ./gradlew testDebugUnitTest       # JVM unit tests
 ```
 
@@ -829,8 +846,8 @@ compile/targetSdk 37. All dependency versions live in `gradle/libs.versions.toml
 
 ### Signing
 
-Debug and release builds are both signed with `keystore/debug.keystore` (passwords `android`,
-alias `androiddebugkey`). **This key is public** (it is in this repo); it exists so that APKs built
+Debug, dev and (without an upload key) release builds are signed with `keystore/debug.keystore`
+(passwords `android`, alias `androiddebugkey`). **This key is public** (it is in this repo); it exists so that APKs built
 on any machine install over each other, and the release build over earlier debug builds. Fine for
 an app sideloaded from our own release page.
 
@@ -850,23 +867,28 @@ compiler cannot drop it).
 
 `versionCode` is the number of commits on `HEAD`, `versionName` contains the short commit sha.
 
+Build types: `debug` (development, `de.soerface.raumlicht`, debuggable), `release` (the Play app,
+`de.soerface.raumlicht`; `bundleRelease` is what goes to Google Play) and `dev` (the release
+build as the separate app `de.soerface.raumlicht.dev`, "Raumlicht Dev": `applicationIdSuffix`,
+always the public key; its label and launcher icon are in `app/src/dev/res`).
+
 ## Publish
 
 ```sh
 scripts/publish-apk.sh
 ```
 
-Builds the release APK of the current (clean, pushed) `HEAD`, deletes the previous `latest`
-release and tag on code.soerface.de, recreates them at `HEAD` and uploads the APK as
-`raumlicht-<sha>.apk` and `raumlicht-latest.apk`, and (for the move from the old name) also as
-`ledstrip-latest.apk`. It always signs with the public debug key, even if a Play upload key is
-configured. Needs a Forgejo token with write access to the
+Builds Raumlicht Dev (`assembleDev`) of the current (clean, pushed) `HEAD`, deletes the previous
+`latest` release and tag on code.soerface.de, recreates them at `HEAD` and uploads the APK as
+`raumlicht-dev-<sha>.apk` and `raumlicht-dev-latest.apk`. It always signs with the public debug
+key, even if a Play upload key is configured. Needs a Forgejo token with write access to the
 repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
 (default `/run/secrets/soerface_forgejo_token`).
 
-Google Play: a tag `v*` (or running the "Google Play" workflow by hand) makes Forgejo CI build
-the bundle signed with the upload key and upload it (`.forgejo/workflows/play.yml`); setup,
-store texts and console answers in [docs/play-release.md](docs/play-release.md) and `docs/play/`.
+Google Play goes through Forgejo CI (`.forgejo/workflows/play.yml`): every push to `main`
+uploads to internal testing, a tag `v*` to closed testing, and production is reached only by
+promoting a tested release by hand. The release flow, setup, store texts and console answers are
+in [docs/play-release.md](docs/play-release.md) and `docs/play/`.
 
 ## Project structure
 
@@ -874,7 +896,10 @@ store texts and console answers in [docs/play-release.md](docs/play-release.md) 
 flake.nix                      Nix dev shell (JDK, Android SDK)
 gradle/libs.versions.toml      dependency versions
 keystore/debug.keystore        public signing key (debug and release)
-scripts/publish-apk.sh         build + upload to the "latest" release
+scripts/publish-apk.sh         build Raumlicht Dev + upload to the "latest" release
+scripts/play-upload.py         Google Play: upload, promote, staged rollout (CI)
+.forgejo/workflows/play.yml    CI: main -> internal, tag -> closed testing, promote by hand
+app/src/dev/res/               label and launcher icon of Raumlicht Dev
 scripts/build-play-bundle.sh   signed AAB for Google Play (docs/play-release.md)
 app/src/main/java/de/soerface/raumlicht/
   MainActivity.kt              single activity, hosts Compose

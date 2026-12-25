@@ -91,6 +91,17 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (useUploadKey) "upload" else "debug")
         }
+        // "Raumlicht Dev", the APK on our Forgejo release (scripts/publish-apk.sh): the release
+        // build as a separate app (de.soerface.raumlicht.dev), so it installs next to the Google
+        // Play app with its own data. Label and launcher icon (yellow DEV band) come from
+        // src/dev/res. Always signed with the public key in keystore/, never with the upload key.
+        // The Play bundle (bundleRelease) is not affected by this build type.
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
