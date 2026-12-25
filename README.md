@@ -24,7 +24,11 @@ room. Tap a room to open it: all its strips are used together, with **one map** 
 room, and painting, effects and test patterns span all strips. The chips above the map switch
 between **All strips** and **one strip on its own** (its part of the room map, its own painting;
 the other strips go back to WLED). If a strip does not answer, the room opens with the others
-and says which one is missing ("Reconnect" tries again).
+and says which one is missing ("Reconnect" tries again). If **none** answers, a room that has
+been connected before (its LED counts are saved) still opens, **offline**: the map, painting,
+effects (live on the 2D and 3D map), scenes, playlist and paths all work, and once a strip
+answers again (the 4 s status poll) it takes over whatever runs, without a tap. Only a room
+whose devices never answered cannot open.
 
 - **Room screen** (room menu "Strips", or "Strips & room" in the map menu): every device with a
   status dot (green answers, red not reachable), LED count, RGB/RGBW, whether WLED shows our
@@ -36,7 +40,10 @@ and says which one is missing ("Reconnect" tries again).
   which devices they were made for, so reordering or removing a device keeps them; a new device
   (or one whose LED count changed) is calibrated on its own into the existing map (see below).
 - **Output**: one DDP stream per device (`wled/RoomOutput`), each with its own keep-alive and
-  sequence numbers, so an unreachable device does not hold up the others. RGBW strips
+  sequence numbers, so an unreachable device does not hold up the others. The stream to a device
+  that does not answer (status poll, or failing sends) backs off: only the current frame now and
+  then, 1 s, 2 s, 4 s … up to 15 s apart, quietly; it resumes at once when the device answers
+  again, and while no device of the room answers the Wi-Fi lock is not held. RGBW strips
   (`/json/info` `leds.rgbw`) get DDP data type 0x1B with 4 bytes per LED: the white channel takes
   min(R, G, B), so white shows on the strip's white LEDs. Matrices are just LEDs.
 - The devices are polled every 4 s while a room is open (status); during a calibration the

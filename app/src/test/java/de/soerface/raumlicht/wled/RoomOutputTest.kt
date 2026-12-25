@@ -17,6 +17,8 @@ class RoomOutputTest {
     private class Recording(override val ledCount: Int) : LedOutput {
         val shown = ArrayList<LedFrame>()
         var released = 0
+        var answers = true
+        override fun setReachable(reachable: Boolean) { answers = reachable }
         override val lastFrame: StateFlow<LedFrame> = MutableStateFlow(LedFrame.black(ledCount))
         override suspend fun show(frame: LedFrame) {
             require(frame.size == ledCount)
@@ -40,6 +42,35 @@ class RoomOutputTest {
         room.release()
         assertEquals(1, a.released)
         assertEquals(1, b.released)
+    }
+
+    private class CountingLock : StreamLock {
+        var held = false
+        override fun acquire() { held = true }
+        override fun release() { held = false }
+    }
+
+    @Test
+    fun offlineDeviceStillGetsFramesAndWifiLockOnlyWhileOneAnswers() = runTest {
+        val a = Recording(2)
+        val b = Recording(2)
+        val lock = CountingLock()
+        val room = RoomOutput(addressing(2, 2), listOf(a, b), lock)
+        room.setReachable(1, false)
+        assertTrue(a.answers)
+        assertTrue(!b.answers)
+        room.show(LedFrame.solid(4, 0x10))
+        assertEquals(1, b.shown.size) // its output decides how often it sends
+        assertTrue(lock.held)
+        room.setReachable(0, false)
+        assertTrue(!lock.held) // nobody answers: no Wi-Fi lock for the rare tries
+        room.show(LedFrame.solid(4, 0x20))
+        assertTrue(!lock.held)
+        room.setReachable(1, true)
+        assertTrue(b.answers)
+        assertTrue(lock.held)
+        room.release()
+        assertTrue(!lock.held)
     }
 
     @Test

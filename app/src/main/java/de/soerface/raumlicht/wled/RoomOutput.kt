@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * the room are not sent to it; when the overlay ends it shows the room's current frame again (or
  * is released if the room is not streaming).
  *
+ * A device that does not answer ([setReachable] false) gets the frames as usual; its output backs
+ * off (see [DdpOutput]), and while no device answers the Wi-Fi lock is not held.
+ *
  * With a single device whose output has all the room's LEDs, frames are passed through as they are.
  */
 class RoomOutput(
@@ -40,7 +43,12 @@ class RoomOutput(
     /** The room streams (show was called after the last release). */
     private var streaming = false
     private val overlaid = BooleanArray(outputs.size)
+    /** Devices that answer, as far as known ([setReachable]); the Wi-Fi lock is only held for those. */
+    private val reachable = BooleanArray(outputs.size) { true }
     private var lockHeld = false
+
+    /** The Wi-Fi lock is worth holding: something streams and a device can receive it. */
+    private fun wantLock(): Boolean = synchronized(lock) { reachable.any { it } }
 
     private fun setLock(on: Boolean) {
         val l = streamLock ?: return
@@ -59,7 +67,7 @@ class RoomOutput(
     override suspend fun show(frame: LedFrame) {
         require(frame.size == ledCount) { "frame has ${frame.size} LEDs, room has $ledCount" }
         synchronized(lock) { streaming = true }
-        setLock(true)
+        setLock(wantLock())
         _lastFrame.value = frame
         for (d in outputs.indices) {
             if (synchronized(lock) { overlaid[d] }) continue
@@ -81,7 +89,7 @@ class RoomOutput(
         val out = outputs[device]
         if (frame != null) {
             synchronized(lock) { overlaid[device] = true }
-            setLock(true)
+            setLock(wantLock())
             out.show(frame)
             return
         }
@@ -91,6 +99,19 @@ class RoomOutput(
         }
         if (resume) out.show(part(_lastFrame.value, device)) else out.release()
         if (!anyActive()) setLock(false)
+    }
+
+    /** Device [device] answers or not ([LedOutput.setReachable]); the others are not affected. */
+    fun setReachable(device: Int, reachable: Boolean) {
+        val out = outputs.getOrNull(device) ?: return
+        synchronized(lock) { this.reachable[device] = reachable }
+        out.setReachable(reachable)
+        // no Wi-Fi lock while every device is offline (the stream only tries now and then)
+        if (anyActive()) setLock(wantLock())
+    }
+
+    override fun setReachable(reachable: Boolean) {
+        for (d in outputs.indices) setReachable(d, reachable)
     }
 
     override fun close() {

@@ -112,6 +112,75 @@ class DdpOutputTest {
         assertTrue(rec.closed)
     }
 
+    @Test
+    fun offlineDelayDoublesUpToTheLimit() {
+        assertEquals(listOf(1000L, 2000L, 4000L, 8000L, 15000L, 15000L), (0..5).map { DdpOutput.offlineDelayMillis(it, 1000, 15_000) })
+        assertEquals(15000L, DdpOutput.offlineDelayMillis(Int.MAX_VALUE, 1000, 15_000))
+    }
+
+    /** Shows a new frame every 20 ms (an effect at 50 fps) until [until] ms. */
+    private suspend fun TestScope.playEffect(out: DdpOutput, until: Long) {
+        var i = 0
+        while (testScheduler.currentTime < until) {
+            out.show(LedFrame.solid(150, i++))
+            advanceTimeBy(20)
+        }
+    }
+
+    @Test
+    fun offlineDeviceGetsOnlyRareTriesThatBackOff() = runTest {
+        val rec = Recorder(this)
+        val out = output(rec)
+        out.setReachable(false)
+        runCurrent()
+        assertTrue(out.backingOff)
+        playEffect(out, 31_000)
+        // instead of ~1500 frames: one try after 1 s, then 2, 4, 8, 15 s apart (plus the 16 ms frame gap)
+        assertEquals(listOf(1000L, 3016L, 7032L, 15048L, 30064L), rec.times)
+        // the frame shown last stays the one handed over (the app's preview runs on)
+        assertTrue(out.lastFrame.value != LedFrame.black(150))
+    }
+
+    @Test
+    fun reachableAgainResumesAtOnceWithTheCurrentFrame() = runTest {
+        val rec = Recorder(this)
+        val out = output(rec)
+        out.setReachable(false)
+        runCurrent()
+        playEffect(out, 5_000)
+        val before = rec.sent.size
+        out.show(LedFrame.solid(150, 0x0000AB))
+        out.setReachable(true)
+        runCurrent()
+        assertEquals(before + 1, rec.sent.size)
+        assertEquals(0xAB, rec.sent.last().second[12].toInt() and 0xFF)
+        assertTrue(!out.backingOff)
+        // and the full frame rate again
+        playEffect(out, 6_000)
+        assertTrue("${rec.sent.size - before}", rec.sent.size - before > 40)
+    }
+
+    @Test
+    fun sendErrorsBackOffAndASendThatWorksEndsIt() = runTest {
+        var failing = true
+        val times = mutableListOf<Long>()
+        val sender = PacketSender {
+            times += testScheduler.currentTime
+            if (failing) throw java.io.IOException("Network is unreachable")
+        }
+        val out = DdpOutput(150, sender, backgroundScope, keepAliveMillis = 1000, minFrameIntervalMillis = 16)
+        runCurrent()
+        playEffect(out, 10_000)
+        // the first frame fails, then tries 1 s, 2 s, 4 s apart instead of 50 per second
+        assertEquals(listOf(0L, 1016L, 3032L, 7048L), times)
+        assertEquals(4L, out.sendErrors)
+        assertTrue(out.backingOff)
+        failing = false
+        playEffect(out, 30_000)
+        assertTrue(!out.backingOff)
+        assertTrue(times.count { it > 20_000 } > 400)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsWrongFrameSize() = runTest {
         output(Recorder(this)).show(LedFrame.black(3))

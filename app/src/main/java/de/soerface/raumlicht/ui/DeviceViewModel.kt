@@ -61,6 +61,7 @@ import de.soerface.raumlicht.rooms.Room
 import de.soerface.raumlicht.rooms.RoomDevice
 import de.soerface.raumlicht.rooms.RoomAddressing
 import de.soerface.raumlicht.rooms.RoomMaps
+import de.soerface.raumlicht.rooms.RoomOpening
 import de.soerface.raumlicht.rooms.RoomsEditor
 import de.soerface.raumlicht.wled.Blink
 import de.soerface.raumlicht.wled.RoomLinkMonitor
@@ -514,7 +515,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val answers = coroutineScope {
                     created.map { dev -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { dev.info() } } } }.awaitAll()
                 }
-                if (answers.all { it.isFailure }) {
+                // none answers: the room still opens if its LEDs are known (it works offline and
+                // the stream reaches the strips once they answer); devices never seen cannot
+                if (!RoomOpening.canOpen(answers.map { it.isSuccess }, inView.map { it.ledCount })) {
                     val e = answers.first().exceptionOrNull()
                     throw IllegalStateException(
                         if (inView.size == 1) e?.message ?: e.toString()
@@ -547,6 +550,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val addressing = RoomAddressing(withLeds.map { MapSegment(statuses[it].deviceId, statuses[it].ledCount) })
                 val outputs = withLeds.map { created[it].openOutput(statuses[it].ledCount, statuses[it].rgbw) }
                 val out = RoomOutput(addressing, outputs, if (r.demo) null else WifiStreamLock(getApplication()))
+                // devices that did not answer: their streams back off until they do
+                withLeds.forEachIndexed { seg, i -> if (statuses[i].online == false) out.setReachable(seg, false) }
                 devices = created
                 segmentDevices = withLeds.toIntArray()
                 output = out
@@ -563,7 +568,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 }.filterNotNull()
                 val single = statuses.size == 1
                 val label = if (soloDeviceId != null) viewDevices[0].label else fresh.label(0)
-                val info = if (single) statuses[0].info!! else WledInfo(
+                val info = statuses[0].info?.takeIf { single } ?: WledInfo(
                     name = label,
                     leds = WledInfo.Leds(count = addressing.total),
                     brand = "WLED",
@@ -654,6 +659,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val session = _state.value.session ?: break
                 val answers = coroutineScope {
                     devices.map { dev -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { dev.info() } } } }.awaitAll()
+                }
+                if (_state.value.session?.id != session.id) break
+                // the streams follow: an offline device's backs off, one that answers again resumes at once
+                output?.let { out ->
+                    segmentDevices.forEachIndexed { seg, i -> answers.getOrNull(i)?.let { out.setReachable(seg, it.isSuccess) } }
                 }
                 _state.update { st ->
                     val s = st.session ?: return@update st

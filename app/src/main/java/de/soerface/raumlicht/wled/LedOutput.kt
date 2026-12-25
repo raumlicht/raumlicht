@@ -18,6 +18,12 @@ interface LedOutput {
      */
     fun release()
 
+    /**
+     * Whether the device answers (as its status poll finds): an output to a device that does not
+     * may send less often (see [DdpOutput]); true again resumes at once. Ignored by default.
+     */
+    fun setReachable(reachable: Boolean) {}
+
     /** Stops streaming and frees resources. The output cannot be used afterwards. */
     fun close()
 }
