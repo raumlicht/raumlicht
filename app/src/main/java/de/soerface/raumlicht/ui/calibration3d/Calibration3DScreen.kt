@@ -1,5 +1,11 @@
 package de.soerface.raumlicht.ui.calibration3d
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import de.soerface.raumlicht.ui.theme.RlIcons
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -60,6 +66,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import de.soerface.raumlicht.calibration3d.GuidanceDirective
+import de.soerface.raumlicht.calibration3d.GuidanceKind
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -177,7 +185,7 @@ fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, red
                     capture.bind(lifecycleOwner, previewView.surfaceProvider, camera3D::configure)
                     vm.attachCamera(capture, camera3D)
                 } catch (e: Exception) {
-                    cameraError = "Camera unavailable: ${e.message}"
+                    cameraError = context.getString(R.string.camera_unavailable, e.message ?: e.toString())
                 }
             }
             DisposableEffect(capture) {
@@ -212,7 +220,7 @@ private fun Scaffold3D(title: String, onBack: () -> Unit, actions: @Composable (
         topBar = {
             TopAppBar(
                 title = { Text(title) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
                 actions = { actions() },
             )
         },
@@ -246,10 +254,10 @@ fun Walk3DScreen(
         }
     }
     Scaffold3D(
-        title = "3D calibration",
+        title = stringResource(R.string.calib_3d),
         onBack = onBack,
         actions = {
-            if (state.started && !state.busy) TextButton(onClick = onStartOver) { Text("Start over") }
+            if (state.started && !state.busy) TextButton(onClick = onStartOver) { Text(stringResource(R.string.recal_start_over)) }
         },
     ) { modifier ->
         Column(
@@ -272,15 +280,15 @@ fun Walk3DScreen(
             HintPanel(state, ui)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Switch(checked = state.autoEnabled, onCheckedChange = onAuto)
-                Text("Auto-capture", style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onAuto(!state.autoEnabled) })
+                Text(stringResource(R.string.walk_auto), style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onAuto(!state.autoEnabled) })
                 Spacer(Modifier.weight(1f))
                 Button(onClick = onCapture, enabled = state.canCapture && !state.captureQueued) {
                     Text(
                         when {
-                            !state.started -> "Capture first view"
-                            state.captureQueued -> "Next view queued"
-                            state.phase == WalkPhase.ANALYSING -> "Capture next"
-                            else -> "Capture now"
+                            !state.started -> stringResource(R.string.walk_capture_first)
+                            state.captureQueued -> stringResource(R.string.walk_queued)
+                            state.phase == WalkPhase.ANALYSING -> stringResource(R.string.walk_capture_next)
+                            else -> stringResource(R.string.walk_capture_now)
                         },
                     )
                 }
@@ -301,14 +309,14 @@ private fun PreviewOverlay(state: WalkState, onCancel: () -> Unit) {
             Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val n = state.needyInView
                 Chip(
-                    if (!state.started) "$n LEDs in view" else "$n to do in view",
+                    stringResource(if (!state.started) R.string.walk_in_view else R.string.walk_todo_in_view, n),
                     active = state.started && n > 0,
                 )
                 StabilityDot(state.stability)
             }
             Spacer(Modifier.weight(1f))
             Chip(
-                if (state.viewCount == 0) "No views yet" else "${state.viewCount} view${if (state.viewCount == 1) "" else "s"}",
+                if (state.viewCount == 0) stringResource(R.string.walk_no_views) else pluralStringResource(R.plurals.map3d_views, state.viewCount, state.viewCount),
                 active = false,
             )
         }
@@ -321,7 +329,7 @@ private fun PreviewOverlay(state: WalkState, onCancel: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // the X in the ring cancels the capture
                     Box(
-                        Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = "Cancel capture", onClick = onCancel),
+                        Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = stringResource(R.string.walk_cancel_capture), onClick = onCancel),
                         contentAlignment = Alignment.Center,
                     ) {
                         CountdownRing(if (state.captureTotal == 0) 0f else state.captureFrame.toFloat() / state.captureTotal, Modifier.fillMaxSize(), color = Color.White)
@@ -329,9 +337,9 @@ private fun PreviewOverlay(state: WalkState, onCancel: () -> Unit) {
                     }
                     Text(
                         when {
-                            state.stripLost -> "Lost connection to the strip – reconnecting…"
-                            state.holdStill -> "Hold still…"
-                            else -> "Capturing ${state.captureFrame}/${state.captureTotal}"
+                            state.stripLost -> stringResource(R.string.calib_strip_lost)
+                            state.holdStill -> stringResource(R.string.identify_hold_still)
+                            else -> stringResource(R.string.walk_capturing, state.captureFrame, state.captureTotal)
                         },
                         color = if (state.holdStill || state.stripLost) UnseenRed else Color.White,
                         style = MaterialTheme.typography.titleMedium,
@@ -344,7 +352,7 @@ private fun PreviewOverlay(state: WalkState, onCancel: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 CircularProgressIndicator(Modifier.size(16.dp), color = Amber, strokeWidth = 2.dp)
-                Text("Analysing the view…", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.walk_analysing), color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
             WalkPhase.WALK -> Unit
         }
@@ -367,9 +375,9 @@ private fun Chip(text: String, active: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun StabilityDot(stability: Stability) {
     val (label, color) = when (stability) {
-        Stability.STEADY -> "Steady" to Color(0xFF6FCF7F)
-        Stability.SLIGHT -> "Slight movement" to Amber
-        Stability.MOVING -> "Moving" to Color(0xFFFF6B5E)
+        Stability.STEADY -> stringResource(R.string.stab_steady) to Color(0xFF6FCF7F)
+        Stability.SLIGHT -> stringResource(R.string.stab_slight) to Amber
+        Stability.MOVING -> stringResource(R.string.stab_moving) to Color(0xFFFF6B5E)
     }
     Row(
         Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xC022252D)).padding(horizontal = 10.dp, vertical = 5.dp),
@@ -409,9 +417,9 @@ private fun StatusBar(state: WalkState) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             val sub = MaterialTheme.colorScheme.onSurfaceVariant
-            Text("${c?.located ?: 0} located", style = MaterialTheme.typography.labelMedium, color = sub)
-            Text("${c?.oneView ?: 0} seen once", style = MaterialTheme.typography.labelMedium, color = sub)
-            Text("${c?.unseen ?: 0} not seen", style = MaterialTheme.typography.labelMedium, color = sub)
+            Text(stringResource(R.string.walk_located, c?.located ?: 0), style = MaterialTheme.typography.labelMedium, color = sub)
+            Text(stringResource(R.string.walk_seen_once, c?.oneView ?: 0), style = MaterialTheme.typography.labelMedium, color = sub)
+            Text(stringResource(R.string.walk_not_seen, c?.unseen ?: 0), style = MaterialTheme.typography.labelMedium, color = sub)
         }
     }
 }
@@ -431,18 +439,18 @@ private fun HintPanel(state: WalkState, ui: Calibration3DUi) {
                     )
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(g.text, style = MaterialTheme.typography.bodyLarge)
-                    g.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Text(guidanceText(g), style = MaterialTheme.typography.bodyLarge)
+                    guidanceDetail(g)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         } else {
-            Text(state.hintText, style = MaterialTheme.typography.bodyMedium)
-            g?.detail?.takeIf { state.started && !state.complete }?.let {
+            Text(hintText(state), style = MaterialTheme.typography.bodyMedium)
+            g?.let { guidanceDetail(it) }?.takeIf { state.started && !state.complete }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (state.heavyOverlap) {
-            Text("This shape overlaps itself a lot – the 2D map may work better.", style = MaterialTheme.typography.bodySmall, color = Amber)
+            Text(stringResource(R.string.walk_overlap), style = MaterialTheme.typography.bodySmall, color = Amber)
         }
         val error = state.error
         if (error != null) {
@@ -452,13 +460,65 @@ private fun HintPanel(state: WalkState, ui: Calibration3DUi) {
         }
         if (ui.restored > 0 && state.viewCount == ui.restored && state.phase == WalkPhase.WALK && state.message == null) {
             Text(
-                "Continuing with ${ui.restored} saved view${if (ui.restored == 1) "" else "s"}. If the setup changed, start over.",
+                pluralStringResource(R.plurals.walk_restored, ui.restored, ui.restored),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         state.details?.let { DetailsToggle(it) }
     }
+}
+
+/** The hint line in the app's language (the walk's [WalkState.hintText] is English). */
+@Composable
+private fun hintText(s: WalkState): String = when (s.hint) {
+    WalkHint.CAPTURING -> stringResource(R.string.walk_hint_capturing)
+    WalkHint.ANALYSING -> stringResource(R.string.walk_hint_analysing)
+    WalkHint.FIRST_VIEW -> stringResource(R.string.walk_hint_first) + if (s.firstViewAuto) " " + stringResource(R.string.walk_hint_first_auto) else ""
+    WalkHint.ALL_LOCATED -> stringResource(R.string.walk_hint_done)
+    WalkHint.GOOD_SPOT -> stringResource(R.string.walk_hint_good_spot)
+    WalkHint.GUIDE -> s.guidance?.takeIf { it.kind != GuidanceKind.NONE }?.let { guidanceText(it) } ?: stringResource(R.string.walk_g_search)
+}
+
+/** Where to go next, in the app's language. */
+@Composable
+private fun guidanceText(g: GuidanceDirective): String = when (g.kind) {
+    GuidanceKind.NONE -> g.text
+    GuidanceKind.SECOND_VIEW -> stringResource(R.string.walk_g_second)
+    GuidanceKind.WALK_ON -> stringResource(R.string.walk_g_walk_on)
+    GuidanceKind.RECONNECT -> stringResource(R.string.walk_g_reconnect)
+    GuidanceKind.ALL_LOCATED -> stringResource(R.string.walk_hint_done)
+    GuidanceKind.SEARCH -> stringResource(R.string.walk_g_search)
+    GuidanceKind.WALK -> stringResource(
+        when {
+            g.arrow == GuidanceArrow.WALK_RIGHT && g.little -> R.string.walk_g_right_little
+            g.arrow == GuidanceArrow.WALK_RIGHT -> R.string.walk_g_right
+            g.little -> R.string.walk_g_left_little
+            else -> R.string.walk_g_left
+        },
+    ) + when (g.height) { 1 -> " " + stringResource(R.string.walk_g_and_higher); -1 -> " " + stringResource(R.string.walk_g_and_lower); else -> "." }
+    GuidanceKind.HEIGHT -> stringResource(if (g.height > 0) R.string.walk_g_higher else R.string.walk_g_lower)
+    GuidanceKind.STEP_BACK -> stringResource(R.string.walk_g_back)
+    GuidanceKind.CLOSER -> stringResource(R.string.walk_g_closer)
+    GuidanceKind.HOLD -> stringResource(R.string.walk_g_hold)
+    GuidanceKind.AIM -> stringResource(
+        when (g.arrow) {
+            GuidanceArrow.AIM_LEFT -> if (g.red) R.string.walk_g_aim_left_red else R.string.walk_g_aim_left
+            GuidanceArrow.AIM_RIGHT -> if (g.red) R.string.walk_g_aim_right_red else R.string.walk_g_aim_right
+            GuidanceArrow.AIM_UP -> if (g.red) R.string.walk_g_aim_up_red else R.string.walk_g_aim_up
+            else -> if (g.red) R.string.walk_g_aim_down_red else R.string.walk_g_aim_down
+        },
+    )
+}
+
+/** "3 LEDs still need a second angle · 2 not seen yet", null if nothing is left. */
+@Composable
+private fun guidanceDetail(g: GuidanceDirective): String? {
+    if (g.detail == null) return null
+    if (g.kind == GuidanceKind.NONE && g.oneView == 0 && g.unseen == 0) return g.detail
+    val second = if (g.oneView > 0) pluralStringResource(R.plurals.walk_second_angle, g.oneView, g.oneView) else null
+    val unseen = if (g.unseen > 0) pluralStringResource(R.plurals.walk_unseen, g.unseen, g.unseen) else null
+    return listOfNotNull(second, unseen).joinToString(" · ").ifEmpty { null }
 }
 
 /** A big arrow for the guidance (plain text glyphs, no icon library needed). */
@@ -485,7 +545,7 @@ private fun ViewList(state: WalkState, onRemove: (Int) -> Unit, onRetry: () -> U
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             state.views.sortedBy { it.id }.forEachIndexed { k, v ->
-                val label = "${k + 1}" + if (v.linked) " ✓" else " pending"
+                val label = "${k + 1}" + if (v.linked) " ✓" else " " + stringResource(R.string.walk_pending)
                 Text(
                     label,
                     style = MaterialTheme.typography.labelMedium,
@@ -499,8 +559,8 @@ private fun ViewList(state: WalkState, onRemove: (Int) -> Unit, onRetry: () -> U
         }
         val last = state.views.maxByOrNull { it.id }
         if (last != null && !state.busy) {
-            TextButton(onClick = onRetry) { Text("Retake last") }
-            TextButton(onClick = { onRemove(last.id) }) { Text("Remove") }
+            TextButton(onClick = onRetry) { Text(stringResource(R.string.walk_retake)) }
+            TextButton(onClick = { onRemove(last.id) }) { Text(stringResource(R.string.action_remove)) }
         }
     }
 }
@@ -512,9 +572,9 @@ private fun FinishRow(state: WalkState, ui: Calibration3DUi, onFinish: () -> Uni
         if (ui.finishing) CircularProgressIndicator(Modifier.size(18.dp).padding(end = 8.dp), strokeWidth = 2.dp)
         val enabled = !state.busy && !ui.finishing
         if (state.complete) {
-            Button(onClick = onFinish, enabled = enabled) { Text("Finish") }
+            Button(onClick = onFinish, enabled = enabled) { Text(stringResource(R.string.walk_finish)) }
         } else {
-            OutlinedButton(onClick = onFinish, enabled = enabled) { Text("Finish anyway (${c.needy} guessed)") }
+            OutlinedButton(onClick = onFinish, enabled = enabled) { Text(stringResource(R.string.walk_finish_anyway, c.needy)) }
         }
     }
 }
@@ -525,7 +585,7 @@ private fun DetailsToggle(details: String) {
     var open by remember { mutableStateOf(false) }
     Column {
         Text(
-            if (open) "Hide details" else "Details",
+            stringResource(if (open) R.string.action_hide_details else R.string.action_details),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clickable { open = !open }.padding(vertical = 2.dp),
@@ -600,10 +660,10 @@ private fun DemoWalkControl(walk: VirtualWalk, viewAngles: List<Double>) {
         }
         Column(Modifier.weight(1f)) {
             Text(
-                "Demo walk: drag around the ring · ${current.roundToInt()}°",
+                stringResource(R.string.walk_demo, current.roundToInt()),
                 style = MaterialTheme.typography.labelLarge,
             )
-            Text("Height ${height.roundToInt()} cm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.walk_height, height.roundToInt()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Slider(
                 value = height,
                 onValueChange = {
@@ -620,13 +680,13 @@ private fun DemoWalkControl(walk: VirtualWalk, viewAngles: List<Double>) {
 /** The result: the 3D model, the numbers, Add view and Save. */
 @Composable
 fun Result3DScreen(map: LedMap3D, onBack: () -> Unit, onAddView: () -> Unit, onSave: () -> Unit) {
-    Scaffold3D(title = "3D map", onBack = onBack) { modifier ->
+    Scaffold3D(title = stringResource(R.string.setup_map_3d), onBack = onBack) { modifier ->
         Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Map3DPanel(map, Modifier.weight(1f).fillMaxWidth())
             Map3DStats(map)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onAddView, modifier = Modifier.weight(1f)) { Text("Add view") }
-                Button(onClick = onSave, modifier = Modifier.weight(1f)) { Text("Save") }
+                OutlinedButton(onClick = onAddView, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.walk_add_view)) }
+                Button(onClick = onSave, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_save)) }
             }
         }
     }
@@ -638,32 +698,32 @@ fun Map3DRoute(deviceViewModel: DeviceViewModel, onBack: () -> Unit, onAddViews:
     val state by deviceViewModel.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     val map = state.ledMap3D
-    Scaffold3D(title = "3D map", onBack = onBack) { modifier ->
+    Scaffold3D(title = stringResource(R.string.setup_map_3d), onBack = onBack) { modifier ->
         Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (map == null) {
-                Text("No 3D map yet.", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.walk_no_map), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Walk around your setup with the phone: the strip shows which LEDs still need another angle, and the app captures views by itself.",
+                    stringResource(R.string.walk_no_map_help),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(onClick = onAddViews) { Text("Start 3D calibration") }
+                Button(onClick = onAddViews) { Text(stringResource(R.string.walk_start)) }
                 return@Column
             }
             Map3DPanel(map, Modifier.weight(1f).fillMaxWidth())
             Map3DStats(map)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { deviceViewModel.delete3D(); onBack() }, modifier = Modifier.weight(1f)) { Text("Delete") }
-                Button(onClick = onAddViews, modifier = Modifier.weight(1f)) { Text("Add views") }
+                OutlinedButton(onClick = { deviceViewModel.delete3D(); onBack() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_delete)) }
+                Button(onClick = onAddViews, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.recal_3d_add)) }
             }
             val session = state.session
             if (session != null && session.soloDeviceId == null && session.addressing.size > 1) {
                 // a strip that moved: forget where it was seen and walk again; the others' LEDs link the new views
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Moved a strip?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.walk_moved), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     for (seg in session.addressing.segments) {
                         val label = session.devices.firstOrNull { it.deviceId == seg.deviceId }?.label ?: seg.deviceId
-                        OutlinedButton(onClick = { onRedo(seg.deviceId) }) { Text("Redo $label") }
+                        OutlinedButton(onClick = { onRedo(seg.deviceId) }) { Text(stringResource(R.string.walk_redo, label)) }
                     }
                 }
             }

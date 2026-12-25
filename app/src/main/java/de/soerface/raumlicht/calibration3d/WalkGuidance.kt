@@ -38,12 +38,25 @@ enum class GuidanceArrow {
     NONE,
 }
 
+/** What a [GuidanceDirective] says, for the UI to put it in words in the app's language. */
+enum class GuidanceKind { NONE, SECOND_VIEW, WALK_ON, RECONNECT, ALL_LOCATED, SEARCH, WALK, HEIGHT, STEP_BACK, CLOSER, HOLD, AIM }
+
 data class GuidanceDirective(
     val arrow: GuidanceArrow,
     /** One short sentence. */
     val text: String,
     /** Under it: "n LEDs still need a second angle" (null if nothing is left). */
     val detail: String? = null,
+    val kind: GuidanceKind = GuidanceKind.NONE,
+    /** [GuidanceKind.WALK]: only a little. */
+    val little: Boolean = false,
+    /** [GuidanceKind.WALK] / [GuidanceKind.HEIGHT]: hold the phone higher (1) or lower (-1), 0: as is. */
+    val height: Int = 0,
+    /** [GuidanceKind.AIM]: at the red (unseen) LEDs, else the amber ones. */
+    val red: Boolean = false,
+    /** For [detail]: LEDs seen in one view only, and unseen LEDs. */
+    val oneView: Int = 0,
+    val unseen: Int = 0,
 )
 
 /**
@@ -114,8 +127,8 @@ object WalkGuidance {
                 // not started: the second view needs some angle to the first one
                 return when (captured) {
                     0 -> GuidanceDirective(GuidanceArrow.NONE, "")
-                    1 -> GuidanceDirective(GuidanceArrow.WALK_RIGHT, "Walk about 30° around the strip (either way) and capture the next view.")
-                    else -> GuidanceDirective(GuidanceArrow.WALK_RIGHT, "Walk on around the strip, about 30° from the first view, keeping most of the strip in the picture.")
+                    1 -> GuidanceDirective(GuidanceArrow.WALK_RIGHT, "Walk about 30° around the strip (either way) and capture the next view.", kind = GuidanceKind.SECOND_VIEW)
+                    else -> GuidanceDirective(GuidanceArrow.WALK_RIGHT, "Walk on around the strip, about 30° from the first view, keeping most of the strip in the picture.", kind = GuidanceKind.WALK_ON)
                 }
             }
             val second = if (oneView == 1) "1 LED still needs a second angle" else "$oneView LEDs still need a second angle"
@@ -127,12 +140,12 @@ object WalkGuidance {
             }
             if (lastPending) {
                 val arrow = toward(now, views.last().position)
-                return GuidanceDirective(arrow, "Couldn't connect this view – include some green LEDs in the picture.", detail)
+                return GuidanceDirective(arrow, "Couldn't connect this view – include some green LEDs in the picture.", detail, GuidanceKind.RECONNECT, oneView = oneView, unseen = unseen)
             }
-            if (needs.isEmpty()) return GuidanceDirective(GuidanceArrow.NONE, "Every LED is located.", null)
-            val (pos, rot) = current(now) ?: return GuidanceDirective(GuidanceArrow.NONE, "", detail)
+            if (needs.isEmpty()) return GuidanceDirective(GuidanceArrow.NONE, "Every LED is located.", null, GuidanceKind.ALL_LOCATED)
+            val (pos, rot) = current(now) ?: return GuidanceDirective(GuidanceArrow.NONE, "", detail, oneView = oneView, unseen = unseen)
             val azNow = azimuth(pos)
-            val target = best(pos) ?: return GuidanceDirective(GuidanceArrow.NONE, "Walk around the strip and look for amber or red LEDs.", detail)
+            val target = best(pos) ?: return GuidanceDirective(GuidanceArrow.NONE, "Walk around the strip and look for amber or red LEDs.", detail, GuidanceKind.SEARCH, oneView = oneView, unseen = unseen)
             val dAz = Math.toDegrees(angleDiff(target.azimuth, azNow))
             val dh = target.height - pos.y
             val heightWord = when {
@@ -144,12 +157,16 @@ object WalkGuidance {
                 val right = dAz > 0
                 val text = "Walk ${if (abs(dAz) < 20) "a little " else ""}${if (right) "right" else "left"} around the strip" +
                     (heightWord?.let { " and hold the phone $it." } ?: ".")
-                return GuidanceDirective(if (right) GuidanceArrow.WALK_RIGHT else GuidanceArrow.WALK_LEFT, text, detail)
+                return GuidanceDirective(
+                    if (right) GuidanceArrow.WALK_RIGHT else GuidanceArrow.WALK_LEFT, text, detail, GuidanceKind.WALK,
+                    little = abs(dAz) < 20, height = if (dh > HEIGHT_STEP) 1 else if (dh < -HEIGHT_STEP) -1 else 0, oneView = oneView, unseen = unseen,
+                )
             }
             if (heightWord != null) {
                 return GuidanceDirective(
                     if (dh > 0) GuidanceArrow.HIGHER else GuidanceArrow.LOWER,
-                    "Move $heightWord – hold the phone $heightWord.", detail,
+                    "Move $heightWord – hold the phone $heightWord.", detail, GuidanceKind.HEIGHT,
+                    height = if (dh > 0) 1 else -1, oneView = oneView, unseen = unseen,
                 )
             }
             // the spot is right: distance and aim
@@ -159,15 +176,15 @@ object WalkGuidance {
             val spread = helped.maxOf { Vec3.angle(it.position - pos, toTarget) }
             val dist = toTarget.norm
             if (spread > Math.toRadians(HALF_FOV_DEGREES * 0.9) || dist < 0.35) {
-                return GuidanceDirective(GuidanceArrow.BACK, "Step back so the amber LEDs fit in the picture.", detail)
+                return GuidanceDirective(GuidanceArrow.BACK, "Step back so the amber LEDs fit in the picture.", detail, GuidanceKind.STEP_BACK, oneView = oneView, unseen = unseen)
             }
             if (dist > max(1.6 * distance, 2.5)) {
-                return GuidanceDirective(GuidanceArrow.CLOSER, "Step closer to the strip.", detail)
+                return GuidanceDirective(GuidanceArrow.CLOSER, "Step closer to the strip.", detail, GuidanceKind.CLOSER, oneView = oneView, unseen = unseen)
             }
             val f = rot.col(2)
             val dir = toTarget.normalized()
             if (Vec3.angle(f, dir) < Math.toRadians(AIM_DEGREES)) {
-                return GuidanceDirective(GuidanceArrow.HOLD, "Good spot – hold still.", detail)
+                return GuidanceDirective(GuidanceArrow.HOLD, "Good spot – hold still.", detail, GuidanceKind.HOLD, oneView = oneView, unseen = unseen)
             }
             val rightAxis = rot.col(0)
             val downAxis = rot.col(1)
@@ -179,7 +196,7 @@ object WalkGuidance {
                 if (y > 0) GuidanceArrow.AIM_DOWN to "below" else GuidanceArrow.AIM_UP to "above"
             }
             val what = if (helped.all { it.status == LedStatus.UNSEEN }) "red" else "amber"
-            return GuidanceDirective(arrow, "Same spot – aim at the $what LEDs $word.", detail)
+            return GuidanceDirective(arrow, "Same spot – aim at the $what LEDs $word.", detail, GuidanceKind.AIM, red = what == "red", oneView = oneView, unseen = unseen)
         }
 
         /** The spot that helps most, less a cost for getting there from [pos]. */

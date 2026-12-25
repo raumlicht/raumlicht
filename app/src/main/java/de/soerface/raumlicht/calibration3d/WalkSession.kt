@@ -156,6 +156,8 @@ data class WalkState(
     val auto: AutoCaptureStatus = AutoCaptureStatus(AutoPhase.WAITING, AutoBlocker.MOVING),
     val hint: WalkHint = WalkHint.FIRST_VIEW,
     val hintText: String = "",
+    /** [WalkHint.FIRST_VIEW]: the auto-capture will take it once the phone is held still. */
+    val firstViewAuto: Boolean = false,
     /** Messages of the last reconstruction update or capture. */
     val message: String? = null,
     /** Where to go next (null before the first view). */
@@ -530,7 +532,7 @@ class WalkSession(
         )
         val auto = autoCapture.update(now / 1_000_000, input)
         val (hint, text, directive) = hint(s0, input, auto)
-        _state.update { it.copy(stability = stability, speed = speed, auto = auto, minAngleToViews = angle, hint = hint, hintText = text, guidance = directive) }
+        _state.update { it.copy(stability = stability, speed = speed, auto = auto, minAngleToViews = angle, hint = hint, hintText = text, guidance = directive, firstViewAuto = firstViewAuto(s0, input)) }
         // the auto-capture stays FIRE until the capture is analysed (finishCapture resets it):
         // act on the change to FIRE only, and never queue (that was issue #6's second capture
         // at the same spot right after the first, queued while the first one was analysed)
@@ -560,6 +562,10 @@ class WalkSession(
         return all.minOf { ViewObservation.viewAngleDegrees(now, it) }
     }
 
+    /** Before the first view: enough LEDs in view for the auto-capture to take it by itself. */
+    private fun firstViewAuto(s: WalkState, input: AutoCaptureInput): Boolean =
+        !s.started && s.autoEnabled && s.needyInView >= config.auto.minLedsFirstView && !input.samePlace
+
     private fun hint(s: WalkState, input: AutoCaptureInput, auto: AutoCaptureStatus): Triple<WalkHint, String, GuidanceDirective?> {
         val n = s.needyInView
         if (s.phase == WalkPhase.CAPTURING) return Triple(WalkHint.CAPTURING, "Hold still while the strip blinks…", s.guidance)
@@ -568,7 +574,7 @@ class WalkSession(
             return Triple(
                 WalkHint.FIRST_VIEW,
                 "Stand where you see most of the strip and capture the first view. Afterwards the strip itself shows what is still missing." +
-                    if (s.autoEnabled && n >= config.auto.minLedsFirstView && !input.samePlace) " Hold still – it captures by itself." else "",
+                    if (firstViewAuto(s, input)) " Hold still – it captures by itself." else "",
                 null,
             )
         }
