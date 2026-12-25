@@ -1,8 +1,5 @@
 package de.soerface.raumlicht.ui.rooms
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,9 +19,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,17 +35,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import de.soerface.raumlicht.BuildConfig
 import de.soerface.raumlicht.data.DemoRooms
 import de.soerface.raumlicht.rooms.Room
 import de.soerface.raumlicht.ui.DeviceViewModel
 import de.soerface.raumlicht.ui.LocalNetworkPermission
 import de.soerface.raumlicht.ui.theme.Amber
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import de.soerface.raumlicht.R
+import de.soerface.raumlicht.ui.common.BannerKind
+import de.soerface.raumlicht.ui.common.StatusBanner
+import de.soerface.raumlicht.ui.common.friendlyError
+import de.soerface.raumlicht.ui.theme.RlIcons
 import kotlinx.coroutines.launch
 
-/** Start screen: the rooms, open one, create one, demo rooms. */
+/** Start screen: the rooms as cards (map, what plays), add a room, demo rooms, a mini player. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoomsRoute(
@@ -60,8 +71,10 @@ fun RoomsRoute(
     onFinder: (String?) -> Unit,
     /** Back to the room that is open (and playing). */
     onOpenCurrent: () -> Unit = {},
+    onSettings: () -> Unit = {},
 ) {
     val data by roomsViewModel.rooms.collectAsStateWithLifecycle()
+    val maps by roomsViewModel.maps.collectAsStateWithLifecycle()
     val device by deviceViewModel.state.collectAsStateWithLifecycle()
     val playing by de.soerface.raumlicht.playlist.PlaybackBridge.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -70,6 +83,7 @@ fun RoomsRoute(
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Room?>(null) }
     var deleting by remember { mutableStateOf<Room?>(null) }
+    LaunchedEffect(data) { roomsViewModel.refreshMaps() }
 
     val open: (Room) -> Unit = { r ->
         if (device.session?.roomId == r.id && device.session?.soloDeviceId == null) onOpenCurrent()
@@ -77,91 +91,77 @@ fun RoomsRoute(
         else if (r.demo) deviceViewModel.openRoom(r.id)
         else gate { deviceViewModel.openRoom(r.id) }
     }
-
     val backup by roomsViewModel.backup.collectAsStateWithLifecycle()
-    var backupMenu by remember { mutableStateOf(false) }
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) roomsViewModel.exportBackup(uri)
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) roomsViewModel.readBackup(uri)
-    }
+    val rooms = data?.rooms.orEmpty()
+    val empty = data != null && rooms.isEmpty()
+    val now = playing?.takeIf { device.session != null }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("Raumlicht") },
-            actions = {
-                Box {
-                    TextButton(onClick = { backupMenu = true }, enabled = !backup.busy) { Text("⋮", fontSize = 22.sp) }
-                    DropdownMenu(expanded = backupMenu, onDismissRequest = { backupMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Export backup…") },
-                            onClick = { backupMenu = false; exportLauncher.launch(roomsViewModel.backupFileName()) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Import backup…") },
-                            onClick = { backupMenu = false; importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                        )
-                    }
-                }
-            },
-        )
-    }) { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.app_name)) },
+                actions = {
+                    IconButton(onClick = onSettings) { Icon(RlIcons.Settings, contentDescription = stringResource(R.string.settings)) }
+                },
+            )
+        },
+        floatingActionButton = {
+            if (!empty) ExtendedFloatingActionButton(
+                onClick = { creating = true },
+                icon = { Icon(RlIcons.Add, null) },
+                text = { Text(stringResource(R.string.home_add_room)) },
+            )
+        },
+        bottomBar = {
+            if (now != null) MiniPlayer(
+                title = now.title,
+                room = device.session?.label.orEmpty(),
+                onOpen = onOpenCurrent,
+                onStop = { deviceViewModel.stopOutput(); deviceViewModel.disconnect() },
+            )
+        },
+    ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val rooms = data?.rooms.orEmpty()
-            val now = playing
-            if (now != null && device.session != null) {
-                androidx.compose.material3.Surface(
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    androidx.compose.foundation.layout.Row(
-                        Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Playing: ${now.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(device.session?.label ?: "", style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                        }
-                        androidx.compose.material3.TextButton(onClick = onOpenCurrent) { Text("Open") }
-                        androidx.compose.material3.TextButton(onClick = { deviceViewModel.stopOutput(); deviceViewModel.disconnect() }) { Text("Stop") }
-                    }
-                }
-            }
-            if (backup.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(20.dp))
-                Text("Backup…", style = MaterialTheme.typography.bodyMedium)
-            }
             backup.message?.let { msg ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        msg,
-                        color = if (backup.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { roomsViewModel.clearBackupMessage() }) { Text("OK") }
-                }
-            }
-            if (data != null && rooms.isEmpty()) {
-                Text("Welcome", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Group your WLED strips into rooms. A room's strips are mapped and played together; " +
-                        "each strip can still be used on its own.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                StatusBanner(
+                    if (backup.isError) BannerKind.ERROR else BannerKind.INFO,
+                    title = msg,
+                    action = stringResource(R.string.action_ok),
+                    onAction = { roomsViewModel.clearBackupMessage() },
                 )
-                Button(onClick = { gate { onFinder(null) } }) { Text("Find WLED devices") }
+            }
+            device.error?.let { raw ->
+                val e = friendlyError(raw)
+                StatusBanner(
+                    BannerKind.ERROR,
+                    title = stringResource(e.title),
+                    text = e.text?.let { stringResource(it) },
+                    details = e.details,
+                    action = if (denied || !LocalNetworkPermission.isGranted(context)) stringResource(R.string.action_app_settings) else null,
+                    onAction = { LocalNetworkPermission.openAppSettings(context) },
+                )
+            }
+            if (denied && device.error == null) {
+                StatusBanner(
+                    BannerKind.WARNING,
+                    title = stringResource(R.string.err_permission),
+                    text = stringResource(R.string.err_permission_hint),
+                    action = stringResource(R.string.action_app_settings),
+                    onAction = { LocalNetworkPermission.openAppSettings(context) },
+                )
+            }
+            if (empty) {
+                Welcome(onSetup = { creating = true }, onFinder = { gate { onFinder(null) } })
             }
             rooms.forEachIndexed { i, r ->
                 RoomCard(
                     room = r,
-                    index = i,
-                    last = data?.currentRoomId == r.id,
+                    label = roomLabel(r, i),
+                    map = maps[r.id] ?: MapKind.NONE,
+                    playing = now?.takeIf { device.session?.roomId == r.id }?.title,
                     opening = device.loading && device.openingRoomId == r.id,
                     onOpen = { open(r) },
                     onSetup = { onRoomSetup(r.id) },
@@ -169,57 +169,28 @@ fun RoomsRoute(
                     onDelete = { deleting = r },
                 )
             }
-            device.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (denied || (device.error != null && !LocalNetworkPermission.isGranted(context))) {
-                Text(LocalNetworkPermission.DENIED, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { LocalNetworkPermission.openAppSettings(context) }) { Text("Open app settings") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { creating = true }) { Text("New room") }
-                if (rooms.isNotEmpty()) OutlinedButton(onClick = { gate { onFinder(null) } }) { Text("Find devices") }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Text("No strip at hand?", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Demo rooms simulate WLED strips inside the app, camera included.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                DemoRooms.all.forEach { r ->
-                    OutlinedButton(onClick = { open(r) }, enabled = !device.loading) {
-                        Text(
-                            when {
-                                r.id == DemoRooms.three.id -> "3D room"
-                                r.devices.size == 1 -> "Demo: 1 strip"
-                                else -> "Demo: ${r.devices.size} strips"
-                            },
-                        )
-                    }
+            if (!empty && data != null) {
+                TextButton(onClick = { gate { onFinder(null) } }) {
+                    Icon(RlIcons.Search, null, Modifier.size(18.dp))
+                    Text(stringResource(R.string.home_find_devices), Modifier.padding(start = 8.dp))
                 }
             }
-            Text(
-                "The 3D room (a tree, a helix and a shelf) comes with a ready-made 3D map: try 3D effects and painting on the model.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            DemoSection(
+                compact = !empty,
+                enabled = !device.loading,
+                loading = device.loading && device.openingRoomId in DemoRooms.all.map { it.id },
+                onOpen = open,
             )
-            if (device.loading && device.openingRoomId in DemoRooms.all.map { it.id }) CircularProgressIndicator(Modifier.size(24.dp))
-            Spacer(Modifier.size(24.dp))
-            Text(
-                "Version ${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Spacer(Modifier.height(if (empty) 16.dp else 88.dp)) // room for the FAB
         }
     }
 
     if (creating) {
         NameDialog(
-            title = "New room",
+            title = stringResource(R.string.home_new_room),
             initial = null,
-            hint = "e.g. Living room",
-            confirmLabel = "Create",
+            hint = stringResource(R.string.home_new_room_hint),
+            confirmLabel = stringResource(R.string.action_create),
             onDismiss = { creating = false },
             onConfirm = { name ->
                 creating = false
@@ -229,45 +200,116 @@ fun RoomsRoute(
     }
     renaming?.let { r ->
         NameDialog(
-            title = "Rename room",
+            title = stringResource(R.string.home_rename_room),
             initial = r.name,
-            hint = r.label(),
+            hint = roomLabel(r, rooms.indexOf(r)),
             onDismiss = { renaming = null },
             onConfirm = { name -> roomsViewModel.renameRoom(r.id, name); renaming = null },
         )
     }
-    backup.pending?.let { b ->
-        val names = b.rooms?.rooms.orEmpty().mapIndexed { i, r -> r.label(i) }
-        val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(b.manifest.createdAt))
-        ConfirmDialog(
-            title = "Import backup?",
-            text = "Backup of $date (version ${b.manifest.appVersion.ifBlank { "?" }}): " +
-                (if (names.isEmpty()) "no rooms" else "${names.size} room${if (names.size == 1) "" else "s"} (${names.joinToString(", ")})") +
-                ", ${b.mapCount} calibrated map${if (b.mapCount == 1) "" else "s"}.\n\n" +
-                "This replaces all rooms, maps, paintings, paths, presets, colours and settings in this app. " +
-                "The app restarts afterwards.",
-            confirmLabel = "Replace and restart",
-            onDismiss = { roomsViewModel.cancelImport() },
-            onConfirm = {
-                deviceViewModel.stopOutput()
-                deviceViewModel.disconnect()
-                roomsViewModel.importBackup { restartApp(context) }
-            },
-        )
-    }
     deleting?.let { r ->
         ConfirmDialog(
-            title = "Delete ${r.label()}?",
-            text = "The room, its list of devices, its map and its painting are deleted. The WLED devices themselves are not changed.",
-            confirmLabel = "Delete",
+            title = stringResource(R.string.home_delete_room, roomLabel(r, rooms.indexOf(r))),
+            text = stringResource(R.string.home_delete_room_text),
+            confirmLabel = stringResource(R.string.action_delete),
             onDismiss = { deleting = null },
             onConfirm = { roomsViewModel.deleteRoom(r.id); deleting = null },
         )
     }
 }
 
+/** First start: what the app does, one clear action; finding devices as a second way. */
+@Composable
+private fun Welcome(onSetup: () -> Unit, onFinder: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
+        Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineMedium)
+        Text(stringResource(R.string.welcome_text), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onSetup, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Icon(RlIcons.Add, null, Modifier.size(18.dp))
+            Text(stringResource(R.string.welcome_setup), Modifier.padding(start = 8.dp))
+        }
+        Text(
+            stringResource(R.string.welcome_needs),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+        TextButton(onClick = onFinder, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text(stringResource(R.string.welcome_find_first))
+        }
+    }
+}
+
+/** The demo rooms: a card with three buttons (on the first start) or a single row under the rooms. */
+@Composable
+private fun DemoSection(compact: Boolean, enabled: Boolean, loading: Boolean, onOpen: (Room) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(!compact) }
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(12.dp),
+            ) {
+                Icon(RlIcons.Labs, null, tint = Amber, modifier = Modifier.size(28.dp))
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(stringResource(R.string.demo_title), style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.demo_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (loading) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(20.dp))
+                Icon(if (open) RlIcons.ExpandLess else RlIcons.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (open) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    DemoRooms.all.forEach { r ->
+                        FilledTonalButton(onClick = { onOpen(r) }, enabled = enabled, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                            if (r.id == DemoRooms.three.id) Icon(RlIcons.Cube, null, Modifier.size(16.dp).padding(end = 2.dp))
+                            Text(
+                                when {
+                                    r.id == DemoRooms.three.id -> stringResource(R.string.demo_3d)
+                                    else -> pluralStringResource(R.plurals.strips_count, r.devices.size, r.devices.size)
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    stringResource(R.string.demo_3d_text),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+    }
+}
+
+/** What plays, at the bottom of the start screen: open its room or stop it. */
+@Composable
+private fun MiniPlayer(title: String, room: String, onOpen: () -> Unit, onStop: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).clickable(onClick = onOpen),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)) {
+                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(40.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(RlIcons.Effects, null, tint = Amber) }
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(room, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = onOpen) { Icon(RlIcons.OpenInFull, contentDescription = stringResource(R.string.action_open)) }
+                IconButton(onClick = onStop) { Icon(RlIcons.Stop, contentDescription = stringResource(R.string.action_stop)) }
+            }
+        }
+    }
+}
+
 /** Starts the app anew in a fresh process (after an import, everything in memory is stale). */
-private fun restartApp(context: android.content.Context) {
+internal fun restartApp(context: android.content.Context) {
     val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
     context.startActivity(android.content.Intent.makeRestartActivityTask(intent.component))
     Runtime.getRuntime().exit(0)
@@ -276,8 +318,9 @@ private fun restartApp(context: android.content.Context) {
 @Composable
 private fun RoomCard(
     room: Room,
-    index: Int,
-    last: Boolean,
+    label: String,
+    map: MapKind,
+    playing: String?,
     opening: Boolean,
     onOpen: () -> Unit,
     onSetup: () -> Unit,
@@ -289,34 +332,42 @@ private fun RoomCard(
         Modifier.fillMaxWidth().clickable(onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
-        Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(room.label(index), style = MaterialTheme.typography.titleMedium, color = if (last) Amber else MaterialTheme.colorScheme.onSurface)
+        Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.size(56.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        when (map) { MapKind.SPACE -> RlIcons.Cube; MapKind.FLAT -> RlIcons.Room; MapKind.NONE -> RlIcons.Strip },
+                        null,
+                        tint = if (playing != null) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+            Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val n = room.devices.size
                 Text(
-                    when (n) {
-                        0 -> "No devices yet: tap to add"
-                        1 -> "1 strip" + if (room.ledCount > 0) " · ${room.ledCount} LEDs" else ""
-                        else -> "$n strips" + if (room.ledCount > 0) " · ${room.ledCount} LEDs" else ""
-                    },
+                    if (n == 0) stringResource(R.string.home_room_no_devices)
+                    else pluralStringResource(R.plurals.strips_count, n, n) + " · " + stringResource(
+                        when (map) { MapKind.SPACE -> R.string.home_map_3d; MapKind.FLAT -> R.string.home_map_2d; MapKind.NONE -> R.string.home_map_none },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (n > 0) Text(
-                    room.devices.joinToString(", ") { it.label },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (playing != null) Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.padding(top = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                        Icon(RlIcons.Play, null, Modifier.size(14.dp), tint = Amber)
+                        Text(playing, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+                    }
+                }
             }
             if (opening) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(24.dp)) // padding first: a square spinner turns around its centre
             Box {
-                TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 22.sp) }
+                IconButton(onClick = { menu = true }) { Icon(RlIcons.More, contentDescription = stringResource(R.string.action_more)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Strips") }, onClick = { menu = false; onSetup() })
-                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
-                    DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.setup_edit_strips)) }, leadingIcon = { Icon(RlIcons.Strip, null) }, onClick = { menu = false; onSetup() })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.action_rename)) }, leadingIcon = { Icon(RlIcons.Edit, null) }, onClick = { menu = false; onRename() })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, leadingIcon = { Icon(RlIcons.Delete, null) }, onClick = { menu = false; onDelete() })
                 }
             }
         }

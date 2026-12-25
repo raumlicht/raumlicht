@@ -30,6 +30,7 @@ import de.soerface.raumlicht.ui.test.TestRoute
 object Routes {
     /** Start: the rooms. */
     const val ROOMS = "rooms"
+    const val SETTINGS = "settings"
     /** A room's devices (`room/{id}`). */
     const val ROOM = "room/{roomId}"
     /** The WLED finder, adding to a room (`finder?room={id}`, without: a new room). */
@@ -104,7 +105,11 @@ fun RaumlichtNavHost() {
                 onRoomSetup = { navController.navigate(Routes.room(it)) },
                 onFinder = { navController.navigate(Routes.finder(it)) },
                 onOpenCurrent = { navController.navigate(Routes.DEVICE) { popUpTo(Routes.ROOMS) } },
+                onSettings = { navController.navigate(Routes.SETTINGS) },
             )
+        }
+        composable(Routes.SETTINGS) {
+            de.soerface.raumlicht.ui.rooms.SettingsRoute(roomsViewModel, deviceViewModel, onBack = { navController.popBackStack() })
         }
         composable(Routes.ROOM) { entry ->
             val id = entry.arguments?.getString("roomId") ?: return@composable

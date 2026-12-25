@@ -33,6 +33,12 @@ class LedMapRepository(context: Context) {
     }
     private fun file3D(key: String) = File(dir, fileName(key) + ".3d.json")
 
+    /** Whether a 2D map is saved under [key] (without reading it). */
+    suspend fun has(key: String): Boolean = withContext(Dispatchers.IO) { file(key).exists() }
+
+    /** Whether a 3D map is saved under [key]. */
+    suspend fun has3D(key: String): Boolean = withContext(Dispatchers.IO) { file3D(key).exists() }
+
     suspend fun load(key: String): LedMap? = withContext(Dispatchers.IO) {
         val f = file(key)
         if (!f.exists()) return@withContext null

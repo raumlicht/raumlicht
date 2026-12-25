@@ -193,3 +193,10 @@ fun RoomViewBar(
         }
     }
 }
+
+/** The room's name, or "Room 2" / "Demo room" in the app's language. */
+@Composable
+fun roomLabel(room: de.soerface.raumlicht.rooms.Room, index: Int = 0): String =
+    room.name?.takeIf { it.isNotBlank() }
+        ?: if (room.demo) androidx.compose.ui.res.stringResource(de.soerface.raumlicht.R.string.room_demo)
+        else androidx.compose.ui.res.stringResource(de.soerface.raumlicht.R.string.room_n, index + 1)

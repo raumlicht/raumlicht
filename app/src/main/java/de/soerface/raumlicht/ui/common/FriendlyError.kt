@@ -1,0 +1,26 @@
+package de.soerface.raumlicht.ui.common
+
+import androidx.annotation.StringRes
+import de.soerface.raumlicht.R
+
+/**
+ * A raw error message (exception text) turned into a title and a hint someone without a network
+ * background understands; the raw text stays available as [details].
+ */
+data class FriendlyError(@param:StringRes val title: Int, @param:StringRes val text: Int?, val details: String)
+
+private val UNREACHABLE = listOf(
+    "cannot reach", "failed to connect", "timeout", "timed out", "unable to resolve", "no route",
+    "econnrefused", "ehostunreach", "enetunreach", "connection refused", "network is unreachable",
+    "connection reset", "unexpected end of stream",
+)
+
+fun friendlyError(raw: String): FriendlyError {
+    val low = raw.lowercase()
+    return when {
+        UNREACHABLE.any { it in low } -> FriendlyError(R.string.err_unreachable, R.string.err_unreachable_hint, raw)
+        "permission" in low || "eperm" in low -> FriendlyError(R.string.err_permission, R.string.err_permission_hint, raw)
+        "not a wled" in low || "json" in low || "serial" in low -> FriendlyError(R.string.err_not_wled, R.string.err_not_wled_hint, raw)
+        else -> FriendlyError(R.string.err_generic, null, raw)
+    }
+}

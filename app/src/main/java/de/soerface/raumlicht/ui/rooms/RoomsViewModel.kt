@@ -57,6 +57,9 @@ data class FinderState(
 )
 
 /** Backup export/import on the rooms screen. */
+/** What kind of map a room has, for its card on the start screen. */
+enum class MapKind { NONE, FLAT, SPACE }
+
 data class BackupUiState(
     val busy: Boolean = false,
     /** A backup that was read and waits for the user's confirmation to import it. */
@@ -98,6 +101,24 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     private var scanJob: Job? = null
 
     fun room(id: String?): Room? = store.room(id)
+
+    private val mapRepo = de.soerface.raumlicht.data.LedMapRepository(application)
+    private val _maps = MutableStateFlow<Map<String, MapKind>>(emptyMap())
+    /** The kind of map of each saved room, by room id (refreshed by [refreshMaps]). */
+    val maps: StateFlow<Map<String, MapKind>> = _maps.asStateFlow()
+
+    fun refreshMaps() {
+        viewModelScope.launch {
+            val rooms = store.rooms.value?.rooms.orEmpty()
+            _maps.value = rooms.associate { r ->
+                r.id to when {
+                    mapRepo.has3D(r.storageKey) -> MapKind.SPACE
+                    mapRepo.has(r.storageKey) -> MapKind.FLAT
+                    else -> MapKind.NONE
+                }
+            }
+        }
+    }
 
     private val backups = BackupManager(application)
     private val _backup = MutableStateFlow(BackupUiState())
