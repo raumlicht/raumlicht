@@ -405,8 +405,9 @@ resets).
   the single-colour effects and of path points. **Brightness** scales what is sent (the slider is
   squared, so low levels are usable).
 - **Fill all**, **Clear all**, **Recalibrate**. The overflow menu runs the test patterns (the map
-  shows their live colours; "Stop" returns to the painting), hands the strip back to WLED,
-  switches power, and opens the device & test screen.
+  shows their live colours; "Stop" returns to the painting), hands the strip back to WLED (the
+  map then shows the LEDs unlit, as WLED's own effect is on them, until you paint or start an
+  effect again; the painting is kept), switches power, and opens the device & test screen.
 - Every change is streamed over DDP (at most ~60 fps, with keep-alive). The painted state and the
   screen's settings are saved per room (`paint/<room key>.json`; one strip on its own:
   `paint/<room key>~<device>.json`) and sent again on the next connect (if anything is lit).

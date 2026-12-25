@@ -322,8 +322,14 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var paintSession: PaintSession? = null
     /** Effects on the map of the connected device; null without a map. */
     private var effectPlayer: EffectPlayer? = null
-    /** What the map shows: the painted state or the effect. */
+    /** What the map shows: the painted state or the effect (nothing after a hand-back). */
     private val displaySource = MutableStateFlow<StateFlow<IntArray>?>(null)
+    /**
+     * The strips were handed back to WLED ("Hand back to WLED", Stop in the notification): they
+     * show WLED's own effect, so the map no longer shows our colours until something of ours
+     * streams again (painting, an effect, a preset).
+     */
+    private var handedBack = false
 
     private val _effects = MutableStateFlow(EffectsUiState())
     val effects: StateFlow<EffectsUiState> = _effects.asStateFlow()
@@ -655,6 +661,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         pollJob?.cancel()
         pollJob = null
         flushSave()
+        handedBack = false
         setupPainting(null, null, null)
         patternJob?.cancel()
         patternJob = null
@@ -749,7 +756,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val session = paintSession
-        if (session != null && session.painter.painted().any { it != 0 }) session.start() else output?.release()
+        if (session != null && session.painter.painted().any { it != 0 }) {
+            streamingAgain()
+            session.start()
+        } else output?.release()
     }
 
     /** Key of the room's map files, null without a session or in the single-strip view (its map is the room's). */
@@ -929,7 +939,24 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun updateDisplaySource() {
-        displaySource.value = if (_effects.value.mode == MapMode.EFFECTS) effectPlayer?.display else paintSession?.display
+        displaySource.value = when {
+            handedBack -> null
+            _effects.value.mode == MapMode.EFFECTS -> effectPlayer?.display
+            else -> paintSession?.display
+        }
+    }
+
+    /** The strips went back to WLED: the map shows them unlit (our colours are not on them). */
+    private fun handBack() {
+        handedBack = true
+        updateDisplaySource()
+    }
+
+    /** Something of ours streams again after a hand-back: the map shows it. */
+    private fun streamingAgain() {
+        if (!handedBack) return
+        handedBack = false
+        updateDisplaySource()
     }
 
     private fun stopPattern() {
@@ -982,6 +1009,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             updateDisplaySource()
         }
         action(session.painter)
+        streamingAgain()
         session.start()
         scheduleSave()
     }
@@ -1101,9 +1129,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             stopPlaylist()
             effectPlayer?.stop()
             stopPattern()
-            updateDisplaySource()
             val session = paintSession
-            if (session != null && session.painter.painted().any { it != 0 }) session.start() else output?.release()
+            if (session != null && session.painter.painted().any { it != 0 }) {
+                handedBack = false
+                session.start()
+            } else output?.release()
+            updateDisplaySource()
         }
         scheduleSave()
     }
@@ -1112,6 +1143,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val player = effectPlayer ?: return
         stopPattern()
         paintSession?.stop()
+        handedBack = false
         updateDisplaySource()
         player.start()
     }
@@ -1523,6 +1555,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (player.playing) player.crossfadeTo(effect, params, fade) else {
             player.crossfadeTo(effect, params, 0.0)
         }
+        handedBack = false
         updateDisplaySource()
         player.start()
         scheduleSave()
@@ -1832,10 +1865,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         patternJob = null
         if (_effects.value.mode == MapMode.EFFECTS) {
             _effects.update { it.copy(mode = MapMode.PAINT) }
-            updateDisplaySource()
             scheduleSave()
         }
         _state.update { it.copy(pattern = null) }
+        handBack()
         output?.release()
         syncPlayback()
         if (!uiOpen) disconnect()
@@ -1925,12 +1958,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         patternJob?.cancel()
         _state.update { it.copy(pattern = pattern) }
         if (pattern == null) {
-            // handed back to WLED: nothing of ours runs, so the map shows the painting again
+            // handed back to WLED: nothing of ours runs, so the map no longer shows our colours
             if (_effects.value.mode == MapMode.EFFECTS) {
                 _effects.update { it.copy(mode = MapMode.PAINT) }
-                updateDisplaySource()
                 scheduleSave()
             }
+            handBack()
             out.release()
             return
         }
