@@ -1,5 +1,7 @@
 package de.soerface.raumlicht.ui.map
 
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -82,7 +84,7 @@ internal fun parseHex(text: String): Int? {
  * the default colours and the recently picked ones. [onPick] with the colour on "Use".
  */
 @Composable
-fun ColorPickerDialog(initial: Int, recent: List<Int>, onDismiss: () -> Unit, onPick: (Int) -> Unit, title: String = "Colour") {
+fun ColorPickerDialog(initial: Int, recent: List<Int>, onDismiss: () -> Unit, onPick: (Int) -> Unit, title: String? = null) {
     val hsv0 = remember(initial) { rgbToHsv(initial) }
     var h by remember { mutableFloatStateOf(hsv0[0]) }
     var s by remember { mutableFloatStateOf(hsv0[1]) }
@@ -98,7 +100,7 @@ fun ColorPickerDialog(initial: Int, recent: List<Int>, onDismiss: () -> Unit, on
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(title ?: stringResource(R.string.color)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -113,19 +115,19 @@ fun ColorPickerDialog(initial: Int, recent: List<Int>, onDismiss: () -> Unit, on
                         modifier = Modifier.weight(1f),
                     )
                 }
-                GradientSlider("Hue", h, 0f..360f, (0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) }, ledColor(TestPatterns.hsv(h, 1f, 1f))) { h = it; text = hex(TestPatterns.hsv(h, s, v)) }
-                GradientSlider("Saturation", s, 0f..1f, listOf(ledColor(TestPatterns.hsv(h, 0f, v)), ledColor(TestPatterns.hsv(h, 1f, v))), ledColor(color)) { s = it; text = hex(TestPatterns.hsv(h, s, v)) }
-                GradientSlider("Brightness", v, 0.05f..1f, listOf(Color.Black, ledColor(TestPatterns.hsv(h, s, 1f))), ledColor(color)) { v = it; text = hex(TestPatterns.hsv(h, s, v)) }
+                GradientSlider(stringResource(R.string.color_hue), h, 0f..360f, (0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) }, ledColor(TestPatterns.hsv(h, 1f, 1f))) { h = it; text = hex(TestPatterns.hsv(h, s, v)) }
+                GradientSlider(stringResource(R.string.color_saturation), s, 0f..1f, listOf(ledColor(TestPatterns.hsv(h, 0f, v)), ledColor(TestPatterns.hsv(h, 1f, v))), ledColor(color)) { s = it; text = hex(TestPatterns.hsv(h, s, v)) }
+                GradientSlider(stringResource(R.string.brightness), v, 0.05f..1f, listOf(Color.Black, ledColor(TestPatterns.hsv(h, s, 1f))), ledColor(color)) { v = it; text = hex(TestPatterns.hsv(h, s, v)) }
                 SwatchStrip(LedColors.colors + recent.filter { it !in LedColors.colors }, selected = color, onPick = ::set)
                 Text(
-                    "For the strip, pale colours are less vivid than on screen; the strongest colours have one channel at 0.",
+                    stringResource(R.string.color_strip_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onPick(color) }) { Text("Use") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onPick(color) }) { Text(stringResource(R.string.action_use)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
@@ -221,21 +223,21 @@ fun ColorChoice(
         val builtIn = m in LedColors.colors
         AlertDialog(
             onDismissRequest = { menuFor = null },
-            title = { Text(if (builtIn) "Default colour" else "Your colour") },
+            title = { Text(stringResource(if (builtIn) R.string.color_default else R.string.color_yours)) },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.size(36.dp).background(ledColor(m), CircleShape))
                     Text(
-                        if (builtIn) "${hex(m)} · the default colours cannot be changed; make a copy to edit." else hex(m),
+                        if (builtIn) hex(m) + " · " + stringResource(R.string.color_default_help) else hex(m),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             },
-            confirmButton = { TextButton(onClick = { menuFor = null; editFor = m }) { Text(if (builtIn) "Duplicate & edit" else "Edit") } },
+            confirmButton = { TextButton(onClick = { menuFor = null; editFor = m }) { Text(stringResource(if (builtIn) R.string.color_duplicate_edit else R.string.action_edit)) } },
             dismissButton = {
                 Row {
-                    if (!builtIn) TextButton(onClick = { menuFor = null; actions.deleteRecent(m) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                    TextButton(onClick = { menuFor = null }) { Text("Cancel") }
+                    if (!builtIn) TextButton(onClick = { menuFor = null; actions.deleteRecent(m) }) { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { menuFor = null }) { Text(stringResource(R.string.action_cancel)) }
                 }
             },
         )
@@ -246,7 +248,7 @@ fun ColorChoice(
         ColorPickerDialog(
             initial = ed,
             recent = recent,
-            title = if (builtIn) "New colour" else "Edit colour",
+            title = stringResource(if (builtIn) R.string.color_new else R.string.color_edit),
             onDismiss = { editFor = null },
             onPick = { c ->
                 editFor = null
@@ -287,10 +289,10 @@ fun PaletteEditorDialog(
     val preview = CustomPalette(initial.id, name, stops)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isNew) "New palette" else "Edit palette") },
+        title = { Text(stringResource(if (isNew) R.string.palette_new else R.string.palette_edit)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(stringResource(R.string.name)) }, modifier = Modifier.fillMaxWidth())
                 Box(
                     Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(8.dp))
                         .background(Brush.horizontalGradient((0..32).map { ledColor(preview.sample(it / 32f)) })),
@@ -312,16 +314,16 @@ fun PaletteEditorDialog(
                         }
                     }
                     if (stops.size < CustomPalette.MAX_STOPS) {
-                        TextButton(onClick = { stops = stops + (colors.recent.firstOrNull { it !in stops } ?: LedColors.colors.first { it !in stops }) }) { Text("+ Colour") }
+                        TextButton(onClick = { stops = stops + (colors.recent.firstOrNull { it !in stops } ?: LedColors.colors.first { it !in stops }) }) { Text(stringResource(R.string.palette_add_color)) }
                     }
                 }
                 Text(
-                    "Tap a colour to change it. The colours are spread evenly and blended smoothly (OKLab); after the last one the palette blends back into the first.",
+                    stringResource(R.string.palette_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (!isNew) {
-                    TextButton(onClick = { actions.deletePalette(initial.id); onDismiss() }) { Text("Delete this palette", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { actions.deletePalette(initial.id); onDismiss() }) { Text(stringResource(R.string.palette_delete), color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
@@ -330,16 +332,16 @@ fun PaletteEditorDialog(
                 val p = CustomPalette(initial.id, name.trim().ifEmpty { initial.name }, stops)
                 actions.savePalette(p)
                 onSaved(p)
-            }) { Text("Save") }
+            }) { Text(stringResource(R.string.action_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
     if (editing >= 0) {
         val i = editing
         ColorPickerDialog(
             initial = stops.getOrElse(i) { LedColors.DEFAULT },
             recent = colors.recent,
-            title = "Colour ${i + 1}",
+            title = stringResource(R.string.color_n, i + 1),
             onDismiss = { editing = -1 },
             onPick = { c ->
                 stops = stops.mapIndexed { k, x -> if (k == i) c else x }

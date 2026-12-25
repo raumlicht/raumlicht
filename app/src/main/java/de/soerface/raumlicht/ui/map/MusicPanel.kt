@@ -1,5 +1,8 @@
 package de.soerface.raumlicht.ui.map
 
+import de.soerface.raumlicht.ui.common.labelRes
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import de.soerface.raumlicht.ui.common.describeText
 import androidx.core.content.ContextCompat
 import de.soerface.raumlicht.effects.BeatMode
 import de.soerface.raumlicht.effects.EffectKind
@@ -101,7 +105,7 @@ fun MusicSection(
         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("♪ React to music", style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.music_react), style = MaterialTheme.typography.titleSmall)
                     MusicStatus(music)
                 }
                 Switch(checked = music.on, onCheckedChange = { if (it) turnOn() else actions.setOn(false) })
@@ -109,41 +113,39 @@ fun MusicSection(
             music.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (denied && !music.on) {
                 Text(
-                    "Without the microphone permission the app cannot hear the music. Allow it in the system settings (Apps › Raumlicht › Permissions).",
+                    stringResource(R.string.music_denied),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
             if (music.demoRoom) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Listen to", style = MaterialTheme.typography.bodySmall)
-                    FilterChip(selected = music.demoBeat, onClick = { actions.demoBeat(true) }, label = { Text("Demo beat 124 BPM") })
-                    FilterChip(selected = !music.demoBeat, onClick = { useMic() }, label = { Text("Microphone") })
+                    Text(stringResource(R.string.music_listen_to), style = MaterialTheme.typography.bodySmall)
+                    FilterChip(selected = music.demoBeat, onClick = { actions.demoBeat(true) }, label = { Text(stringResource(R.string.music_demo_beat)) })
+                    FilterChip(selected = !music.demoBeat, onClick = { useMic() }, label = { Text(stringResource(R.string.music_microphone)) })
                 }
             }
             if (!music.on) return@Column
             Reactions(kind, params, onParams)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Advanced: beat sync" + if (music.latencyMs > 0) " · ${music.latencyMs} ms" else "",
+                    stringResource(R.string.music_advanced) + if (music.latencyMs > 0) " · ${music.latencyMs} ms" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { settingsOpen = !settingsOpen }) { Text(if (settingsOpen) "Hide" else "Show") }
+                TextButton(onClick = { settingsOpen = !settingsOpen }) { Text(stringResource(if (settingsOpen) R.string.action_hide else R.string.action_show)) }
             }
             if (settingsOpen) {
                 Text(
-                    "The first beats fire the moment they are heard. Once the tempo is found (BPM shown), the beats come from a steady beat clock " +
-                        "that keeps going through noise, missed kicks and breaks; Latency makes them come that much earlier " +
-                        "(for a slow Wi-Fi or strip). 0 is right for most setups.",
+                    stringResource(R.string.music_sync_help),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                LabeledSlider("Latency", music.latencyMs.toFloat(), { actions.latency((it / 5).roundToInt() * 5) }, 0f..300f, "${music.latencyMs} ms")
+                LabeledSlider(stringResource(R.string.music_latency), music.latencyMs.toFloat(), { actions.latency((it / 5).roundToInt() * 5) }, 0f..300f, "${music.latencyMs} ms")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Beat test: the LEDs flash white on every beat.",
+                        stringResource(R.string.music_beat_test),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -156,16 +158,14 @@ fun MusicSection(
     if (explain) {
         AlertDialog(
             onDismissRequest = { explain = false },
-            title = { Text("Listen to the music?") },
+            title = { Text(stringResource(R.string.music_permission_title)) },
             text = {
                 Text(
-                    "To light up on the beat, the app listens through the microphone and works out the beat, the tempo and how loud bass and highs are. " +
-                        "Nothing is recorded, stored or sent. The microphone is on only while an effect plays with \"React to music\" on (a red dot shows it), " +
-                        "also in the background and with the screen off while the effect keeps playing (the notification shows it).",
+                    stringResource(R.string.music_permission_text),
                 )
             },
-            confirmButton = { TextButton(onClick = { explain = false; launcher.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Continue") } },
-            dismissButton = { TextButton(onClick = { explain = false }) { Text("Not now") } },
+            confirmButton = { TextButton(onClick = { explain = false; launcher.launch(Manifest.permission.RECORD_AUDIO) }) { Text(stringResource(R.string.action_continue)) } },
+            dismissButton = { TextButton(onClick = { explain = false }) { Text(stringResource(R.string.action_not_now)) } },
         )
     }
 }
@@ -175,7 +175,7 @@ fun MusicSection(
 private fun MusicStatus(music: MusicUiState) {
     if (!music.on) {
         Text(
-            if (music.demoBeat) "Effects follow a synthetic demo beat." else "Effects follow the beat, the bass and the highs, heard through the microphone.",
+            stringResource(if (music.demoBeat) R.string.music_off_demo else R.string.music_off_mic),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -184,13 +184,13 @@ private fun MusicStatus(music: MusicUiState) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (music.micActive) Box(Modifier.size(8.dp).background(Color(0xFFE53935), CircleShape))
         val what = when {
-            !music.listening -> "starts with the effect"
-            music.silent -> "quiet: plays as set"
+            !music.listening -> stringResource(R.string.music_starts_with_effect)
+            music.silent -> stringResource(R.string.music_quiet)
             music.locked -> "${music.bpm.roundToInt()} BPM"
-            else -> "listening…"
+            else -> stringResource(R.string.music_listening)
         }
         Text(
-            (if (music.micActive) "Mic · " else if (music.listening) "Demo beat · " else "") + what,
+            (if (music.micActive) stringResource(R.string.music_mic) + " · " else if (music.listening) stringResource(R.string.music_demo_short) + " · " else "") + what,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (music.locked) FontWeight.SemiBold else FontWeight.Normal,
             color = if (music.locked) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -202,7 +202,7 @@ private fun MusicStatus(music: MusicUiState) {
                 repeat(5) { k -> Box(Modifier.size(5.dp).background(if (k < dots) Amber else MaterialTheme.colorScheme.surfaceVariant, CircleShape)) }
             }
             Text(
-                when { music.confidence >= 0.7f -> "sure"; music.confidence >= 0.4f -> "fairly sure"; else -> "unsure" },
+                stringResource(when { music.confidence >= 0.7f -> R.string.music_sure; music.confidence >= 0.4f -> R.string.music_fairly_sure; else -> R.string.music_unsure }),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -235,29 +235,29 @@ private fun Reactions(kind: EffectKind, params: EffectParams, onParams: ((Effect
                         p.copy(modulations = next, reactionsSet = true)
                     }
                 },
-                label = { Text(r.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                label = { Text(stringResource(r.labelRes()), style = MaterialTheme.typography.labelMedium, maxLines = 1) },
             )
         }
     }
     mods.forEach { m ->
         val r = MusicReaction.of(m) ?: return@forEach
         if (r !in offered) return@forEach
-        StackedSlider(r.label, m.amount, { v ->
+        StackedSlider(stringResource(r.labelRes()), m.amount, { v ->
             onParams { p ->
                 val cur = Modulations.effective(p, kind)
                 p.copy(modulations = cur.map { if (r.matches(it)) it.copy(amount = v) else it }, reactionsSet = true)
             }
-        }, 0f..1f, r.describe(m.amount))
+        }, 0f..1f, r.describeText(m.amount))
     }
     if (kind == EffectKind.SPECTRUM) {
         Text(
-            "Spectrum shows the music itself; reactions add to it.",
+            stringResource(R.string.music_spectrum_help),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     if (params.reactionsSet) {
-        TextButton(onClick = { onParams { it.copy(modulations = emptyList(), reactionsSet = false) } }) { Text("Default reactions for ${kind.label}") }
+        TextButton(onClick = { onParams { it.copy(modulations = emptyList(), reactionsSet = false) } }) { Text(stringResource(R.string.music_default_reactions, stringResource(kind.labelRes()))) }
     }
 }
 

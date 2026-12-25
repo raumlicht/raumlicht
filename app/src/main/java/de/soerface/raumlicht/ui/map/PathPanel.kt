@@ -1,5 +1,7 @@
 package de.soerface.raumlicht.ui.map
 
+import de.soerface.raumlicht.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +67,7 @@ fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, on
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.weight(1f)) {
                 OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text((path?.name ?: "No path yet") + "  ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text((path?.name ?: stringResource(R.string.path_none)) + "  ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     state.saved.paths.forEach { p ->
@@ -74,26 +76,26 @@ fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, on
                             onClick = { menu = false; actions.select(p.id) },
                         )
                     }
-                    DropdownMenuItem(text = { Text("New path") }, onClick = { menu = false; actions.create() })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.path_new)) }, onClick = { menu = false; actions.create() })
                     if (path != null) {
-                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
-                        DropdownMenuItem(text = { Text("Delete this path") }, onClick = { menu = false; actions.delete() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.action_rename)) }, onClick = { menu = false; renaming = true })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.path_delete)) }, onClick = { menu = false; actions.delete() })
                     }
                 }
             }
-            FilterChip(selected = state.editing, onClick = { actions.setEditing(!state.editing) }, label = { Text("Edit path") })
-            FilterChip(selected = path?.closed == true, onClick = { actions.setClosed(path?.closed != true) }, label = { Text("Closed") })
+            FilterChip(selected = state.editing, onClick = { actions.setEditing(!state.editing) }, label = { Text(stringResource(R.string.path_edit)) })
+            FilterChip(selected = path?.closed == true, onClick = { actions.setClosed(path?.closed != true) }, label = { Text(stringResource(R.string.path_closed)) })
         }
         val n = path?.points?.size ?: 0
         val sel = state.selectedPoint.takeIf { it in 0 until n }
         when {
             state.editing && sel != null -> PointEditor(state, sel, actions, recent, colorActions, onCustomColor)
             state.editing -> Hint(
-                if (n < 2) "Tap LEDs on the map to add points, or empty space for a free point (3D: in space, at the depth of the selected point). The light runs from point 1 along a smooth curve through them."
-                else "Tap an LED or empty space to add a point · drag a point to move it · tap a point for its colour, speed and width · long press deletes it.",
+                if (n < 2) stringResource(R.string.path_help_start)
+                else stringResource(R.string.path_help_edit),
             )
-            n < 2 -> Hint("This path has ${if (n == 0) "no points" else "one point"} yet: tap \"Edit path\", then tap LEDs on the map.")
-            else -> Hint("$n points. A tap on the map runs it again from the start.")
+            n < 2 -> Hint(stringResource(if (n == 0) R.string.path_no_points else R.string.path_one_point))
+            else -> Hint(stringResource(R.string.path_points, n))
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -103,17 +105,17 @@ fun PathPanel(state: PathUiState, params: EffectParams, actions: PathActions, on
                 FilterChip(selected = params.pathMode == m, onClick = { onParams { it.copy(pathMode = m) } }, label = { Text(m.label) })
             }
         }
-        LabeledSlider("Tail", params.tail, { v -> onParams { it.copy(tail = v) } }, 0f..1f, "%.0f cm".format(PathEffect.tailM(params.tail) * 100))
-        LabeledSlider("Width", params.width, { v -> onParams { it.copy(width = v) } }, 0f..1f, "%.2g×".format(PathEffect.widthScale(params.width)))
+        LabeledSlider(stringResource(R.string.fx_size_tail), params.tail, { v -> onParams { it.copy(tail = v) } }, 0f..1f, "%.0f cm".format(PathEffect.tailM(params.tail) * 100))
+        LabeledSlider(stringResource(R.string.fx_size_width), params.width, { v -> onParams { it.copy(width = v) } }, 0f..1f, "%.2g×".format(PathEffect.widthScale(params.width)))
     }
     if (renaming && path != null) {
         var name by remember(path.id) { mutableStateOf(path.name) }
         AlertDialog(
             onDismissRequest = { renaming = false },
-            title = { Text("Rename path") },
+            title = { Text(stringResource(R.string.path_rename)) },
             text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
             confirmButton = { TextButton(onClick = { actions.rename(name); renaming = false }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { renaming = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -129,16 +131,16 @@ private fun PointEditor(state: PathUiState, index: Int, actions: PathActions, re
     val p = state.current?.points?.getOrNull(index) ?: return
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Point ${index + 1} of ${state.current?.points?.size}" + when {
+            stringResource(R.string.path_point_of, index + 1, state.current?.points?.size ?: 0) + when {
                 p.snapped -> ""
-                p.free3D -> " (in space)"
-                else -> " (on the 2D map)"
+                p.free3D -> " " + stringResource(R.string.path_point_space)
+                else -> " " + stringResource(R.string.path_point_flat)
             },
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = { actions.selectPoint(-1) }) { Text("Done") }
-        TextButton(onClick = { actions.deletePoint(index) }) { Text("Delete point") }
+        TextButton(onClick = { actions.selectPoint(-1) }) { Text(stringResource(R.string.action_done)) }
+        TextButton(onClick = { actions.deletePoint(index) }) { Text(stringResource(R.string.path_delete_point)) }
     }
     ColorChoice(
         selected = p.color,
@@ -148,14 +150,14 @@ private fun PointEditor(state: PathUiState, index: Int, actions: PathActions, re
         actions = colorActions,
     )
     LabeledSlider(
-        "Speed m/s",
+        stringResource(R.string.path_speed),
         p.speed,
         { actions.pointSpeed(it) },
         LightPaths.MIN_SPEED..LightPaths.MAX_SPEED,
         "%.2f".format(p.speed),
     )
     LabeledSlider(
-        "Width here",
+        stringResource(R.string.path_width_here),
         p.width,
         { actions.pointWidth(it) },
         LightPaths.MIN_WIDTH..LightPaths.MAX_WIDTH,
@@ -163,10 +165,10 @@ private fun PointEditor(state: PathUiState, index: Int, actions: PathActions, re
     )
     if (p.free3D) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Distance", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { actions.nudgeDepth(-0.1f) }) { Text("Farther") }
-            OutlinedButton(onClick = { actions.nudgeDepth(0.1f) }) { Text("Nearer") }
+            Text(stringResource(R.string.path_distance), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { actions.nudgeDepth(-0.1f) }) { Text(stringResource(R.string.path_farther)) }
+            OutlinedButton(onClick = { actions.nudgeDepth(0.1f) }) { Text(stringResource(R.string.path_nearer)) }
         }
-        Hint("Drag the point to move it across the view; turn the model and drag again to change its depth, or use Farther / Nearer (10 cm, as seen in the 3D view).")
+        Hint(stringResource(R.string.path_depth_help))
     }
 }

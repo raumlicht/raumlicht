@@ -157,3 +157,29 @@ fun MusicReaction.helpRes(): Int = when (this) {
     MusicReaction.SPARKLE -> R.string.react_sparkle_help
     MusicReaction.PALETTE -> R.string.react_palette_help
 }
+
+/** What a reaction's [amount] means, for its slider ("every 2 beats", "70 %"). */
+@androidx.compose.runtime.Composable
+fun de.soerface.raumlicht.effects.MusicReaction.describeText(amount: Float): String {
+    val m = de.soerface.raumlicht.effects.Modulations
+    return when (this) {
+        de.soerface.raumlicht.effects.MusicReaction.BEAT -> when (m.beatDivision(amount)) {
+            1 -> androidx.compose.ui.res.stringResource(R.string.rate_every_beat)
+            2 -> androidx.compose.ui.res.stringResource(R.string.rate_every_2_beats)
+            else -> androidx.compose.ui.res.stringResource(R.string.rate_every_bar)
+        }
+        de.soerface.raumlicht.effects.MusicReaction.TEMPO -> when (m.tempoBeats(amount)) {
+            4.0 -> androidx.compose.ui.res.stringResource(R.string.rate_round_per_bar)
+            2.0 -> androidx.compose.ui.res.stringResource(R.string.rate_per_2_beats)
+            1.0 -> androidx.compose.ui.res.stringResource(R.string.rate_per_beat)
+            0.5 -> androidx.compose.ui.res.stringResource(R.string.rate_2_per_beat)
+            else -> androidx.compose.ui.res.stringResource(R.string.rate_4_per_beat)
+        }
+        de.soerface.raumlicht.effects.MusicReaction.PALETTE -> when (m.paletteBars(amount)) {
+            1 -> androidx.compose.ui.res.stringResource(R.string.rate_every_bar)
+            2 -> androidx.compose.ui.res.stringResource(R.string.rate_every_2_bars)
+            else -> androidx.compose.ui.res.stringResource(R.string.rate_every_4_bars)
+        }
+        else -> describe(amount)
+    }
+}
