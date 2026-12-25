@@ -147,7 +147,7 @@ class PlaybackService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openApp())
         if (playlist) {
-            b.addAction(0, if (s?.held == true) "Resume" else "Hold", action(ACTION_HOLD, 3))
+            b.addAction(0, if (s.held) "Resume" else "Hold", action(ACTION_HOLD, 3))
             b.addAction(0, "Next", action(ACTION_NEXT, 1))
         }
         b.addAction(0, "Stop", action(ACTION_STOP, 2))

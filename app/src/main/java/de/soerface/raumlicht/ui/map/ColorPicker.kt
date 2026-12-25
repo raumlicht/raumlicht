@@ -200,7 +200,7 @@ fun ColorChoice(
         Swatch(selected = custom, onClick = { picker = true }, size = 36) {
             Box(
                 Modifier.fillMaxSize().background(
-                    if (custom) Brush.linearGradient(listOf(ledColor(selected!!), ledColor(selected))) else Brush.sweepGradient((0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) }),
+                    if (custom) Brush.linearGradient(listOf(ledColor(selected), ledColor(selected))) else Brush.sweepGradient((0..6).map { ledColor(TestPatterns.hsv(it * 60f, 1f, 1f)) }),
                     CircleShape,
                 ),
                 contentAlignment = Alignment.Center,

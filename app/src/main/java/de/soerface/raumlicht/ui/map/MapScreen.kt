@@ -448,7 +448,7 @@ fun MapScreen(
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (show3D) {
                     InteractiveMap3D(
-                        geometry = geometry3D!!,
+                        geometry = geometry3D,
                         space = space,
                         colors = colors,
                         tool = paint.tool,
@@ -458,7 +458,7 @@ fun MapScreen(
                         strokeSize = paint.sizeOf(paint.tool),
                         sizePreview = sizePreview && (paint.tool == PaintTool.BRUSH || paint.tool == PaintTool.LIGHT),
                         brightness = paint.brightness,
-                        input = input3D!!,
+                        input = input3D,
                         effects = effects.takeIf { effectsMode },
                         onSetFront = onSetFront,
                         pathOverlay = pathOverlay,

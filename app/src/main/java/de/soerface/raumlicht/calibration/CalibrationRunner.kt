@@ -220,7 +220,7 @@ class CalibrationRunner(
                     shownAt = pre.second
                 } else {
                     shownAt = clock()
-                    if (firstFailure != null && shownAt > firstFailure!! + motionConfig.maxRetakeMillis * 1_000_000) {
+                    if (firstFailure != null && shownAt > firstFailure + motionConfig.maxRetakeMillis * 1_000_000) {
                         // steady again in between, but every attempt was blurred: give up
                         return shakingAbort(k)
                     }
@@ -231,7 +231,7 @@ class CalibrationRunner(
                 if (wait > 0) delay(wait)
                 var frame = frameAfter(earliest)
                 // a frame exposed before the pattern was shown cannot show it
-                while (frame.exposureNanos != null && frame.exposureNanos!! < shownAt) frame = frameAfter(frame.timestampNanos + 1)
+                while (frame.exposureNanos != null && frame.exposureNanos < shownAt) frame = frameAfter(frame.timestampNanos + 1)
                 repeat(config.skipFrames) { frame = frameAfter(frame.timestampNanos + 1) }
                 val gotFrame = clock()
                 // Wait for the first frame that shows the change (the network, WLED and the
@@ -278,7 +278,7 @@ class CalibrationRunner(
                         val linkDown = link?.following() == false
                         val detail = "The strip did not respond for %.0f s (%s).".format(
                             pausedMs / 1000.0,
-                            if (linkDown) link!!.describe() else "the camera saw no pattern change",
+                            if (linkDown) link.describe() else "the camera saw no pattern change",
                         )
                         return abort(CaptureAbort.STRIP_NOT_RESPONDING, k, detail, if (linkDown || link == null) STRIP_NOT_RESPONDING else STRIP_NOT_SEEN)
                     }
@@ -340,7 +340,7 @@ class CalibrationRunner(
                     // on the LED pixels (before all-on/all-off are known: those that changed from
                     // the previous pattern to the last frame, which by now shows every device).
                     val last = frame.image
-                    val prev = previous!!
+                    val prev = previous
                     val mask = ledMask ?: if (step == PatternStep.AllOff) LedMask.of(prev, last) else LedMask.of(last, prev)
                     if (mask != null) {
                         val sh = if (mask === ledMask) lastShift ?: Shift.ZERO else Shift.ZERO
@@ -362,7 +362,7 @@ class CalibrationRunner(
                 }
                 val gyroShaky = (gyroSpeed ?: 0f) > motionConfig.retakeSpeed
                 val imageCounts = image?.counts(gyroSpeed != null) == true
-                val imageShaky = imageCounts && image!!.speed > motionConfig.retakeSpeed
+                val imageShaky = imageCounts && image.speed > motionConfig.retakeSpeed
                 if (image != null && !imageCounts && image.speed > motionConfig.retakeSpeed) timings.imageIgnored++
                 val reportedSpeed = image?.takeIf { it.counts(false) }?.speed
 
@@ -680,7 +680,7 @@ class CalibrationRunner(
         val m = motion?.takeIf { it.available }
         val reliable = shift != null && shift.score >= config.minRegistrationScore && (m == null || textured(image))
         if (reliable) {
-            timings.noteDrift(shift!!.magnitude, limit)
+            timings.noteDrift(shift.magnitude, limit)
             if (shift.magnitude > limit) {
                 return "The phone drifted %.0f px (%.1f %% of the image) from where it started (limit %.0f px, %.0f %%).".format(
                     shift.magnitude, 100f * shift.magnitude / side, limit, 100f * motionConfig.maxDriftFraction,

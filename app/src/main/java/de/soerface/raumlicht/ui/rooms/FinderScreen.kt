@@ -146,7 +146,7 @@ fun FinderRoute(
                             DeviceRow(status, highlight = blinking || device.blinking == saved?.second?.id) {
                                 TextButton(
                                     onClick = {
-                                        if (inSession) deviceViewModel.blink(saved!!.second.id)
+                                        if (inSession) deviceViewModel.blink(saved.second.id)
                                         else roomsViewModel.blink(f.host, f.info.leds.count, f.info.leds.rgbw)
                                     },
                                     enabled = !blinking && blinkingHost == null,

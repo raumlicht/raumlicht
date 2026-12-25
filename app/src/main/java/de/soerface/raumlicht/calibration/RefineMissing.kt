@@ -322,7 +322,7 @@ class RefineMissing(
                     val ms = (shownAt + wait - clock()) / 1_000_000
                     if (ms > 0) delay(ms)
                     f = frameAfter(shownAt + wait)
-                    while (f.exposureNanos != null && f.exposureNanos!! < shownAt + settle) f = frameAfter(f.timestampNanos + 1)
+                    while (f.exposureNanos != null && f.exposureNanos < shownAt + settle) f = frameAfter(f.timestampNanos + 1)
                 }
                 var next = frameAfter(f.timestampNanos + 1)
                 if (differs(f.image, next.image, scene)) {

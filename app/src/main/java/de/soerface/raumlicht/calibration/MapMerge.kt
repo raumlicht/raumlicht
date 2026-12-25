@@ -85,7 +85,7 @@ object MapMerge {
             return fail(MOVED)
         }
         // refit on all inliers (and once more with the inliers of the refit)
-        var t = fit(model, bestInliers.map { src[it] }, bestInliers.map { dst[it] }) ?: best!!
+        var t = fit(model, bestInliers.map { src[it] }, bestInliers.map { dst[it] }) ?: best
         bestInliers = src.indices.filter { k -> dist(t.apply(src[k]), dst[k]) <= threshold }
         t = fit(model, bestInliers.map { src[it] }, bestInliers.map { dst[it] }) ?: t
         if (bestInliers.size < max(MIN_ANCHORS_SIMILARITY, (MIN_INLIER_FRACTION * anchors.size).toInt())) return fail(MOVED)
