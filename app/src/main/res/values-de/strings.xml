@@ -321,7 +321,7 @@
     <string name="roomsetup_back_to_room">Zurück zum Raum</string>
     <string name="roomsetup_open">Raum öffnen</string>
     <string name="roomsetup_add_device">Streifen hinzufügen</string>
-    <string name="roomsetup_find">WLED-Geräte in diesem WLAN suchen</string>
+    <string name="roomsetup_find">WLED-Geräte im Netzwerk suchen</string>
     <string name="roomsetup_host">Hostname oder IP</string>
     <string name="roomsetup_add_anyway">Trotzdem hinzufügen</string>
     <string name="roomsetup_demo">Ein Demoraum: seine Streifen werden in der App simuliert.</string>
@@ -333,12 +333,14 @@
     <string name="finder_adding_to">Hinzufügen zu: %s</string>
     <string name="finder_new_room">neuer Raum</string>
     <string name="finder_scan_again">Erneut suchen</string>
-    <string name="finder_this_network">diesem Netzwerk</string>
-    <string name="finder_searching">Suche in %1$s (mDNS und %2$d Adressen)…</string>
-    <string name="finder_none">Kein WLED in %s gefunden. Ist das Handy im selben WLAN?</string>
+    <plurals name="finder_searching">
+        <item quantity="one">Suche per mDNS und in %d Adresse…</item>
+        <item quantity="other">Suche per mDNS und in %d Adressen…</item>
+    </plurals>
+    <string name="finder_none">Kein WLED gefunden. Ist das Handy im selben Netzwerk wie die Streifen?</string>
     <plurals name="finder_found">
-        <item quantity="one">%1$d WLED-Gerät in %2$s gefunden.</item>
-        <item quantity="other">%1$d WLED-Geräte in %2$s gefunden.</item>
+        <item quantity="one">%d WLED-Gerät gefunden.</item>
+        <item quantity="other">%d WLED-Geräte gefunden.</item>
     </plurals>
     <string name="finder_in_room">In %s</string>
     <string name="finder_via">über %s</string>
@@ -347,7 +349,29 @@
     <string name="finder_via_address">Adresse</string>
     <string name="finder_which_help">Nicht sicher, welcher Streifen wo ist? Tippe auf Blinken und schau auf die Streifen, oder lass die Kamera sie unterscheiden.</string>
     <string name="finder_enter_address">Oder eine Adresse eingeben</string>
-    <string name="finder_no_wifi">Nicht mit einem WLAN verbunden: Suche nur per mDNS.</string>
+    <string name="finder_no_wifi">Nicht mit einem WLAN, Ethernet oder Hotspot verbunden: Suche nur per mDNS.</string>
+    <string name="finder_net">%1$s %2$s</string>
+    <string name="finder_net_count">%1$d/%2$d</string>
+    <string name="finder_net_count_partial">%1$d/%2$d (von %3$d)</string>
+    <string name="finder_kind_wifi">WLAN</string>
+    <string name="finder_kind_ethernet">Ethernet</string>
+    <string name="finder_kind_vpn">VPN</string>
+    <string name="finder_kind_hotspot">Hotspot</string>
+    <string name="finder_kind_tethering">Tethering</string>
+    <string name="finder_kind_custom">Bereich</string>
+    <string name="finder_more_open">Andere Netze oder Bereiche durchsuchen</string>
+    <string name="finder_more_title">Weiter suchen</string>
+    <string name="finder_more_help">Große Netze werden nur nahe der eigenen Adresse durchsucht. Durchsuche den Rest oder einen eigenen Bereich (mobile Daten werden nie durchsucht).</string>
+    <plurals name="finder_more_network">
+        <item quantity="one">%1$s: %2$d weitere Adresse</item>
+        <item quantity="other">%1$s: %2$d weitere Adressen</item>
+    </plurals>
+    <string name="finder_range">Adressbereich</string>
+    <string name="finder_range_hint">z. B. 192.168.2.0/24 oder 10.0.0.20-80</string>
+    <string name="finder_range_invalid">Gib einen Bereich ein, z. B. 192.168.2.0/24, 10.0.0.20-10.0.0.80 oder 10.0.0.20-80.</string>
+    <string name="finder_range_too_large">Das sind %1$d Adressen; höchstens %2$d auf einmal.</string>
+    <string name="finder_range_no_network">Nur über mobile Daten erreichbar, die werden nie durchsucht. Verbinde dich zuerst mit einem WLAN.</string>
+    <string name="finder_range_search">Suchen</string>
     <string name="identify_title">Welcher Streifen ist wo?</string>
     <string name="identify_nothing">Keine Streifen zum Suchen.</string>
     <string name="identify_hold_still">Stillhalten…</string>

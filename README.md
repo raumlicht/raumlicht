@@ -80,24 +80,46 @@ room per device and identity by MAC, are pure functions in `RoomsEditor`, unit-t
 
 ## WLED finder
 
-"Find devices" (start screen, or "Find WLED devices on this Wi-Fi" in a room) scans the current
-Wi-Fi and lists every WLED it finds; only those you **Add** are saved (to the room the finder was
-opened from, or a new one). Each entry has **Blink** to see which strip it is, and shows the room
-it is already in. Sources, all at once:
+"Find devices" (start screen, or "Find WLED devices on the network" in a room) searches every
+network the phone is on and lists every WLED it finds; only those you **Add** are saved (to the
+room the finder was opened from, or a new one). Each entry has **Blink** to see which strip it
+is, and shows the room it is already in. Sources, all at once:
 
 - **mDNS**: WLED announces `_wled._tcp`; Android's `NsdManager` browses for 8 s and resolves each
-  service (one at a time).
-- **Sweep**: `GET /json/info` on every address of the phone's own /24 (or its subnet, if
-  smaller), nearest addresses first, 48 at a time, 0.7 s connect and 1.5 s overall per address;
-  a device counts if `brand` is "WLED". About 2-8 s for 253 addresses.
+  service (one at a time). On Android 14+ it also browses on each Wi-Fi, Ethernet and VPN
+  network separately; before that only on the default network.
+- **Sweep**: `GET /json/info` on the addresses of **every network** (`discovery/ScanPlan`):
+  Wi-Fi, Ethernet (also USB), VPN (its own subnet and its routes up to a /16, not a default
+  route), and the phone's **own hotspot / USB or Bluetooth tethering**, which ConnectivityManager
+  does not list (found with `java.net.NetworkInterface`: `ap*`, `swlan*`, `wlan*`, `rndis*`,
+  `ncm*`, `bt-pan` …). **Mobile data is never swept**: cellular networks and interfaces
+  (`rmnet*`, `ccmni*`, clat's `v4-*` …) are left out, and a VPN only counts while a Wi-Fi or
+  Ethernet network is connected. Each network is swept with its real prefix, nearest addresses
+  first; automatically at most 1022 addresses per network (a /22; larger networks around the
+  own address). Each network's sweep is bound to it (`Network.socketFactory`; the default
+  routing if Android does not allow it, e.g. a VPN without bypass). The networks share 48
+  probes at a time, one address of each in turn; 0.7 s connect and 1.5 s overall per address;
+  a device counts if `brand` is "WLED". About 2-8 s for 253 addresses, ~20 s for 1022. The
+  screen shows each network with its progress.
+- **Search further** (after a search; open at once if nothing was found): the rest of a
+  network that was swept only in part (up to 4094 addresses, a /20), and a **range of one's
+  own**: `192.168.2.0/24`, `10.0.0.20-10.0.0.80` or `10.0.0.20-80`, at most 4096 addresses
+  (`RangeInput`). Found devices stay, addresses already asked are not asked again. A range
+  inside one of the networks goes through it; elsewhere through the default network if that is
+  Wi-Fi / Ethernet, else bound to the Wi-Fi, and not at all if only mobile data could reach it
+  (`ScanPlan.routeFor`; node-list addresses likewise, `ScanPlan.mayProbe`).
 - **Node lists**: `/json/nodes` of every WLED found (other WLEDs it knows by UDP sync) are
-  probed too, so devices outside the /24 can show up.
+  probed too (through the same network), so devices outside the swept ranges can show up.
 
 Devices are identified by their **MAC** (`/json/info` `mac`): the same device under two
 addresses is one entry, and a saved device that got a new IP by DHCP gets its stored address
 updated after a scan. An address can still be typed in by hand. On Android 17+ the local
 network permission is asked first. Logic in `discovery/WledFinder` (unit-tested with a fake
-network), Android parts (NSD, own address) in `discovery/AndroidDiscovery`.
+network) and `discovery/ScanPlan` (which networks and addresses, in which order; unit-tested),
+Android parts (NSD, the networks and interfaces, binding) in `discovery/AndroidDiscovery`. A
+device found on a network other than the default one is then reached (blink, stream) through
+the normal routing, which covers hotspot, tethering, VPN routes and Wi-Fi, but not every special
+case (e.g. a Wi-Fi without internet while mobile data is the default network).
 
 ## Calibration
 
@@ -914,7 +936,7 @@ app/src/main/java/de/soerface/raumlicht/
   wled/                        WLED JSON API client, LedFrame/LedOutput, DDP encoder + DdpOutput
   wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts, demo room scene)
   rooms/                       rooms and devices, room-global LED addressing, room maps (pure Kotlin)
-  discovery/                   WLED finder: sweep, mDNS, node lists, MAC de-duplication
+  discovery/                   WLED finder: networks to sweep, sweep, mDNS, node lists, MAC de-duplication
   calibration/                 camera calibration: patterns, registration, decoder, LedMap;
                                DeviceIdentifier (which device is where), MapMerge (one strip again),
                                RefineMissing (experimental second look for missed LEDs)

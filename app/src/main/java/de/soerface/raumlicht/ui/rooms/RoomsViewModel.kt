@@ -2,6 +2,7 @@ package de.soerface.raumlicht.ui.rooms
 
 import de.soerface.raumlicht.R
 import android.app.Application
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.soerface.raumlicht.data.Backup
@@ -14,7 +15,12 @@ import de.soerface.raumlicht.discovery.FoundVia
 import de.soerface.raumlicht.discovery.HttpWledProbe
 import de.soerface.raumlicht.discovery.LocalNetworkInfo
 import de.soerface.raumlicht.discovery.MdnsBrowser
-import de.soerface.raumlicht.discovery.Subnet
+import de.soerface.raumlicht.discovery.Ipv4
+import de.soerface.raumlicht.discovery.NetKind
+import de.soerface.raumlicht.discovery.RangeInput
+import de.soerface.raumlicht.discovery.ScanPlan
+import de.soerface.raumlicht.discovery.ScanTarget
+import de.soerface.raumlicht.discovery.SweepPart
 import de.soerface.raumlicht.discovery.WledFinder
 import de.soerface.raumlicht.rooms.Room
 import de.soerface.raumlicht.rooms.RoomDevice
@@ -36,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -43,19 +50,36 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.UUID
 
+/** One sweep of the finder: a network (or part of it, or a typed-in range) and its progress. */
+data class NetworkProgress(
+    val id: String,
+    val kind: NetKind,
+    /** "192.168.1.0/24", or the typed-in range. */
+    val range: String,
+    val total: Int,
+    val probed: Int = 0,
+    /** The network's size if only part of it is swept (the nearest addresses), else null. */
+    val of: Long? = null,
+)
+
+/** A network only part of which was swept: "search further" can add [count] more addresses. */
+data class MoreOption(val id: String, val kind: NetKind, val range: String, val count: Int)
+
 /** The finder's state. */
 data class FinderState(
     val scanning: Boolean = false,
-    /** Addresses swept (own /24), for the progress. */
-    val total: Int = 0,
-    val probed: Int = 0,
-    /** "192.168.1.0/24", or null without Wi-Fi. */
-    val network: String? = null,
+    /** The sweeps of this search, per network, in order. */
+    val networks: List<NetworkProgress> = emptyList(),
     val found: List<FoundDevice> = emptyList(),
     val error: String? = null,
     /** mDNS found something (it works on this network). */
     val mdnsHits: Int = 0,
-)
+    /** What "search further" offers once the search is done. */
+    val more: List<MoreOption> = emptyList(),
+) {
+    val total: Int get() = networks.sumOf { it.total }
+    val probed: Int get() = networks.sumOf { it.probed }
+}
 
 /** Backup export/import on the rooms screen. */
 /** What kind of map a room has, for its card on the start screen. */
@@ -101,6 +125,13 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     private val _finder = MutableStateFlow(FinderState())
     val finderState: StateFlow<FinderState> = _finder.asStateFlow()
     private var scanJob: Job? = null
+    /** The networks of the last [scan]. */
+    private var targets: List<ScanTarget> = emptyList()
+    /** Networks [scanMore] has extended (not offered again). */
+    private val moreDone = HashSet<String>()
+    private var customCount = 0
+    /** The default network of the last [scan] is Wi-Fi / Ethernet (not mobile data). */
+    private var defaultLocal = false
 
     fun room(id: String?): Room? = store.room(id)
 
@@ -315,49 +346,128 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- finder ----
 
-    /** Scans the current Wi-Fi: mDNS and a sweep of the own /24, both at once. */
+    /**
+     * Searches every network the phone is on (Wi-Fi, Ethernet, VPN, own hotspot / tethering;
+     * never mobile data, see [ScanPlan.targets]): mDNS and a sweep of each, all at once. A
+     * network larger than a /22 is swept only around the own address; [scanMore] adds more.
+     */
     fun scan() {
         scanJob?.cancel()
         finder.reset()
-        val own = LocalNetworkInfo.ownAddress(getApplication())
-        val hosts = own?.let { Subnet.hosts(it.ip, it.prefixLength) }.orEmpty()
+        moreDone.clear()
+        val snapshot = LocalNetworkInfo.snapshot(getApplication())
+        targets = ScanPlan.targets(snapshot.networks, snapshot.interfaces)
+        defaultLocal = ScanPlan.defaultIsLocal(snapshot.networks, snapshot.default)
+        val t = targets
+        val local = defaultLocal
+        finder.nodeFilter = { ScanPlan.mayProbe(it, t, local) }
+        val hosts = ScanPlan.withoutDuplicates(targets.map { it.autoHosts() })
+        val sweeps = targets.zip(hosts).filter { it.second.isNotEmpty() }.map { (t, h) ->
+            Sweep(NetworkProgress(t.id, t.kind, t.cidr.toString(), h.size, of = if (t.partial) t.hostCount() else null), h, t.handle)
+        }
         _finder.value = FinderState(
             scanning = true,
-            total = hosts.size,
-            network = own?.let { o -> Subnet.toInt(o.ip)?.let { "${Subnet.toIp(it and (-1 shl 8))}/24" } },
-            error = if (own == null) app.getString(R.string.finder_no_wifi) else null,
+            networks = sweeps.map { it.progress },
+            error = if (targets.isEmpty()) app.getString(R.string.finder_no_wifi) else null,
         )
+        run(sweeps, mdnsOn = targets.mapNotNull { it.handle }.toSet())
+    }
+
+    /** Sweeps the rest of the network [id] of the last [scan] (up to [ScanPlan.MORE_LIMIT] addresses). */
+    fun scanMore(id: String) {
+        val t = targets.firstOrNull { it.id == id } ?: return
+        moreDone += id
+        val hosts = t.moreHosts()
+        start(Sweep(NetworkProgress("more ${t.id}", t.kind, t.cidr.toString(), hosts.size, of = t.hostCount()), hosts, t.handle))
+    }
+
+    /** Sweeps the range typed in [text]; returns why not if it cannot be read or is too large. */
+    fun scanRange(text: String): RangeInput.Result {
+        val r = RangeInput.parse(text)
+        if (r is RangeInput.Ok) {
+            val handle = when (val route = ScanPlan.routeFor(r.first, targets, defaultLocal)) {
+                ScanPlan.Route.Default -> null
+                is ScanPlan.Route.Bound -> route.handle
+                // only mobile data: never
+                ScanPlan.Route.None -> return RangeInput.NoNetwork
+            }
+            start(Sweep(NetworkProgress("range ${customCount++} $r", NetKind.CUSTOM, r.toString(), r.size.toInt()), r.hosts(), handle))
+        }
+        return r
+    }
+
+    /** Adds [sweep] to the current search (found devices stay; addresses already asked are not asked again). */
+    private fun start(sweep: Sweep) {
+        scanJob?.cancel()
+        _finder.update { st -> st.copy(scanning = true, more = emptyList(), networks = st.networks + sweep.progress) }
+        run(listOf(sweep), mdnsOn = null)
+    }
+
+    private class Sweep(val progress: NetworkProgress, val hosts: List<Long>, val handle: Long?)
+
+    /** Runs [sweeps] (and mDNS, on the default network and the networks [mdnsOn], if not null). */
+    private fun run(sweeps: List<Sweep>, mdnsOn: Set<Long>?) {
         scanJob = viewModelScope.launch {
             val collect = launch {
                 finder.found.collect { list -> _finder.update { it.copy(found = list) } }
             }
             val progress = launch {
-                finder.probed.collect { n -> _finder.update { it.copy(probed = n) } }
+                finder.progress.collect { m ->
+                    _finder.update { st -> st.copy(networks = st.networks.map { n -> m[n.id]?.let { n.copy(probed = it) } ?: n }) }
+                }
             }
-            val mdns = launch {
-                withTimeoutOrNull(MDNS_MILLIS) {
-                    MdnsBrowser(getApplication()).hosts().collect { h ->
-                        _finder.update { it.copy(mdnsHits = it.mdnsHits + 1) }
-                        launch { finder.offer(h, FoundVia.MDNS) }
+            val mdns = mdnsOn?.let { handles ->
+                launch {
+                    val browsers = listOf(MdnsBrowser(getApplication())) +
+                        if (Build.VERSION.SDK_INT >= 34) LocalNetworkInfo.networks(getApplication(), handles).map { MdnsBrowser(getApplication(), it) } else emptyList()
+                    withTimeoutOrNull(MDNS_MILLIS) {
+                        browsers.map { b ->
+                            launch {
+                                b.hosts().collect { h ->
+                                    _finder.update { it.copy(mdnsHits = it.mdnsHits + 1) }
+                                    launch { finder.offer(h, FoundVia.MDNS) }
+                                }
+                            }
+                        }.joinAll()
                     }
                 }
             }
-            withContext(Dispatchers.IO) { finder.sweep(hosts) }
-            // give mDNS a moment longer if the sweep was quick
-            withTimeoutOrNull(1_500) { mdns.join() }
-            mdns.cancel()
+            withContext(Dispatchers.IO) {
+                val base = HttpWledProbe()
+                val parts = sweeps.map { sw ->
+                    SweepPart(sw.progress.id, sw.hosts.map(Ipv4::format), LocalNetworkInfo.probeFor(getApplication(), sw.handle, base))
+                }
+                finder.sweepParts(parts)
+            }
+            if (mdns != null) {
+                // give mDNS a moment longer if the sweep was quick
+                withTimeoutOrNull(1_500) { mdns.join() }
+                mdns.cancel()
+            }
             // saved devices whose address changed (DHCP): update by MAC
             val byMac = finder.found.value.mapNotNull { d -> d.mac?.let { it to d.host } }.filter { WledFinder.isIpv4(it.second) }.toMap()
             if (byMac.isNotEmpty()) store.update { RoomsEditor.applyDiscovered(it, byMac) }
-            _finder.update { it.copy(scanning = false, found = finder.found.value) }
             collect.cancel()
             progress.cancel()
+            _finder.update { st ->
+                st.copy(
+                    scanning = false,
+                    found = finder.found.value,
+                    networks = st.networks.map { n -> finder.progress.value[n.id]?.let { n.copy(probed = it) } ?: n },
+                    more = moreOptions(),
+                )
+            }
         }
+    }
+
+    /** Networks of the last [scan] that were swept only in part and not extended yet. */
+    private fun moreOptions(): List<MoreOption> = targets.filter { it.partial && it.id !in moreDone }.map { t ->
+        MoreOption(t.id, t.kind, t.cidr.toString(), (minOf(t.hostCount(), ScanPlan.MORE_LIMIT.toLong()) - ScanPlan.AUTO_LIMIT).toInt())
     }
 
     fun stopScan() {
         scanJob?.cancel()
-        _finder.update { it.copy(scanning = false) }
+        _finder.update { it.copy(scanning = false, more = moreOptions()) }
     }
 
     /** The saved device that is [found] (same MAC, or same host if it has none), with its room. */

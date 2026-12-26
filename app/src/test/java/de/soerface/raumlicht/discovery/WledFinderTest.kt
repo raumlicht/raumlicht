@@ -53,7 +53,8 @@ class WledFinderTest {
             ),
         )
         val finder = WledFinder(net, concurrency = 32, probeTimeoutMillis = 800)
-        val hosts = Subnet.hosts("192.168.1.57", 24)
+        val hosts = ScanPlan.targets(listOf(SeenNetwork(NetKind.WIFI, false, listOf("wlan0"), listOf("192.168.1.57" to 24))), emptyList())
+            .single().autoHosts().map(Ipv4::format)
         assertEquals(253, hosts.size)
         finder.sweep(hosts)
         assertEquals(listOf("Shelf", "Window"), finder.found.value.map { it.info.name }.sorted())
@@ -92,6 +93,52 @@ class WledFinderTest {
     }
 
     @Test
+    fun severalNetworksEachThroughItsOwnProbeWithProgressPerNetwork() = runTest {
+        val wifi = FakeNet(mapOf("192.168.1.20" to wled("a8032a000001", "Shelf")))
+        val hotspot = FakeNet(
+            mapOf("10.42.0.5" to wled("a8032a000002", "Desk")),
+            nodes = mapOf("10.42.0.5" to listOf("10.42.0.6")),
+        )
+        val fallback = FakeNet(emptyMap())
+        val order = ArrayList<String>()
+        fun logged(p: WledProbe) = object : WledProbe by p {
+            override suspend fun info(host: String): WledInfo? {
+                synchronized(order) { order += host }
+                return p.info(host)
+            }
+        }
+        val finder = WledFinder(fallback, concurrency = 4, probeTimeoutMillis = 500)
+        finder.offer("192.168.1.21", FoundVia.MDNS) // asked already: counted, not asked again
+        finder.sweepParts(
+            listOf(
+                SweepPart("wifi", (20..29).map { "192.168.1.$it" }, logged(wifi)),
+                SweepPart("hotspot", listOf("10.42.0.5", "10.42.0.4"), logged(hotspot)),
+            ),
+        )
+        assertEquals(listOf("Shelf", "Desk"), finder.found.value.map { it.info.name }.sortedDescending())
+        assertEquals(mapOf("wifi" to 10, "hotspot" to 2), finder.progress.value)
+        // each network's hosts (and the node list of a device found there) went through its own probe
+        assertTrue(wifi.asked.all { it.startsWith("192.168.1.") })
+        assertFalse("192.168.1.21" in wifi.asked)
+        assertEquals(setOf("10.42.0.5", "10.42.0.4", "10.42.0.6"), hotspot.asked.toSet())
+        assertEquals(listOf("192.168.1.21"), fallback.asked)
+        // interleaved: the hotspot did not wait for the Wi-Fi's ten addresses
+        assertEquals(listOf("192.168.1.20", "10.42.0.5", "10.42.0.4", "192.168.1.22"), order.take(4))
+    }
+
+    @Test
+    fun nodeFilterKeepsNodesOut() = runTest {
+        val net = FakeNet(
+            devices = mapOf("10.42.0.5" to wled("a8032a000001"), "192.168.2.9" to wled("a8032a000009", "Garden")),
+            nodes = mapOf("10.42.0.5" to listOf("192.168.2.9")),
+        )
+        val finder = WledFinder(net, probeTimeoutMillis = 500)
+        finder.nodeFilter = { it.startsWith("10.42.0.") }
+        finder.sweep(listOf("10.42.0.5"))
+        assertEquals(listOf("10.42.0.5"), net.asked)
+    }
+
+    @Test
     fun aProbeThatThrowsCountsAsNoAnswer() = runTest {
         val net = object : WledProbe {
             override suspend fun info(host: String): WledInfo? = throw IllegalStateException("boom")
@@ -108,23 +155,6 @@ class WledFinderTest {
         assertTrue(WledFinder.isWled(WledInfo(vid = 2101010, leds = WledInfo.Leds(count = 10)))) // very old, no brand
         assertFalse(WledFinder.isWled(WledInfo(brand = "Tasmota", vid = 1, leds = WledInfo.Leds(count = 1))))
         assertFalse(WledFinder.isWled(WledInfo()))
-    }
-
-    @Test
-    fun subnetHosts() {
-        val h = Subnet.hosts("10.0.5.200", 24)
-        assertEquals(253, h.size)
-        assertEquals("10.0.5.199", h[0]) // nearest first
-        assertFalse("10.0.5.200" in h)
-        assertFalse("10.0.5.0" in h)
-        assertFalse("10.0.5.255" in h)
-        // a larger network is limited to the own /24
-        assertEquals(253, Subnet.hosts("10.0.5.200", 16).size)
-        assertTrue(Subnet.hosts("10.0.5.200", 16).all { it.startsWith("10.0.5.") })
-        // a smaller one is used as it is
-        assertEquals(listOf("192.168.1.3", "192.168.1.5"), Subnet.hosts("192.168.1.4", 29).take(2))
-        assertEquals(5, Subnet.hosts("192.168.1.4", 29).size)
-        assertTrue(Subnet.hosts("fe80::1", 64).isEmpty())
     }
 
     @Test

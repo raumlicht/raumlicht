@@ -2,6 +2,7 @@ package de.soerface.raumlicht.discovery
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -19,12 +20,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.Socket
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 /** [WledProbe] over HTTP with short timeouts (most addresses of a sweep do not answer at all). */
 class HttpWledProbe(
-    private val http: OkHttpClient = WledClient.defaultHttpClient.newBuilder()
+    val http: OkHttpClient = WledClient.defaultHttpClient.newBuilder()
         .connectTimeout(700, TimeUnit.MILLISECONDS)
         .readTimeout(1_200, TimeUnit.MILLISECONDS)
         .callTimeout(1_500, TimeUnit.MILLISECONDS)
@@ -44,32 +47,89 @@ class HttpWledProbe(
     }
 }
 
-/** The phone's own IPv4 address on Wi-Fi (or Ethernet) and its prefix length, or null. */
-data class OwnAddress(val ip: String, val prefixLength: Int)
+/** What [LocalNetworkInfo.snapshot] saw: the input of [ScanPlan.targets]. */
+data class NetworkSnapshot(
+    val networks: List<SeenNetwork>,
+    val interfaces: List<SeenInterface>,
+    /** Handle of the default network, null if there is none. */
+    val default: Long? = null,
+)
 
 object LocalNetworkInfo {
-    fun ownAddress(context: Context): OwnAddress? {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
-        val networks = listOfNotNull(cm.activeNetwork) + cm.allNetworks.toList()
-        for (n in networks.distinct()) {
-            val caps = cm.getNetworkCapabilities(n) ?: continue
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue
-            val lp = cm.getLinkProperties(n) ?: continue
-            val a = lp.linkAddresses.firstOrNull { it.address is Inet4Address && !it.address.isLoopbackAddress } ?: continue
-            return OwnAddress(a.address.hostAddress ?: continue, a.prefixLength)
+    /** The phone's networks (ConnectivityManager) and IPv4 interfaces (NetworkInterface: hotspot, tethering). */
+    @Suppress("DEPRECATION") // allNetworks: there is no other way to list every network without a callback
+    fun snapshot(context: Context): NetworkSnapshot {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val networks = cm?.let { c ->
+            (listOfNotNull(c.activeNetwork) + runCatching { c.allNetworks.toList() }.getOrDefault(emptyList())).distinct().mapNotNull { n ->
+                val caps = c.getNetworkCapabilities(n) ?: return@mapNotNull null
+                val lp = c.getLinkProperties(n) ?: return@mapNotNull null
+                val kind = when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetKind.VPN
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetKind.WIFI
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) || caps.hasTransport(NetworkCapabilities.TRANSPORT_USB) -> NetKind.ETHERNET
+                    else -> null
+                }
+                // mobile data, and anything we do not know (satellite, …): never swept
+                val cellular = kind == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                // stacked links (clat's v4-rmnet0) are hidden API; ScanPlan knows them by name
+                val ifaces = listOfNotNull(lp.interfaceName)
+                SeenNetwork(
+                    kind = kind ?: NetKind.CUSTOM,
+                    cellular = cellular,
+                    interfaces = ifaces,
+                    addresses = lp.linkAddresses.filter { it.address is Inet4Address }.mapNotNull { a -> a.address.hostAddress?.let { it to a.prefixLength } },
+                    routes = lp.routes.filter { !it.isDefaultRoute && it.destination.address is Inet4Address }
+                        .mapNotNull { r -> r.destination.address.hostAddress?.let { it to r.destination.prefixLength } },
+                    handle = n.networkHandle,
+                )
+            }
+        }.orEmpty()
+        val interfaces = try {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }.map { i ->
+                SeenInterface(i.name, i.interfaceAddresses.filter { it.address is Inet4Address }.mapNotNull { a -> a.address.hostAddress?.let { it to a.networkPrefixLength.toInt() } })
+            }
+        } catch (e: Exception) {
+            emptyList()
         }
-        return null
+        return NetworkSnapshot(networks, interfaces, cm?.activeNetwork?.networkHandle)
+    }
+
+    /**
+     * A probe that reaches [handle]'s network directly (its socket factory), e.g. the Wi-Fi while a
+     * VPN is up. Falls back to the default routing ([fallback]) if the network is gone or Android
+     * does not let the app bind to it (a VPN that does not allow bypassing).
+     */
+    fun probeFor(context: Context, handle: Long?, fallback: HttpWledProbe): HttpWledProbe {
+        handle ?: return fallback
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return fallback
+        @Suppress("DEPRECATION")
+        val network = runCatching { cm.allNetworks.firstOrNull { it.networkHandle == handle } }.getOrNull() ?: return fallback
+        val canBind = try {
+            Socket().use { network.bindSocket(it) }
+            true
+        } catch (e: Exception) {
+            false
+        }
+        return if (canBind) HttpWledProbe(fallback.http.newBuilder().socketFactory(network.socketFactory).build()) else fallback
+    }
+
+    /** The Android networks to browse mDNS on separately (Android 14+), by handle. */
+    @Suppress("DEPRECATION")
+    fun networks(context: Context, handles: Collection<Long>): List<Network> {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return emptyList()
+        return runCatching { cm.allNetworks.filter { it.networkHandle in handles } }.getOrDefault(emptyList())
     }
 }
 
 /**
  * mDNS browsing for `_wled._tcp` with [NsdManager]: emits the address of every WLED service that
- * resolves, until the flow is cancelled. Resolving is done one at a time (older Android rejects
+ * resolves, until the flow is cancelled. On Android 14+ it browses on [network] (null: Android's
+ * default); before that always on the default network. Resolving is done one at a time (older Android rejects
  * concurrent resolves).
  */
-class MdnsBrowser(context: Context) {
+class MdnsBrowser(context: Context, private val network: Network? = null) {
     private val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
-    private val resolveMutex = Mutex()
 
     fun hosts(): Flow<String> = callbackFlow {
         val manager = nsd ?: run {
@@ -95,7 +155,11 @@ class MdnsBrowser(context: Context) {
             }
         }
         try {
-            manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            if (network != null && Build.VERSION.SDK_INT >= 34) {
+                manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, network, { it.run() }, listener)
+            } else {
+                manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            }
         } catch (e: Exception) {
             close()
             return@callbackFlow
@@ -127,5 +191,8 @@ class MdnsBrowser(context: Context) {
 
     companion object {
         const val SERVICE_TYPE = "_wled._tcp."
+
+        /** One resolve at a time over all browsers (older Android rejects concurrent resolves). */
+        private val resolveMutex = Mutex()
     }
 }

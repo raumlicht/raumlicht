@@ -322,7 +322,7 @@
     <string name="roomsetup_back_to_room">Back to the room</string>
     <string name="roomsetup_open">Open room</string>
     <string name="roomsetup_add_device">Add a strip</string>
-    <string name="roomsetup_find">Find WLED devices on this Wi-Fi</string>
+    <string name="roomsetup_find">Find WLED devices on the network</string>
     <string name="roomsetup_host">Host or IP</string>
     <string name="roomsetup_add_anyway">Add anyway</string>
     <string name="roomsetup_demo">A demo room: its strips are simulated in the app.</string>
@@ -334,12 +334,14 @@
     <string name="finder_adding_to">Adding to %s</string>
     <string name="finder_new_room">a new room</string>
     <string name="finder_scan_again">Search again</string>
-    <string name="finder_this_network">this network</string>
-    <string name="finder_searching">Searching %1$s (mDNS and %2$d addresses)…</string>
-    <string name="finder_none">No WLED found on %s. Is the phone on the same Wi-Fi?</string>
+    <plurals name="finder_searching">
+        <item quantity="one">Searching by mDNS and %d address…</item>
+        <item quantity="other">Searching by mDNS and %d addresses…</item>
+    </plurals>
+    <string name="finder_none">No WLED found. Is the phone on the same network as the strips?</string>
     <plurals name="finder_found">
-        <item quantity="one">Found %1$d WLED device on %2$s.</item>
-        <item quantity="other">Found %1$d WLED devices on %2$s.</item>
+        <item quantity="one">Found %d WLED device.</item>
+        <item quantity="other">Found %d WLED devices.</item>
     </plurals>
     <string name="finder_in_room">In %s</string>
     <string name="finder_via">via %s</string>
@@ -348,7 +350,29 @@
     <string name="finder_via_address">address</string>
     <string name="finder_which_help">Not sure which is which? Tap Blink and watch the strips, or let the camera tell them apart.</string>
     <string name="finder_enter_address">Or enter an address</string>
-    <string name="finder_no_wifi">Not connected to a Wi-Fi network: searching by mDNS only.</string>
+    <string name="finder_no_wifi">Not connected to a Wi-Fi, Ethernet or hotspot: searching by mDNS only.</string>
+    <string name="finder_net">%1$s %2$s</string>
+    <string name="finder_net_count">%1$d/%2$d</string>
+    <string name="finder_net_count_partial">%1$d/%2$d (of %3$d)</string>
+    <string name="finder_kind_wifi">Wi-Fi</string>
+    <string name="finder_kind_ethernet">Ethernet</string>
+    <string name="finder_kind_vpn">VPN</string>
+    <string name="finder_kind_hotspot">Hotspot</string>
+    <string name="finder_kind_tethering">Tethering</string>
+    <string name="finder_kind_custom">Range</string>
+    <string name="finder_more_open">Search other networks or ranges</string>
+    <string name="finder_more_title">Search further</string>
+    <string name="finder_more_help">Large networks are searched only near the phone\'s own address. Search the rest, or a range of your own (mobile data is never searched).</string>
+    <plurals name="finder_more_network">
+        <item quantity="one">%1$s: %2$d more address</item>
+        <item quantity="other">%1$s: %2$d more addresses</item>
+    </plurals>
+    <string name="finder_range">Address range</string>
+    <string name="finder_range_hint">e.g. 192.168.2.0/24 or 10.0.0.20-80</string>
+    <string name="finder_range_invalid">Enter a range such as 192.168.2.0/24, 10.0.0.20-10.0.0.80 or 10.0.0.20-80.</string>
+    <string name="finder_range_too_large">That is %1$d addresses; at most %2$d at a time.</string>
+    <string name="finder_range_no_network">Only reachable over mobile data, which is never searched. Connect to a Wi-Fi first.</string>
+    <string name="finder_range_search">Search</string>
     <string name="identify_title">Which strip is where?</string>
     <string name="identify_nothing">No strips to look for.</string>
     <string name="identify_hold_still">Hold still…</string>

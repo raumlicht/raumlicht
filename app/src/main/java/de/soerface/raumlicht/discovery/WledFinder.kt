@@ -29,6 +29,9 @@ data class FoundDevice(
     val key: String get() = mac ?: "host:$host"
 }
 
+/** Hosts of one network to sweep, counted under [id], probed through [probe] (null: the finder's). */
+class SweepPart(val id: String, val hosts: List<String>, val probe: WledProbe? = null)
+
 /** The calls the finder makes to a host; [de.soerface.raumlicht.wled.WledClient] on the phone, fakes in tests. */
 interface WledProbe {
     /** `/json/info` of [host], or null if it does not answer (in time) or is no WLED. */
@@ -39,8 +42,9 @@ interface WledProbe {
 }
 
 /**
- * Finds WLED devices on the current network. Candidates come from mDNS ([offer] with
- * [FoundVia.MDNS]), a sweep over the own subnet ([sweep]) and the node lists of found devices;
+ * Finds WLED devices on the phone's networks. Candidates come from mDNS ([offer] with
+ * [FoundVia.MDNS]), sweeps over address ranges ([sweepParts], planned by [ScanPlan]) and the
+ * node lists of found devices;
  * every candidate is checked with `/json/info` (brand "WLED"). Results are de-duplicated by MAC:
  * the same device seen under two addresses (mDNS name and IP, or an IP that changed) is one entry.
  *
@@ -53,6 +57,9 @@ class WledFinder(
     private val probeTimeoutMillis: Long = 1_500,
     private val askNodes: Boolean = true,
 ) {
+    /** Hosts from node lists that may be probed (e.g. not out over mobile data); set per search. */
+    @Volatile var nodeFilter: (String) -> Boolean = { true }
+
     private val _found = MutableStateFlow<List<FoundDevice>>(emptyList())
     /** Devices found so far, in the order they were found. */
     val found: StateFlow<List<FoundDevice>> = _found.asStateFlow()
@@ -77,17 +84,36 @@ class WledFinder(
         }
         _found.value = emptyList()
         _probed.value = 0
+        _progress.value = emptyMap()
     }
 
+    private val _progress = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** Addresses done per [SweepPart.id] (probed, or skipped because another source asked first). */
+    val progress: StateFlow<Map<String, Int>> = _progress.asStateFlow()
+
     /** Probes all [hosts] (bounded concurrency) and returns when done. */
-    suspend fun sweep(hosts: List<String>) = coroutineScope {
-        for (h in hosts) launch { check(h, FoundVia.SWEEP) }
+    suspend fun sweep(hosts: List<String>) = sweepParts(listOf(SweepPart("", hosts)))
+
+    /**
+     * Probes the hosts of all [parts] at once, taking one of each part in turn (the concurrency
+     * is shared, so no network waits for another to finish). Each part probes (and asks node
+     * lists) through its own [SweepPart.probe], e.g. bound to its network.
+     */
+    suspend fun sweepParts(parts: List<SweepPart>) = coroutineScope {
+        val jobs = ScanPlan.interleave(parts.map { p -> p.hosts.map { p to it } })
+        for ((p, h) in jobs) launch {
+            try {
+                check(h, FoundVia.SWEEP, p.probe ?: probe)
+            } finally {
+                _progress.update { it + (p.id to (it[p.id] ?: 0) + 1) }
+            }
+        }
     }
 
     /** Probes one candidate (from mDNS, a node list or typed in). Returns the device if it is a WLED. */
-    suspend fun offer(host: String, via: FoundVia): FoundDevice? = check(host, via)
+    suspend fun offer(host: String, via: FoundVia): FoundDevice? = check(host, via, probe)
 
-    private suspend fun check(host: String, via: FoundVia): FoundDevice? {
+    private suspend fun check(host: String, via: FoundVia, probe: WledProbe): FoundDevice? {
         val h = host.trim().trimEnd('.')
         if (h.isEmpty()) return null
         val first = synchronized(asked) { asked.add(h.lowercase()) }
@@ -126,7 +152,7 @@ class WledFinder(
                     emptyList()
                 }
             }.orEmpty()
-            coroutineScope { for (n in nodes) launch { check(n, FoundVia.NODES) } }
+            coroutineScope { for (n in nodes.filter { nodeFilter(it) }) launch { check(n, FoundVia.NODES, probe) } }
         }
         return device
     }
@@ -157,30 +183,5 @@ class WledFinder(
             val p = host.split('.')
             return p.size == 4 && p.all { s -> s.toIntOrNull()?.let { it in 0..255 } == true && s.isNotEmpty() }
         }
-    }
-}
-
-/** The addresses to sweep: the own /24 (or the own subnet if it is smaller), without the own address. */
-object Subnet {
-    fun toInt(ip: String): Int? {
-        if (!WledFinder.isIpv4(ip)) return null
-        return ip.split('.').fold(0) { acc, s -> (acc shl 8) or s.toInt() }
-    }
-
-    fun toIp(v: Int): String = "${(v ushr 24) and 255}.${(v ushr 16) and 255}.${(v ushr 8) and 255}.${v and 255}"
-
-    /**
-     * Hosts of the subnet of [ownIp] with [prefixLength], limited to its /24: network and
-     * broadcast address and [ownIp] itself excluded. Ordered by distance from [ownIp] (small
-     * networks hand out addresses near each other).
-     */
-    fun hosts(ownIp: String, prefixLength: Int): List<String> {
-        val own = toInt(ownIp) ?: return emptyList()
-        val prefix = prefixLength.coerceIn(24, 30)
-        val mask = (-1 shl (32 - prefix))
-        val network = own and mask
-        val size = 1 shl (32 - prefix)
-        val hosts = (1 until size - 1).map { network + it }.filter { it != own }
-        return hosts.sortedBy { kotlin.math.abs(it - own) }.map(::toIp)
     }
 }

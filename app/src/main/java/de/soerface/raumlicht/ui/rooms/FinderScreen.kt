@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,13 +48,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.soerface.raumlicht.discovery.FoundVia
+import de.soerface.raumlicht.discovery.NetKind
+import de.soerface.raumlicht.discovery.RangeInput
+import de.soerface.raumlicht.discovery.ScanPlan
 import de.soerface.raumlicht.rooms.Mac
 import de.soerface.raumlicht.ui.DeviceStatus
 import de.soerface.raumlicht.ui.DeviceViewModel
 import de.soerface.raumlicht.ui.theme.Amber
 
 /**
- * The WLED finder: scans the current Wi-Fi (mDNS and the own /24), lists everything found, adds
+ * The WLED finder: searches the phone's networks (mDNS and a sweep of each), lists everything found, adds
  * the chosen ones to room [roomId] (null: a new room is created with the first one).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,21 +122,16 @@ fun FinderRoute(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (finder.scanning) {
-                LinearProgressIndicator(
-                    progress = { if (finder.total > 0) finder.probed.toFloat() / finder.total else 0f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
             Text(
                 when {
-                    finder.scanning -> stringResource(R.string.finder_searching, finder.network ?: stringResource(R.string.finder_this_network), finder.total)
-                    finder.found.isEmpty() -> stringResource(R.string.finder_none, finder.network ?: stringResource(R.string.finder_this_network))
-                    else -> pluralStringResource(R.plurals.finder_found, finder.found.size, finder.found.size, finder.network ?: stringResource(R.string.finder_this_network))
+                    finder.scanning -> pluralStringResource(R.plurals.finder_searching, finder.total, finder.total)
+                    finder.found.isEmpty() -> stringResource(R.string.finder_none)
+                    else -> pluralStringResource(R.plurals.finder_found, finder.found.size, finder.found.size)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            finder.networks.forEach { n -> NetworkRow(n, finder.scanning) }
             finder.error?.let { Text(it, color = Amber, style = MaterialTheme.typography.bodySmall) }
 
             if (finder.found.isNotEmpty()) {
@@ -190,6 +189,10 @@ fun FinderRoute(
                 ) { Icon(RlIcons.Camera, null, Modifier.size(18.dp)); Text(stringResource(R.string.roomsetup_identify), Modifier.padding(start = 8.dp)) }
             }
 
+            if (!finder.scanning) {
+                SearchFurther(finder.more, expandedAtFirst = finder.found.isEmpty(), onMore = roomsViewModel::scanMore, onRange = roomsViewModel::scanRange)
+            }
+
             Text(stringResource(R.string.finder_enter_address), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -227,6 +230,92 @@ fun FinderRoute(
         }
     }
 }
+
+/** One network of the search: what, how far, and a progress bar while it is swept. */
+@Composable
+private fun NetworkRow(n: NetworkProgress, scanning: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(stringResource(R.string.finder_net, n.kind.label(), n.range), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            Text(
+                if (n.of != null) stringResource(R.string.finder_net_count_partial, n.probed, n.total, n.of)
+                else stringResource(R.string.finder_net_count, n.probed, n.total),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (scanning && n.probed < n.total) {
+            LinearProgressIndicator(progress = { if (n.total > 0) n.probed.toFloat() / n.total else 0f }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/**
+ * "Search further": the rest of networks that were swept only in part, and a range of one's own
+ * (CIDR or from-to). Open at once when nothing was found, else behind a button.
+ */
+@Composable
+private fun SearchFurther(
+    more: List<MoreOption>,
+    expandedAtFirst: Boolean,
+    onMore: (String) -> Unit,
+    onRange: (String) -> RangeInput.Result,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var range by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf<RangeInput.Result?>(null) }
+    if (!expanded && !expandedAtFirst) {
+        TextButton(onClick = { expanded = true }) { Text(stringResource(R.string.finder_more_open)) }
+        return
+    }
+    Text(stringResource(R.string.finder_more_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+    Text(stringResource(R.string.finder_more_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    more.forEach { m ->
+        OutlinedButton(onClick = { onMore(m.id) }, modifier = Modifier.fillMaxWidth()) {
+            Text(pluralStringResource(R.plurals.finder_more_network, m.count, stringResource(R.string.finder_net, m.kind.label(), m.range), m.count))
+        }
+    }
+    val submit = {
+        val r = onRange(range)
+        error = r.takeIf { it !is RangeInput.Ok }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = range,
+            onValueChange = { range = it; error = null },
+            label = { Text(stringResource(R.string.finder_range)) },
+            placeholder = { Text("192.168.2.0/24") },
+            singleLine = true,
+            isError = error != null,
+            supportingText = {
+                Text(
+                    when (val e = error) {
+                        is RangeInput.TooLarge -> stringResource(R.string.finder_range_too_large, e.size, ScanPlan.CUSTOM_LIMIT)
+                        RangeInput.Invalid -> stringResource(R.string.finder_range_invalid)
+                        RangeInput.NoNetwork -> stringResource(R.string.finder_range_no_network)
+                        else -> stringResource(R.string.finder_range_hint)
+                    },
+                )
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { submit() }),
+            modifier = Modifier.weight(1f),
+        )
+        Button(onClick = submit, enabled = range.isNotBlank()) { Text(stringResource(R.string.finder_range_search)) }
+    }
+}
+
+@Composable
+private fun NetKind.label(): String = stringResource(
+    when (this) {
+        NetKind.WIFI -> R.string.finder_kind_wifi
+        NetKind.ETHERNET -> R.string.finder_kind_ethernet
+        NetKind.VPN -> R.string.finder_kind_vpn
+        NetKind.HOTSPOT -> R.string.finder_kind_hotspot
+        NetKind.TETHERING -> R.string.finder_kind_tethering
+        NetKind.CUSTOM -> R.string.finder_kind_custom
+    },
+)
 
 @Composable
 private fun FoundVia.label(): String = when (this) {
