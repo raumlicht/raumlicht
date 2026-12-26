@@ -63,6 +63,11 @@ data class NetworkProgress(
     val of: Long? = null,
     /** The network ([ScanTarget.key]) the sweep runs on, null for the default routing. */
     val network: String? = null,
+    /**
+     * Not swept: Android sends traffic for it into another network (e.g. a VPN captures the own
+     * hotspot's subnet), so nothing could be found there.
+     */
+    val blockedBy: RouteWarning? = null,
 )
 
 /** A found device the default routing (blink, streaming) reaches through another network. */
@@ -145,6 +150,8 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     private var customCount = 0
     /** The default network of the last [scan] is Wi-Fi / Ethernet (not mobile data). */
     private var defaultLocal = false
+    /** All networks that are up at the last [scan], swept or not (to say where traffic goes). */
+    private var others: List<de.soerface.raumlicht.discovery.SeenNetwork> = emptyList()
 
     fun room(id: String?): Room? = store.room(id)
 
@@ -370,13 +377,14 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         moreDone.clear()
         val snapshot = LocalNetworkInfo.snapshot(getApplication())
         targets = ScanPlan.targets(snapshot.networks, snapshot.interfaces)
-        defaultLocal = ScanPlan.defaultIsLocal(snapshot.networks, snapshot.default)
+        others = ScanPlan.others(snapshot.networks, snapshot.interfaces)
+        defaultLocal = ScanPlan.defaultIsLocal(ScanPlan.live(snapshot.networks, snapshot.interfaces), snapshot.default)
         val t = targets
         val local = defaultLocal
         finder.nodeFilter = { ScanPlan.mayProbe(it, t, local) }
         // two networks with the same addresses are both swept, each bound to its network
         val sweeps = targets.map { it to it.autoHosts() }.filter { it.second.isNotEmpty() }.map { (t, h) ->
-            Sweep(NetworkProgress(t.key, t.kind, t.cidr.toString(), h.size, of = if (t.partial) t.hostCount() else null, network = t.key), h, t.handle)
+            Sweep(NetworkProgress(t.key, t.kind, t.cidr.toString(), h.size, of = if (t.partial) t.hostCount() else null, network = t.key), h, t.handle, t.localAddresses)
         }
         _finder.value = FinderState(
             scanning = true,
@@ -392,7 +400,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         val t = targets.firstOrNull { it.key == id } ?: return
         moreDone += id
         val hosts = t.moreHosts()
-        start(Sweep(NetworkProgress("more ${t.key}", t.kind, t.cidr.toString(), hosts.size, of = t.hostCount(), network = t.key), hosts, t.handle))
+        start(Sweep(NetworkProgress("more ${t.key}", t.kind, t.cidr.toString(), hosts.size, of = t.hostCount(), network = t.key), hosts, t.handle, t.localAddresses))
     }
 
     /** Sweeps the range typed in [text]; returns why not if it cannot be read or is too large. */
@@ -405,8 +413,8 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 // only mobile data: never
                 ScanPlan.Route.None -> return RangeInput.NoNetwork
             }
-            val network = handle?.let { h -> (targets.firstOrNull { it.handle == h && r.first in it.cidr } ?: targets.firstOrNull { it.handle == h })?.key }
-            start(Sweep(NetworkProgress("range ${customCount++} $r", NetKind.CUSTOM, r.toString(), r.size.toInt(), network = network), r.hosts(), handle))
+            val target = handle?.let { h -> targets.firstOrNull { it.handle == h && r.first in it.cidr } ?: targets.firstOrNull { it.handle == h } }
+            start(Sweep(NetworkProgress("range ${customCount++} $r", NetKind.CUSTOM, r.toString(), r.size.toInt(), network = target?.key), r.hosts(), handle, target?.localAddresses.orEmpty()))
         }
         return r
     }
@@ -418,7 +426,8 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         run(listOf(sweep), mdnsOn = null)
     }
 
-    private class Sweep(val progress: NetworkProgress, val hosts: List<Long>, val handle: Long?)
+    /** [local]: the phone's addresses on the network, to check where the default routing sends it. */
+    private class Sweep(val progress: NetworkProgress, val hosts: List<Long>, val handle: Long?, val local: List<String>)
 
     /** Runs [sweeps] (and mDNS, on the default network and the networks [mdnsOn], if not null). */
     private fun run(sweeps: List<Sweep>, mdnsOn: Set<Long>?) {
@@ -449,8 +458,19 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             }
             withContext(Dispatchers.IO) {
                 val base = HttpWledProbe()
-                val parts = sweeps.map { sw ->
-                    SweepPart(sw.progress.id, sw.hosts.map(Ipv4::format), LocalNetworkInfo.probeFor(getApplication(), sw.handle, base), sw.progress.network)
+                val parts = ArrayList<SweepPart>()
+                val blocked = HashMap<String, RouteWarning>()
+                for (sw in sweeps) {
+                    // bound to its network if Android lets the app; else see where the default routing goes
+                    val network = LocalNetworkInfo.bindable(getApplication(), sw.handle)
+                    val source = if (network == null) sw.hosts.firstOrNull()?.let { LocalNetworkInfo.sourceAddressFor(Ipv4.format(it)) } else null
+                    when (val reach = ScanPlan.reach(sw.local, network != null, source, targets, others)) {
+                        is ScanPlan.Reach.Elsewhere -> blocked[sw.progress.id] = RouteWarning(reach.via, reach.range)
+                        else -> parts += SweepPart(sw.progress.id, sw.hosts.map(Ipv4::format), LocalNetworkInfo.probeFor(network, base), sw.progress.network)
+                    }
+                }
+                if (blocked.isNotEmpty()) {
+                    _finder.update { st -> st.copy(networks = st.networks.map { n -> blocked[n.id]?.let { n.copy(blockedBy = it) } ?: n }) }
                 }
                 finder.sweepParts(parts)
             }

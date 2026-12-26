@@ -8,6 +8,10 @@ import org.junit.Test
 
 class ScanPlanTest {
     private fun ip(s: String) = Ipv4.parse(s)!!
+
+    /** [extra] plus the interfaces of [networks] with their addresses (as NetworkInterface lists them). */
+    private fun up(networks: List<SeenNetwork>, extra: List<SeenInterface> = emptyList()) =
+        extra + networks.flatMap { n -> n.interfaces.filter { i -> extra.none { it.name == i } }.map { SeenInterface(it, n.addresses) } }
     private fun ips(l: List<Long>) = l.map(Ipv4::format)
 
     private fun wifi(ip: String, prefix: Int, iface: String = "wlan0", handle: Long = 100) =
@@ -85,6 +89,7 @@ class ScanPlanTest {
                 SeenInterface("v4-rmnet_data0", listOf("192.0.0.4" to 29)), // its clat
                 SeenInterface("rmnet_data7", listOf("10.33.0.2" to 24)), // cellular by name, though not listed
                 SeenInterface("wlan0", listOf("192.168.1.57" to 24)), // known through ConnectivityManager
+                SeenInterface("eth0", listOf("192.168.50.10" to 24)),
                 SeenInterface("swlan0", listOf("10.42.0.1" to 24)), // own hotspot
                 SeenInterface("rndis0", listOf("192.168.42.129" to 24)), // USB tethering
                 SeenInterface("dummy0", listOf("10.9.9.9" to 24)),
@@ -112,7 +117,7 @@ class ScanPlanTest {
             routes = listOf("192.168.178.0" to 24, "10.8.0.0" to 24, "0.0.0.0" to 0, "10.0.0.0" to 8),
             handle = 200,
         )
-        val targets = ScanPlan.targets(listOf(vpn, wifi("192.168.1.57", 24)), listOf(SeenInterface("tun0", listOf("10.8.0.6" to 24))))
+        val targets = ScanPlan.targets(listOf(vpn, wifi("192.168.1.57", 24)), up(listOf(wifi("192.168.1.57", 24)), listOf(SeenInterface("tun0", listOf("10.8.0.6" to 24)))))
         // Wi-Fi first; the VPN's own network and its home LAN route; no default route, no /8
         assertEquals(listOf("WIFI 192.168.1.0/24", "VPN 10.8.0.0/24", "VPN 192.168.178.0/24"), targets.map { it.id })
         val route = targets.last()
@@ -200,7 +205,7 @@ class ScanPlanTest {
         // without the local-network capability: no default route while the client Wi-Fi has one
         val noRoute = local.copy(interfaces = listOf("ap0"), addresses = listOf("192.168.43.1" to 24), handle = 401, localOnly = false)
         val usb = SeenNetwork(NetKind.ETHERNET, false, listOf("rndis0"), listOf("192.168.42.129" to 24), handle = 402, localOnly = true, hasDefaultRoute = false)
-        val targets = ScanPlan.targets(listOf(client, local, noRoute, usb), listOf(SeenInterface("wlan1", listOf("10.42.0.1" to 24))))
+        val targets = ScanPlan.targets(listOf(client, local, noRoute, usb), up(listOf(client, local, noRoute, usb)))
         assertEquals(
             listOf("WIFI 192.168.178.0/24", "HOTSPOT 10.42.0.0/24", "HOTSPOT 192.168.43.0/24", "TETHERING 192.168.42.0/24"),
             targets.map { it.id },
@@ -243,9 +248,9 @@ class ScanPlanTest {
 
         // a VPN ConnectivityManager does not list (it excludes this app): found by its interface
         val ifaces = listOf(SeenInterface("tun0", listOf("100.101.102.103" to 32)), SeenInterface("tun1", listOf("10.9.0.2" to 24)))
-        val t4 = ScanPlan.targets(listOf(w), ifaces)
+        val t4 = ScanPlan.targets(listOf(w), up(listOf(w), ifaces))
         assertEquals(listOf("WIFI 192.168.1.0/24", "VPN 10.9.0.0/24"), t4.map { it.id })
-        assertEquals(listOf(VpnHint("tun0", "100.101.102.103/32", "100.101.102.0/24", false)), ScanPlan.vpnHints(listOf(w), ifaces, t4))
+        assertEquals(listOf(VpnHint("tun0", "100.101.102.103/32", "100.101.102.0/24", false)), ScanPlan.vpnHints(listOf(w), up(listOf(w), ifaces), t4))
     }
 
     @Test
@@ -283,6 +288,59 @@ class ScanPlanTest {
         val t3 = ScanPlan.targets(listOf(away, bare), emptyList())
         assertEquals(listOf("WIFI 192.168.1.0/24"), t3.map { it.id })
         assertEquals(listOf(VpnHint("ipsec348", "192.168.178.201/32", "192.168.178.0/24", false)), ScanPlan.vpnHints(listOf(away, bare), emptyList(), t3))
+    }
+
+    @Test
+    fun aFullTunnelVpnCapturesTheOwnHotspot() {
+        // Wi-Fi, the own hotspot (no network to bind to before Android 15) and a full-tunnel VPN
+        val w = wifi("192.168.178.160", 24)
+        val vpn = SeenNetwork(NetKind.VPN, false, listOf("ipsec348"), listOf("10.99.0.2" to 32), handle = 500, hasDefaultRoute = true)
+        val targets = ScanPlan.targets(listOf(w, vpn), up(listOf(w, vpn), listOf(SeenInterface("wlan1", listOf("192.168.43.1" to 24)))))
+        val hotspot = targets.single { it.kind == NetKind.HOTSPOT }
+        assertNull(hotspot.handle)
+        assertEquals(listOf("192.168.43.1"), hotspot.localAddresses)
+        val vpnTarget = targets.single { it.kind == NetKind.VPN }
+
+        // without the VPN the default routing goes out of the hotspot itself
+        assertEquals(ScanPlan.Reach.Direct, ScanPlan.reach(hotspot.localAddresses, bound = false, source = "192.168.43.1", targets))
+        // with it, Android sends the hotspot's subnet into the VPN: not swept, and said so
+        assertEquals(ScanPlan.Reach.Elsewhere(NetKind.VPN, "10.99.0.0/24"), ScanPlan.reach(hotspot.localAddresses, bound = false, source = "10.99.0.2", targets))
+        // a source address no network has (e.g. mobile data): elsewhere, unknown where
+        assertEquals(ScanPlan.Reach.Elsewhere(null, null), ScanPlan.reach(hotspot.localAddresses, bound = false, source = "100.80.1.2", targets))
+        // a VPN that is not swept (no Wi-Fi, as on the test phone with the hotspot on) is named all the same
+        val alone = ScanPlan.targets(listOf(vpn), listOf(SeenInterface("ap0", listOf("192.168.144.74" to 24)), SeenInterface("ipsec348", listOf("10.99.0.2" to 32))))
+        assertEquals(listOf("HOTSPOT 192.168.144.0/24"), alone.map { it.id })
+        val others = ScanPlan.others(listOf(vpn), listOf(SeenInterface("ap0", listOf("192.168.144.74" to 24)), SeenInterface("ipsec348", listOf("10.99.0.2" to 32))))
+        assertEquals(ScanPlan.Reach.Elsewhere(NetKind.VPN, "10.99.0.2/32"), ScanPlan.reach(listOf("192.168.144.74"), false, "10.99.0.2", alone, others))
+        // a VPN only NetworkInterface knows (it excludes this app from ConnectivityManager's list)
+        val viaIface = ScanPlan.others(emptyList(), listOf(SeenInterface("tun0", listOf("10.7.0.3" to 32))))
+        assertEquals(ScanPlan.Reach.Elsewhere(NetKind.VPN, "10.7.0.3/32"), ScanPlan.reach(listOf("192.168.144.74"), false, "10.7.0.3", emptyList(), viaIface))
+        // Wi-Fi: bound if the VPN allows bypassing, else the same check
+        assertEquals(ScanPlan.Reach.Bound, ScanPlan.reach(listOf("192.168.178.160"), bound = true, source = null, targets))
+        assertEquals(ScanPlan.Reach.Elsewhere(NetKind.VPN, vpnTarget.cidr.toString()), ScanPlan.reach(listOf("192.168.178.160"), bound = false, source = "10.99.0.2", targets))
+        // a VPN that leaves the local network out: direct
+        assertEquals(ScanPlan.Reach.Direct, ScanPlan.reach(listOf("192.168.178.160"), bound = false, source = "192.168.178.160", targets))
+        // not checkable, or a typed-in range outside every network: swept
+        assertEquals(ScanPlan.Reach.Unknown, ScanPlan.reach(hotspot.localAddresses, bound = false, source = null, targets))
+        assertEquals(ScanPlan.Reach.Direct, ScanPlan.reach(emptyList(), bound = false, source = "10.99.0.2", targets))
+    }
+
+    @Test
+    fun aStaleNetworkWhoseAddressIsGoneIsSkipped() {
+        // the hotspot replaced the Wi-Fi client; getAllNetworks still lists a wlan0 agent with the old address
+        val stale = wifi("192.168.178.160", 24)
+        val vpn = SeenNetwork(NetKind.VPN, false, listOf("tun0"), listOf("10.99.0.2" to 32), handle = 500, hasDefaultRoute = true)
+        val ifaces = listOf(SeenInterface("ap0", listOf("192.168.144.74" to 24)), SeenInterface("tun0", listOf("10.99.0.2" to 32)))
+        val targets = ScanPlan.targets(listOf(stale, vpn), ifaces)
+        assertEquals(listOf("HOTSPOT 192.168.144.0/24"), targets.map { it.id })
+        // no Wi-Fi left: the VPN is not swept (it could run over mobile data), but shown
+        assertEquals(listOf(true), ScanPlan.vpnHints(listOf(stale, vpn), ifaces, targets).map { it.overMobileData })
+        assertEquals(listOf(vpn), ScanPlan.live(listOf(stale, vpn), ifaces))
+        // the interface is there with another address: stale too; with its address: live
+        assertTrue(ScanPlan.live(listOf(stale), listOf(SeenInterface("wlan0", listOf("192.168.1.5" to 24)))).isEmpty())
+        assertEquals(listOf(stale), ScanPlan.live(listOf(stale), listOf(SeenInterface("wlan0", listOf("192.168.178.160" to 24)))))
+        // the interfaces could not be listed: trust ConnectivityManager
+        assertEquals(listOf(stale), ScanPlan.live(listOf(stale), emptyList()))
     }
 
     @Test

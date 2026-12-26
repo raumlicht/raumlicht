@@ -106,7 +106,16 @@ is, and shows the room it is already in. Sources, all at once:
   routing, which reaches only one of them: a device the routing reaches through another network
   (a UDP socket connected to its address shows the source, `ScanPlan.routedElsewhere`) gets a
   warning in the finder. A network is its interface: another agent on the same interface
-  (`getAllNetworks` may list a lingering one) is not swept twice. A VPN with
+  (`getAllNetworks` may list a lingering one) is not swept twice, and an agent whose address
+  is not on its interface any more is stale and skipped (`ScanPlan.live`).
+  **Reach check** before each sweep (`ScanPlan.reach`): bound to its network if Android allows
+  it, else the source address the default routing would use for an address there (a connected
+  UDP socket) must be one of the network's own. A VPN that does not allow bypassing captures
+  everything else, including the own hotspot's subnet (tested on Android 13 with a WireGuard
+  full tunnel: `ip rule` 13000 sends all app uids into `tun0` before the hotspot's table at
+  20000; binding the source address does not help, SO_BINDTODEVICE needs CAP_NET_RAW). Such a
+  network is not swept and its row says "the VPN redirects the traffic". Blinking and streaming
+  to a device there fail the same way while the VPN is up. A VPN with
   nothing to sweep (a /32 no route covers, a public or CGNAT address) is not left out but shown
   with its address and the hint to enter a range under "Search further", prefilled with its /24
   (`ScanPlan.vpnHints`). **Mobile data is never swept**: cellular networks and interfaces

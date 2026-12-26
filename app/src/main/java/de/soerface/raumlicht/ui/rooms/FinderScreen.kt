@@ -257,14 +257,25 @@ private fun NetworkRow(n: NetworkProgress, scanning: Boolean) {
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f),
             )
-            Text(
+            if (n.blockedBy == null) Text(
                 if (n.of != null) stringResource(R.string.finder_net_count_partial, n.probed, n.total, n.of)
                 else stringResource(R.string.finder_net_count, n.probed, n.total),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (scanning && n.probed < n.total) {
+        n.blockedBy?.let { b ->
+            Text(
+                when {
+                    b.kind == NetKind.VPN -> stringResource(R.string.finder_net_blocked_vpn)
+                    b.kind != null && b.range != null -> stringResource(R.string.finder_net_blocked, stringResource(R.string.finder_net, b.kind.label(), b.range))
+                    else -> stringResource(R.string.finder_net_blocked_unknown)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = Amber,
+            )
+        }
+        if (scanning && n.blockedBy == null && n.probed < n.total) {
             LinearProgressIndicator(progress = { if (n.total > 0) n.probed.toFloat() / n.total else 0f }, modifier = Modifier.fillMaxWidth())
         }
     }

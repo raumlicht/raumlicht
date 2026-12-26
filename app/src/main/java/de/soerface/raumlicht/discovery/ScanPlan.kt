@@ -144,7 +144,8 @@ object ScanPlan {
      * it runs over mobile data). Link-local (169.254/16), loopback and /31-/32 addresses are
      * skipped; a network that another one already covers is not swept twice.
      */
-    fun targets(networks: List<SeenNetwork>, interfaces: List<SeenInterface>): List<ScanTarget> {
+    fun targets(seen: List<SeenNetwork>, interfaces: List<SeenInterface>): List<ScanTarget> {
+        val networks = live(seen, interfaces)
         val out = ArrayList<ScanTarget>()
         val cellularIfaces = networks.filter { it.cellular }.flatMap { it.interfaces }.toSet()
         val knownIfaces = networks.flatMap { it.interfaces }.toSet()
@@ -203,6 +204,21 @@ object ScanPlan {
     }
 
     /**
+     * [networks] without stale ones: getAllNetworks may still list an agent of an interface
+     * that is down or has other addresses now (seen on Android 13: a "CONNECTING" Wi-Fi agent
+     * with the old address after the Wi-Fi client was switched off for the hotspot). A
+     * network counts if one of its IPv4 addresses is on one of its interfaces; if the
+     * interfaces could not be listed at all, every network counts.
+     */
+    fun live(networks: List<SeenNetwork>, interfaces: List<SeenInterface>): List<SeenNetwork> {
+        if (interfaces.isEmpty()) return networks
+        val onIface = interfaces.associate { i -> i.name to i.addresses.map { it.first }.toSet() }
+        return networks.filter { n ->
+            n.cellular || n.addresses.isEmpty() || n.addresses.any { (ip, _) -> n.interfaces.any { ip in onIface[it].orEmpty() } }
+        }
+    }
+
+    /**
      * The kind a network is shown as. Newer Android lists the phone's own hotspot as a network
      * with TRANSPORT_WIFI: it is a hotspot if it is local-only, or if it has no default route
      * while another Wi-Fi (the one the phone is a client of) has one. USB/Ethernet that is
@@ -224,7 +240,8 @@ object ScanPlan {
      * Connected VPNs that [targets] does not sweep (so they are not left out silently): from
      * ConnectivityManager, and VPN-like interfaces it does not list.
      */
-    fun vpnHints(networks: List<SeenNetwork>, interfaces: List<SeenInterface>, targets: List<ScanTarget>): List<VpnHint> {
+    fun vpnHints(seen: List<SeenNetwork>, interfaces: List<SeenInterface>, targets: List<ScanTarget>): List<VpnHint> {
+        val networks = live(seen, interfaces)
         val local = hasLocal(networks)
         val knownIfaces = networks.flatMap { it.interfaces }.toSet()
         fun hint(iface: String?, addresses: List<Pair<String, Int>>): VpnHint {
@@ -337,6 +354,58 @@ object ScanPlan {
         val max = lists.maxOfOrNull { it.size } ?: 0
         for (i in 0 until max) for (l in lists) if (i < l.size) out += l[i]
         return out
+    }
+
+    /** How a sweep reaches its network. */
+    sealed interface Reach {
+        /** Sockets bound to the network. */
+        data object Bound : Reach
+
+        /** The default routing goes there directly (the source is one of the network's own addresses). */
+        data object Direct : Reach
+
+        /** Could not be checked: swept anyway. */
+        data object Unknown : Reach
+
+        /**
+         * The default routing sends it elsewhere, e.g. a VPN without "local network" bypass
+         * captures the own hotspot's subnet: [via] is the network it goes into (null: unknown).
+         * Not swept; nothing could be found there. [via] is that network's kind, [range] its
+         * subnet or address (both null: unknown).
+         */
+        data class Elsewhere(val via: NetKind?, val range: String?) : Reach
+    }
+
+    /**
+     * How a sweep of a network with the phone's addresses [local] reaches it: [bound] if the app
+     * may bind to the network, else by the default routing, whose source address for an
+     * address there is [source] (from a connected UDP socket; null if unknown). Without own
+     * addresses (a typed-in range elsewhere) any route counts as direct.
+     */
+    fun reach(
+        local: List<String>,
+        bound: Boolean,
+        source: String?,
+        targets: List<ScanTarget>,
+        /** Networks that are not swept (a VPN with a single address), to name where it goes. */
+        others: List<SeenNetwork> = emptyList(),
+    ): Reach = when {
+        bound -> Reach.Bound
+        source == null -> Reach.Unknown
+        local.isEmpty() || source in local -> Reach.Direct
+        else -> targets.firstOrNull { source in it.localAddresses }?.let { Reach.Elsewhere(it.kind, it.cidr.toString()) }
+            ?: others.firstOrNull { n -> n.addresses.any { it.first == source } }?.let { n ->
+                Reach.Elsewhere(kindOf(n, others), n.addresses.first { it.first == source }.let { "${it.first}/${it.second}" })
+            }
+            ?: Reach.Elsewhere(null, null)
+    }
+
+    /** Every network that is up, with VPNs ConnectivityManager does not list (for [reach]). */
+    fun others(networks: List<SeenNetwork>, interfaces: List<SeenInterface>): List<SeenNetwork> {
+        val live = live(networks, interfaces)
+        val known = live.flatMap { it.interfaces }.toSet()
+        return live + interfaces.filter { it.name !in known && interfaceKind(it.name) == NetKind.VPN }
+            .map { SeenNetwork(NetKind.VPN, false, listOf(it.name), it.addresses) }
     }
 
     /**

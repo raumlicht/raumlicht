@@ -106,23 +106,26 @@ object LocalNetworkInfo {
     }
 
     /**
-     * A probe that reaches [handle]'s network directly (its socket factory), e.g. the Wi-Fi while a
-     * VPN is up. Falls back to the default routing ([fallback]) if the network is gone or Android
-     * does not let the app bind to it (a VPN that does not allow bypassing).
+     * The Android network [handle] if the app may bind its sockets to it, else null: the network
+     * is gone, or a VPN that does not allow bypassing applies to the app (Android refuses with
+     * EPERM; the own hotspot has no network to bind to before Android 15 anyway).
      */
-    fun probeFor(context: Context, handle: Long?, fallback: HttpWledProbe): HttpWledProbe {
-        handle ?: return fallback
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return fallback
+    fun bindable(context: Context, handle: Long?): Network? {
+        handle ?: return null
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         @Suppress("DEPRECATION")
-        val network = runCatching { cm.allNetworks.firstOrNull { it.networkHandle == handle } }.getOrNull() ?: return fallback
-        val canBind = try {
+        val network = runCatching { cm.allNetworks.firstOrNull { it.networkHandle == handle } }.getOrNull() ?: return null
+        return try {
             Socket().use { network.bindSocket(it) }
-            true
+            network
         } catch (e: Exception) {
-            false
+            null
         }
-        return if (canBind) HttpWledProbe(fallback.http.newBuilder().socketFactory(network.socketFactory).build()) else fallback
     }
+
+    /** A probe bound to [network] (see [bindable]), or [fallback] (default routing) without one. */
+    fun probeFor(network: Network?, fallback: HttpWledProbe): HttpWledProbe =
+        network?.let { HttpWledProbe(fallback.http.newBuilder().socketFactory(it.socketFactory).build()) } ?: fallback
 
     /**
      * The phone's address the default routing would send to [ip] from (a UDP socket connected
