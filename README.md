@@ -96,9 +96,12 @@ is, and shows the room it is already in. Sources, all at once:
   counts as hotspot if it has NET_CAPABILITY_LOCAL_NETWORK, or no default route while the Wi-Fi
   the phone is a client of has one (`ScanPlan.kindOf`). VPNs are recognised by TRANSPORT_VPN,
   and by interface name (`tun*`, `wg*`, `tailscale*` …) if ConnectivityManager does not list
-  them (a VPN that excludes the app). A VPN with only a /32 (/31) address or only a default
-  route (full tunnel, e.g. WireGuard, Tailscale) is not swept but shown with its address and
-  the hint to enter a range under "Search further", prefilled with its /24
+  them (a VPN that excludes the app). A VPN with a single private address (/32, /31) whose /24 it routes (a route containing it, or
+  its default route) gets that /24 swept around the address: a FRITZ!Box IPsec VPN gives the
+  phone a /32 from its own LAN (`ScanPlan.singleAddressLans`). If a non-VPN network has the same
+  subnet (at home), it is swept once, through that network, and its row says so. A VPN with
+  nothing to sweep (a /32 no route covers, a public or CGNAT address) is not left out but shown
+  with its address and the hint to enter a range under "Search further", prefilled with its /24
   (`ScanPlan.vpnHints`). **Mobile data is never swept**: cellular networks and interfaces
   (`rmnet*`, `ccmni*`, clat's `v4-*` …) are left out, and a VPN only counts while a Wi-Fi or
   Ethernet network is connected. Each network is swept with its real prefix, nearest addresses
