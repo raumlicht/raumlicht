@@ -66,6 +66,8 @@ data class RefineConfig(
     val singleBeyondEnds: Int = Int.MAX_VALUE,
     /** [RefineMode.SINGLE]: at most this many LEDs light in one frame (only those that cannot be confused). */
     val singleGroup: Int = 4,
+    /** [RefineMode.SINGLE]: found LEDs that do not fit the strip ([SinglePlan.suspects]) are looked for again too. */
+    val relookSuspects: Boolean = true,
 ) {
     /**
      * Frames of one refine sequence at most: [RefineMode.CODED] all on, all off, the code bits
@@ -255,12 +257,17 @@ class RefineOutcome(
     val haloFlagged: Int = 0,
     /** [RefineMode.SINGLE]: the clock LEDs used, their disagreement, the gyroscope (for the details). */
     val clocks: String? = null,
+    /** [RefineMode.SINGLE]: found LEDs that did not fit the strip, looked for again (not in [tried]). */
+    val suspects: Int = 0,
+    /** ... and how many of them were moved by more than a spacing. */
+    val relocated: Int = 0,
 ) {
     /** What the Check step should say about a look that found nothing; null if it found some. */
     val issueShown: RefineIssue? get() = if (recovered > 0) null else issue ?: if (tried > 0) RefineIssue.NONE_SEEN else null
 
-    fun summary(): String = if (tried == 0) "Refine missing LEDs: ${message ?: "nothing to look for"}" else buildString {
+    fun summary(): String = if (tried == 0 && suspects == 0) "Refine missing LEDs: ${message ?: "nothing to look for"}" else buildString {
         append("Refine missing LEDs${if (single) " (single LEDs)" else ""}: looked for $tried, found $recovered")
+        if (suspects > 0) append(", $suspects found LEDs that did not fit the strip looked at again, $relocated moved")
         if (rejected > 0) append(" ($rejected dropped by the strip order)")
         if (ambiguous > 0) append(", $ambiguous ambiguous")
         if (haloFlagged > 0) append(", $haloFlagged with a glow off to one side")
@@ -314,7 +321,8 @@ class RefineMissing(
         onProgress: (frame: Int, total: Int) -> Unit = { _, _ -> },
     ): RefineOutcome {
         if (!result.success) return RefineOutcome(result, 0, 0, message = "the capture failed", issue = RefineIssue.CAPTURE_FAILED)
-        if (result.leds.none { it.estimated }) return RefineOutcome(result, 0, 0, message = "every LED was found", issue = RefineIssue.NOTHING_MISSED)
+        val suspects = config.mode == RefineMode.SINGLE && config.relookSuspects && SinglePlan.suspects(result.leds, result.stats.medianSpacingPx, calibration.stripBreaks).isNotEmpty()
+        if (result.leds.none { it.estimated } && !suspects) return RefineOutcome(result, 0, 0, message = "every LED was found", issue = RefineIssue.NOTHING_MISSED)
         if (config.mode == RefineMode.SINGLE) {
             return SingleLedLook(output, source, calibration, clock, deviceSpreadNanos, motion, motionConfig, outcome.endNanos).run(outcome, result, level, latencyNanos, onProgress)
         }
@@ -656,17 +664,30 @@ class RefineMissing(
 
     internal companion object {
         /** [result] with [recovered] (index to x, y, confidence) found; the rest interpolated again. */
-        internal fun merge(result: CalibrationResult, recovered: Map<Int, FloatArray>, tried: Int, calibration: CalibrationConfig): CalibrationResult {
+        internal fun merge(
+            result: CalibrationResult,
+            recovered: Map<Int, FloatArray>,
+            tried: Int,
+            calibration: CalibrationConfig,
+            /** Found LEDs looked at again and seen elsewhere. */
+            corrected: Map<Int, FloatArray> = emptyMap(),
+            /** Found LEDs that did not fit the strip and were not seen again: estimated now. */
+            unconfirmed: Set<Int> = emptySet(),
+        ): CalibrationResult {
             val ref = result.reference
-            val base = result.leds.map { l -> recovered[l.index]?.let { DetectedLed(l.index, it[0], it[1], it[2], false) } ?: l }
+            val base = result.leds.map { l ->
+                (recovered[l.index] ?: corrected[l.index])?.let { DetectedLed(l.index, it[0], it[1], it[2], false) }
+                    ?: if (l.index in unconfirmed) l.copy(estimated = true, confidence = 0f) else l
+            }
             val leds = CalibrationDecoder(base.size, calibration).interpolated(base, ref.width, ref.height)
             val old = result.map!!
             val map = old.copy(leds = leds.map { MappedLed(it.index, (it.x + 0.5f) / ref.width, (it.y + 0.5f) / ref.height, it.confidence, it.estimated) })
             val stats = result.stats.copy(
-                found = result.stats.found + recovered.size,
-                estimated = max(0, result.stats.estimated - recovered.size),
+                found = result.stats.found + recovered.size - unconfirmed.size,
+                estimated = max(0, result.stats.estimated - recovered.size + unconfirmed.size),
                 refineTried = tried,
                 recovered = recovered.size,
+                relocated = corrected.count { (i, c) -> hypot(c[0] - result.leds[i].x, c[1] - result.leds[i].y) > result.stats.medianSpacingPx },
             )
             return CalibrationResult(map, null, stats, leds, ref, result.shifts)
         }

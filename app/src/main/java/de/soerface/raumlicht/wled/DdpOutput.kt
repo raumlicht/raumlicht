@@ -17,6 +17,7 @@ import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import kotlin.math.max
 
 /** Something held while LED frames are streamed (on Android: a Wi-Fi lock against power save). */
 interface StreamLock {
@@ -84,6 +85,8 @@ class DdpOutput(
     private val maxOfflineDelayMillis: Long = 15_000,
     /** Wait before the one retry of a send the phone refused (EPERM). */
     private val retryMillis: Long = 4,
+    /** Milliseconds, for the send rate at an error (diagnostics). */
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : LedOutput {
     private val _lastFrame = MutableStateFlow(LedFrame.black(ledCount))
     override val lastFrame: StateFlow<LedFrame> = _lastFrame.asStateFlow()
@@ -123,6 +126,10 @@ class DdpOutput(
         private set
     /** Refused sends in a row (EPERM): the frame is tried again soon instead of backing off. */
     private var transientFailures = 0
+    /** Datagrams sent in the last second (times), and the most there were when a send failed. */
+    private val recentSends = ArrayDeque<Long>()
+    @Volatile var maxRateAtError: Int = 0
+        private set
 
     private val lockMutex = Any()
     private var lockHeld = false
@@ -138,7 +145,8 @@ class DdpOutput(
 
     /** DDP statistics for the calibration details. */
     fun describe(): String =
-        "DDP frames sent $framesSent, send errors $sendErrors" + (if (retriedSends > 0) ", retried $retriedSends" else "") + (lastSendError?.let { " (last: $it)" } ?: "")
+        "DDP frames sent $framesSent, send errors $sendErrors" + (if (retriedSends > 0) ", retried $retriedSends" else "") +
+            (if (sendErrors + retriedSends > 0) ", at most $maxRateAtError datagrams in the second before one" else "") + (lastSendError?.let { " (last: $it)" } ?: "")
 
     private val job: Job = scope.launch {
         try {
@@ -170,13 +178,18 @@ class DdpOutput(
         var next = 0
         try {
             while (next < packets.size) {
+                val now = clockMillis()
+                while (recentSends.isNotEmpty() && recentSends.first() < now - 1000) recentSends.removeFirst()
                 try {
                     sender.send(packets[next])
+                    recentSends.addLast(now)
                 } catch (e: IOException) {
+                    maxRateAtError = max(maxRateAtError, recentSends.size)
                     if (!refused(e)) throw e
                     // refused by the phone (a short rate limit): once more, a moment later
                     delay(retryMillis)
                     sender.send(packets[next])
+                    recentSends.addLast(now)
                     retriedSends++
                 }
                 next++

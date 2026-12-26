@@ -617,6 +617,10 @@
     <string name="calib_overexposed">Die LEDs wirken überbelichtet; ein dunklerer Raum ergibt vielleicht eine bessere Karte.</string>
     <string name="calib_second_look">Erneut gesucht, LED für LED: %1$d der %2$d übersehenen LEDs gefunden.</string>
     <string name="calib_second_look_failed">Erneut gesucht: %s</string>
+    <plurals name="calib_relocated">
+        <item quantity="one">%d LED, die nicht zum Streifen passte, wurde noch einmal angeschaut und verschoben.</item>
+        <item quantity="other">%d LEDs, die nicht zum Streifen passten, wurden noch einmal angeschaut und verschoben.</item>
+    </plurals>
     <string name="calib_failed">Erfassung fehlgeschlagen</string>
     <string name="calib_fail_motion">Die Kamera hat sich während der Aufnahme bewegt. Stell das Handy ab oder halte es still und versuch es noch einmal.</string>
     <string name="calib_fail_leds">Nur %1$d von %2$d LEDs wurden gefunden. Achte darauf, dass der ganze Streifen im Bild ist und der Raum nicht zu hell, und versuch es noch einmal.</string>
@@ -726,7 +730,7 @@
     <string name="calib_look_nothing_to_do">zu wenige LEDs gefunden, um zu vergleichen. Versuch es noch einmal mit mehr vom Streifen im Bild.</string>
     <string name="calib_look_capture_failed">die Aufnahme selbst ist fehlgeschlagen.</string>
     <string name="calib_look_no_switch">der Streifen hat nicht reagiert. Prüf, ob er Strom hat und im selben WLAN ist.</string>
-    <string name="calib_look_moved">das Handy wurde seit der Aufnahme bewegt oder gedreht, daher wurde nichts übernommen. Richte es von dort auf den Streifen, wo du aufgenommen hast, und versuch es noch einmal.</string>
+    <string name="calib_look_moved">das Bild ließ sich nicht mit der Aufnahme zur Deckung bringen (das Handy zeigt zu weit woandershin oder ist zu stark gedreht), daher wurde nichts übernommen. Richte es ungefähr von dort auf den Streifen, wo du aufgenommen hast, und versuch es noch einmal.</string>
     <string name="calib_look_none_seen">keine der übersehenen LEDs hat im Bild geleuchtet (verdeckt oder außerhalb des Bildes).</string>
     <string name="calib_look_failed">etwas ist schiefgegangen (siehe Details).</string>
     <string name="calib_no_camera_frames">Die Kamera liefert keine Bilder mehr. Versuch es noch einmal.</string>

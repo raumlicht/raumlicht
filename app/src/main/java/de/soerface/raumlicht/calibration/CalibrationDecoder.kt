@@ -166,6 +166,8 @@ data class CalibrationStats(
     val refineTried: Int? = null,
     /** Refine missing LEDs: how many of them were found. */
     val recovered: Int = 0,
+    /** Refine missing LEDs: found LEDs that did not fit the strip, looked at again and moved by more than a spacing. */
+    val relocated: Int = 0,
 )
 
 /** Pixel position of one LED in the reference frame, before normalization. */
