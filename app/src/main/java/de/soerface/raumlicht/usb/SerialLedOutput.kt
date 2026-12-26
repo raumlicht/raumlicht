@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,8 +33,10 @@ interface FrameSink {
  * faster than the cable carries it ([FrameSink.wireMillis]), and repeats the current one every
  * [keepAliveMillis] so WLED stays in realtime mode (its timeout is 2.5 s).
  *
- * While the device is offline ([setReachable] false: cable pulled; or a write failed) only the
- * current frame is tried now and then (1 s, doubling up to 15 s); true resumes at once.
+ * A frame the link could not take this time ([UsbTransientException]: busy, WLED slow) is
+ * dropped and the next one tried as usual. While the device is offline ([setReachable] false:
+ * cable pulled; or a write failed otherwise) only the current frame is tried now and then (1 s,
+ * doubling up to 15 s); true resumes at once.
  */
 class SerialLedOutput(
     override val ledCount: Int,
@@ -47,7 +50,13 @@ class SerialLedOutput(
     private val _lastFrame = MutableStateFlow(LedFrame.black(ledCount))
     override val lastFrame: StateFlow<LedFrame> = _lastFrame.asStateFlow()
 
-    @Volatile private var current: LedFrame? = null
+    /** The frame to send, numbered by [show] (for [awaitSent]). */
+    private class Shown(val frame: LedFrame, val seq: Long)
+
+    @Volatile private var current: Shown? = null
+    private var shows = 0L
+    /** Number of the last frame written whole, or tried and dropped. */
+    private val doneSeq = MutableStateFlow(0L)
     private val changed = Channel<Unit>(Channel.CONFLATED)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var reachable = true
@@ -71,38 +80,54 @@ class SerialLedOutput(
             if (backingOff) {
                 withTimeoutOrNull(DdpOutput.offlineDelayMillis(offlineSends, offlineBaseMillis, maxOfflineDelayMillis)) { wake.receive() }
                 changed.tryReceive()
-                val frame = current ?: continue
+                val shown = current ?: continue
                 if (backingOff) offlineSends++ else offlineSends = 0
-                send(frame)
+                send(shown)
                 continue
             }
             offlineSends = 0
             withTimeoutOrNull(keepAliveMillis) { changed.receive() }
-            val frame = current ?: continue
-            send(frame)
+            val shown = current ?: continue
+            send(shown)
         }
     }
 
     /** Sends [frame] and waits until the next one may go (frame interval, wire time). */
-    private suspend fun send(frame: LedFrame) {
-        val bytes = WledSerial.adalight(frame)
+    private suspend fun send(shown: Shown) {
+        val bytes = WledSerial.adalight(shown.frame)
         try {
             sink.write(bytes)
             framesSent++
             failing = false
+        } catch (e: UsbTransientException) {
+            // busy this time: dropped, the next frame goes as usual
+            sendErrors++
+            lastSendError = e.message ?: e.toString()
         } catch (e: IOException) {
             failing = true
             sendErrors++
             lastSendError = e.message ?: e.toString()
         }
+        if (shown.seq > doneSeq.value) doneSeq.value = shown.seq
         delay(maxOf(minFrameIntervalMillis, sink.wireMillis(bytes.size) + 1))
     }
 
     override suspend fun show(frame: LedFrame) {
         require(frame.size == ledCount) { "frame has ${frame.size} LEDs, output has $ledCount" }
-        current = frame
+        val seq = synchronized(this) { ++shows }
+        current = Shown(frame, seq)
         _lastFrame.value = frame
         changed.trySend(Unit)
+    }
+
+    /**
+     * Waits until the frame of the last [show] was written (or tried, and dropped), at most
+     * [AWAIT_MILLIS]; at once while the device is offline.
+     */
+    override suspend fun awaitSent() {
+        val target = current?.seq ?: return
+        if (backingOff) return
+        withTimeoutOrNull(AWAIT_MILLIS) { doneSeq.first { it >= target } }
     }
 
     override fun release() {
@@ -121,5 +146,9 @@ class SerialLedOutput(
     override fun close() {
         current = null
         job.cancel()
+    }
+
+    companion object {
+        const val AWAIT_MILLIS = 1_500L
     }
 }

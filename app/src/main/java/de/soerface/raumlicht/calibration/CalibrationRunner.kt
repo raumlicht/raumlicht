@@ -219,12 +219,14 @@ class CalibrationRunner(
                 if (pre != null) {
                     shownAt = pre.second
                 } else {
-                    shownAt = clock()
-                    if (firstFailure != null && shownAt > firstFailure + motionConfig.maxRetakeMillis * 1_000_000) {
+                    if (firstFailure != null && clock() > firstFailure + motionConfig.maxRetakeMillis * 1_000_000) {
                         // steady again in between, but every attempt was blurred: give up
                         return shakingAbort(k)
                     }
                     output.show(patterns.frame(step))
+                    // shown once it left the phone (USB: written to the cable)
+                    output.awaitSent()
+                    shownAt = clock()
                 }
                 val earliest = shownAt + config.settleMillis * 1_000_000
                 val wait = (earliest - clock()) / 1_000_000
@@ -407,9 +409,9 @@ class CalibrationRunner(
                     // show the next pattern now: the camera sees it only after its lag, and the
                     // registration below runs meanwhile
                     if (k + 1 < steps.size) {
-                        val t = clock()
                         output.show(patterns.frame(steps[k + 1]))
-                        preShown = (k + 1) to t
+                        output.awaitSent()
+                        preShown = (k + 1) to clock()
                     }
                     var image2 = raw
                     var color2 = frame.color
@@ -610,8 +612,9 @@ class CalibrationRunner(
             val first = if (nextIsAllOn) on else off
             val second = if (nextIsAllOn) off else on
             val a = showAndTake(first) ?: continue
-            val shownAt = clock()
             output.show(second)
+            output.awaitSent()
+            val shownAt = clock()
             delay(probeSettle)
             var b = frameAfter(shownAt + probeSettle * 1_000_000)
             val until = b.timestampNanos + config.settleExtensionMillis * 1_000_000
@@ -637,8 +640,9 @@ class CalibrationRunner(
     }
 
     private suspend fun showAndTake(frame: LedFrame): CameraFrame? {
-        val shownAt = clock()
         output.show(frame)
+        output.awaitSent()
+        val shownAt = clock()
         delay(probeSettle)
         return frameAfter(shownAt + probeSettle * 1_000_000)
     }

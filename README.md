@@ -835,11 +835,23 @@ MAC), and "Use over USB" / "Use over network" switch it.
 - **Output**: `usb/SerialLedOutput`, Adalight (not TPM2: WLED computes its LED count wrongly for
   many lengths), like `DdpOutput`: newest frame only, never faster than the cable carries it,
   keep-alive every second, the same back-off while the device does not answer. RGB only; WLED's
-  auto-white makes the white of RGBW strips.
-- **Status**: the JSON reply (2-4 KB, the stream pauses meanwhile) at most every 10 s, `v` in
-  between. Unplugged = offline (the room goes on, the stream backs off); plugged in again it is
-  found again and the stream resumes. WLED restarted (three requests unanswered): found again by
-  itself.
+  auto-white makes the white of RGBW strips. A frame is written whole, in as many USB writes as
+  WLED needs (native USB goes at WLED's pace: it reads between LED updates); one it does not take
+  within a second is dropped ("USB: busy" / "took only n of m bytes"), not a lost connection, and
+  the rest of a frame cut off that way goes out before anything else, so a `v`, a JSON command or
+  the next frame never lands inside a frame. `awaitSent()` returns once the last frame is
+  written: the calibration takes a pattern's "shown" time after it, not when it handed it over.
+- **Reading all the time**: the port is read in the background (`usb/InputPump`), like a
+  terminal does. The ESP32-C3/S3 USB-Serial/JTAG (Arduino's `HWCDC`) counts as connected only
+  while the host polls it, and WLED ignores serial input while it is not
+  (`if (!(serialCanRX && Serial)) return`): without a pending read it stopped taking frames until
+  the next status request.
+- **Status**: while frames go through (the last one within 2 s) nothing is asked: the last
+  reply, as live. Otherwise the JSON reply (2-4 KB, the stream pauses meanwhile) at most every
+  10 s, `v` in between. Unplugged (Android's detach broadcast) = offline at once (the room goes
+  on, the stream backs off); plugged in again it is found again and the stream resumes. A failed
+  transfer alone is not a loss; three in a row, or three unanswered requests (WLED restarted):
+  found again by itself.
 - **Which USB port**: ESP8266 and the classic ESP32 talk through their USB-UART chip (UART0);
   there an LED output on GPIO1/GPIO3 (TX/RX) switches WLED's serial port off (on the ESP8266
   often GPIO3, for WLED's DMA output: move the LEDs to e.g. GPIO2). WLED's official
@@ -851,7 +863,7 @@ MAC), and "Use over USB" / "Use over network" switch it.
   WLED debug builds print on the same port. Errors stay in the USB row with what was tried and a
   hint for the chip (no logcat needed).
 - Code: pure Kotlin in `usb/WledSerial` (framing, parsing, rates), `usb/SerialWledLink`
-  (detection, switching, JSON, frames), `usb/UsbHub` (plugged-in devices, reconnecting),
+  (detection, switching, JSON, frames, partial writes), `usb/InputPump` (background reads), `usb/UsbHub` (plugged-in devices, reconnecting),
   unit-tested against a simulated WLED (`FakeWledEsp`); the Android side (`usb/UsbWled`,
   `usb/UsbAttachActivity`) only lists ports, asks permissions and opens them.
 

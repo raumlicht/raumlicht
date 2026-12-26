@@ -11,6 +11,10 @@ import java.io.IOException
  * Bytes sent at a baud rate other than WLED's are lost (framing errors), and WLED's answers then
  * arrive as garbage. [replyLimit]: the adapter garbles WLED's answers above this rate (bytes to
  * WLED still get through).
+ *
+ * A slow consumer (the ESP32-C3's USB-Serial/JTAG, WLED reading between LED updates):
+ * [takePerMs] bytes per simulated ms at most, and nothing while [stallUntil]; a write then takes
+ * only what fits in its timeout (a partial write, as usb-serial-for-android reports it).
  */
 class FakeWledEsp(
     var leds: Int = 139,
@@ -25,6 +29,10 @@ class FakeWledEsp(
     var replyLimit: Int = Int.MAX_VALUE,
     /** Lines WLED's debug output puts before every answer. */
     var debugLines: List<String> = emptyList(),
+    /** Bytes WLED takes per simulated ms (slow CDC). */
+    var takePerMs: Int = Int.MAX_VALUE,
+    /** WLED takes nothing until then (ms): busy with something else. */
+    var stallUntil: Long = 0,
 ) : SerialPort {
     var now = 0L
     var espBaud = WledSerial.DEFAULT_BAUD
@@ -66,14 +74,37 @@ class FakeWledEsp(
         hostBaud = baud
     }
 
-    override fun write(bytes: ByteArray, timeoutMillis: Int) {
+    /** Write calls that took less than they were given. */
+    var partialWrites = 0
+
+    override fun write(bytes: ByteArray, timeoutMillis: Int): Int {
         if (unplugged) throw IOException("USB device gone")
-        if (now < bootUntil || !matched()) return
-        for (b in bytes) {
-            received += b
-            byte(b.toInt() and 0xFF)
+        if (now < bootUntil || !matched()) return bytes.size
+        val end = now + timeoutMillis
+        if (now < stallUntil) {
+            if (stallUntil >= end) {
+                now = end
+                partialWrites++
+                return 0
+            }
+            now = stallUntil
         }
+        val room = if (takePerMs == Int.MAX_VALUE) Long.MAX_VALUE else (end - now) * takePerMs
+        val n = minOf(bytes.size.toLong(), room).toInt()
+        if (takePerMs != Int.MAX_VALUE) now += (n + takePerMs - 1) / takePerMs
+        for (i in 0 until n) {
+            received += bytes[i]
+            byte(bytes[i].toInt() and 0xFF)
+        }
+        if (n < bytes.size) {
+            now = end
+            partialWrites++
+        }
+        return n
     }
+
+    /** Whether WLED's Adalight parser waits for a frame header (not inside a frame or command). */
+    val idle: Boolean get() = st == St.A
 
     override fun read(buffer: ByteArray, timeoutMillis: Int): Int {
         if (unplugged) throw IOException("USB device gone")

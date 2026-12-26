@@ -24,6 +24,10 @@ class DeviceGroupOutput(val devices: List<LedOutput>) : LedOutput {
         for ((k, d) in devices.withIndex()) d.show(LedFrame.solid(d.ledCount, frame[k + 1]))
     }
 
+    override suspend fun awaitSent() {
+        for (d in devices) d.awaitSent()
+    }
+
     override fun release() {
         for (d in devices) d.release()
     }

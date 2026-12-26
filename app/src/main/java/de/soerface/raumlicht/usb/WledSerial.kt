@@ -23,8 +23,12 @@ interface SerialPort : Closeable {
     @Throws(IOException::class)
     fun setBaudRate(baud: Int)
 
+    /**
+     * Writes [bytes]; returns how many the device took within [timeoutMillis] (fewer: it did not
+     * keep up, the rest was not sent). Throws only if the port is gone.
+     */
     @Throws(IOException::class)
-    fun write(bytes: ByteArray, timeoutMillis: Int)
+    fun write(bytes: ByteArray, timeoutMillis: Int): Int
 
     /** Reads what has arrived, waiting at most [timeoutMillis] for the first byte; 0 on timeout. */
     @Throws(IOException::class)
@@ -35,7 +39,13 @@ interface SerialPort : Closeable {
 }
 
 /** Errors of the USB connection; the message starts with "USB:" (see `friendlyError`). */
-class UsbWledException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class UsbWledException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/**
+ * A frame or request that did not get through this time (the link is busy, WLED did not take
+ * the bytes in time); the link itself is fine. An output drops the frame and goes on.
+ */
+class UsbTransientException(message: String) : UsbWledException(message)
 
 /** What WLED answers to a JSON command with `"v":true` over serial. */
 @Serializable

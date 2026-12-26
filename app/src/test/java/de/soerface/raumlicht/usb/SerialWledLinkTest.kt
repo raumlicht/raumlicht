@@ -168,14 +168,118 @@ class SerialWledLinkTest {
     }
 
     @Test
-    fun unpluggedIsLostAtOnce() {
+    fun aPortErrorIsNotYetALossThreeInARowAre() {
+        // one failed transfer may be a hiccup; unplugging is reported by Android's detach broadcast
         val esp = FakeWledEsp()
         val l = link(esp)
         l.connect()
         esp.unplugged = true
         val e = assertThrows(UsbWledException::class.java) { l.writeFrame(WledSerial.adalight(LedFrame.black(139))) }
         assertTrue(e.message!!.startsWith("USB:"))
+        assertEquals(SerialWledLink.Phase.READY, l.phase)
+        repeat(2) { assertThrows(UsbWledException::class.java) { l.writeFrame(WledSerial.adalight(LedFrame.black(139))) } }
         assertEquals(SerialWledLink.Phase.LOST, l.phase)
+        assertEquals(3, l.frameErrors)
+    }
+
+    @Test
+    fun slowNativeUsbTakesAFrameInSeveralWrites() {
+        // the C3's USB-Serial/JTAG takes WLED's pace: one write gets only part of the frame
+        val esp = FakeWledEsp(leds = 300, native = true)
+        val l = link(esp)
+        l.connect()
+        esp.takePerMs = 1 // 906 bytes: 906 ms, longer than one write's 500 ms
+        l.writeFrame(WledSerial.adalight(LedFrame.solid(300, 0x102030)))
+        assertTrue(esp.partialWrites >= 1)
+        assertEquals(listOf(LedFrame.solid(300, 0x102030)), esp.frames)
+        assertTrue(esp.idle)
+        assertEquals(1, l.framesSent)
+    }
+
+    @Test
+    fun aFrameWledDoesNotTakeInTimeIsDroppedNotLostAndFinishedBeforeAnythingElse() {
+        val esp = FakeWledEsp(leds = 139, native = true)
+        val l = link(esp)
+        l.connect()
+        // WLED stalls, then takes a trickle: only part of the frame goes out in time
+        esp.stallUntil = esp.now + 900
+        esp.takePerMs = 1
+        val frame = WledSerial.adalight(LedFrame.solid(139, 0x0000ff))
+        assertThrows(UsbTransientException::class.java) { l.writeFrame(frame) }
+        assertEquals(SerialWledLink.Phase.READY, l.phase)
+        assertFalse(esp.idle) // WLED's parser is inside the frame
+        assertTrue(esp.frames.isEmpty())
+        esp.takePerMs = Int.MAX_VALUE
+        // a command goes only after the rest of the cut frame: never parsed as pixels
+        val reply = l.command("{\"on\":false}")
+        assertFalse(reply.state.on)
+        assertFalse(esp.on)
+        assertEquals(listOf(LedFrame.solid(139, 0x0000ff)), esp.frames)
+        assertTrue(esp.idle)
+    }
+
+    @Test
+    fun theNextFrameAlsoWaitsForTheRestOfACutOne() {
+        val esp = FakeWledEsp(leds = 139, native = true)
+        val l = link(esp)
+        l.connect()
+        esp.stallUntil = esp.now + 950
+        esp.takePerMs = 1
+        assertThrows(UsbTransientException::class.java) { l.writeFrame(WledSerial.adalight(LedFrame.solid(139, 1))) }
+        esp.takePerMs = Int.MAX_VALUE
+        l.writeFrame(WledSerial.adalight(LedFrame.solid(139, 2)))
+        assertEquals(listOf(LedFrame.solid(139, 1), LedFrame.solid(139, 2)), esp.frames)
         assertEquals(1, l.frameErrors)
+        assertEquals(1, l.framesSent)
+    }
+
+    @Test
+    fun aStalledWledIsNotLost() {
+        // WLED busy for seconds (a flash write): frames are dropped, the link stays
+        val esp = FakeWledEsp(leds = 139, native = true)
+        val l = link(esp)
+        l.connect()
+        esp.stallUntil = esp.now + 3_500
+        repeat(3) { assertThrows(UsbTransientException::class.java) { l.writeFrame(WledSerial.adalight(LedFrame.solid(139, it))) } }
+        assertEquals(SerialWledLink.Phase.READY, l.phase)
+        l.writeFrame(WledSerial.adalight(LedFrame.solid(139, 9)))
+        // none of the stalled frames was started: only the last one arrives
+        assertEquals(listOf(LedFrame.solid(139, 9)), esp.frames)
+        assertTrue(esp.idle)
+    }
+
+    @Test
+    fun whileFramesFlowStatusQuestionsDoNotTouchThePort() {
+        val esp = FakeWledEsp(leds = 139, native = true)
+        val l = link(esp)
+        l.connect()
+        val asked = esp.versionRequests
+        val json = esp.jsonRequests
+        l.writeFrame(WledSerial.adalight(LedFrame.black(139)))
+        val info = l.info(maxAgeMillis = 0)
+        assertTrue(info.live)
+        assertEquals("USB Adalight/TPM2", info.lm)
+        assertTrue(l.ping())
+        l.state(maxAgeMillis = 0)
+        assertEquals(asked, esp.versionRequests)
+        assertEquals(json, esp.jsonRequests)
+        // the stream stopped: asked again
+        esp.now += SerialWledLink.STREAMING_MILLIS
+        assertTrue(l.ping())
+        assertEquals(asked + 1, esp.versionRequests)
+    }
+
+    @Test
+    fun reconnectFinishesACutFrame() {
+        val esp = FakeWledEsp(leds = 139, native = true)
+        val l = link(esp)
+        l.connect()
+        esp.stallUntil = esp.now + 950
+        esp.takePerMs = 1
+        assertThrows(UsbTransientException::class.java) { l.writeFrame(WledSerial.adalight(LedFrame.solid(139, 3))) }
+        esp.takePerMs = Int.MAX_VALUE
+        l.connect(bootMillis = 1_000)
+        assertEquals(SerialWledLink.Phase.READY, l.phase)
+        assertEquals(1, esp.frames.size)
     }
 }

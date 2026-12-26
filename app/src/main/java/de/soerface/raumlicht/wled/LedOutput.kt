@@ -13,6 +13,13 @@ interface LedOutput {
     suspend fun show(frame: LedFrame)
 
     /**
+     * Suspends until the frame passed to the last [show] has left the phone (written to the
+     * network or the cable), so a caller that times what the strip shows (the calibration) can
+     * take its timestamp after it. Outputs that send at once return at once (the default).
+     */
+    suspend fun awaitSent() {}
+
+    /**
      * Stops streaming (no more keep-alives) without closing, so the device falls back to its own
      * effects after its realtime timeout. The next [show] resumes streaming.
      */

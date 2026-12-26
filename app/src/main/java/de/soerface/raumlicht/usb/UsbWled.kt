@@ -14,6 +14,7 @@ import com.hoho.android.usbserial.driver.Ch34xSerialDriver
 import com.hoho.android.usbserial.driver.Cp21xxSerialDriver
 import com.hoho.android.usbserial.driver.FtdiSerialDriver
 import com.hoho.android.usbserial.driver.ProlificSerialDriver
+import com.hoho.android.usbserial.driver.SerialTimeoutException
 import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
@@ -37,25 +38,32 @@ private inline fun trying(block: () -> Unit) {
     }
 }
 
-/** A port of usb-serial-for-android as a [SerialPort]. */
+/**
+ * A port of usb-serial-for-android as a [SerialPort]. Input is read all the time in the
+ * background ([InputPump]): the ESP32-C3/S3 USB-Serial/JTAG only takes data while the host polls.
+ * Output goes in packets of the endpoint size; a write that times out reports how far it got.
+ */
 class AndroidSerialPort(private val port: UsbSerialPort, vendorId: Int) : SerialPort {
     override val hasBaudRate: Boolean = vendorId != ESPRESSIF_VID
 
+    private val input = InputPump({ buf, timeout -> port.read(buf, timeout) })
+
     override fun setBaudRate(baud: Int) = port.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
 
-    override fun write(bytes: ByteArray, timeoutMillis: Int) = port.write(bytes, timeoutMillis.coerceAtLeast(1))
-
-    override fun read(buffer: ByteArray, timeoutMillis: Int): Int = port.read(buffer, timeoutMillis.coerceAtLeast(1))
-
-    override fun purgeInput() {
-        try {
-            port.purgeHwBuffers(false, true)
-        } catch (e: Exception) {
-            // not every chip can (CDC): the line reader skips old lines anyway
-        }
+    override fun write(bytes: ByteArray, timeoutMillis: Int): Int = try {
+        port.write(bytes, timeoutMillis.coerceAtLeast(1))
+        bytes.size
+    } catch (e: SerialTimeoutException) {
+        // the device took only part of it (WLED busy): the caller finishes the frame later
+        e.bytesTransferred
     }
 
+    override fun read(buffer: ByteArray, timeoutMillis: Int): Int = input.read(buffer, timeoutMillis.coerceAtLeast(1))
+
+    override fun purgeInput() = input.clear()
+
     override fun close() {
+        input.close()
         trying { port.close() }
     }
 }

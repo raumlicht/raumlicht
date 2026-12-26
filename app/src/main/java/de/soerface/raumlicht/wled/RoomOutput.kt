@@ -75,6 +75,11 @@ class RoomOutput(
         }
     }
 
+    /** Waits for every device's output ([LedOutput.awaitSent]). */
+    override suspend fun awaitSent() {
+        for (o in outputs) o.awaitSent()
+    }
+
     override fun release() {
         synchronized(lock) { streaming = false }
         for (d in outputs.indices) if (!synchronized(lock) { overlaid[d] }) outputs[d].release()

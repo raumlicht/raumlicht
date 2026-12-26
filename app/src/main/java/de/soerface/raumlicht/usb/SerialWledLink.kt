@@ -16,8 +16,13 @@ import kotlin.concurrent.withLock
  * Blocking; call it from an IO thread. [clock] and [sleep] are injected so the tests run against a
  * simulated WLED without waiting.
  *
- * A port error (cable pulled) or three unanswered requests in a row (WLED restarted, and so went
- * back to 115200 baud) make the link [Phase.LOST]: [connect] again.
+ * Busy moments are not losses: a frame WLED does not take in time is dropped
+ * ([UsbTransientException]) for the caller, but its rest is sent before anything else goes out, so WLED's Adalight parser is back at a frame header and a `v` or JSON command
+ * never lands inside a frame. While frames flow, status questions are answered from the last
+ * reply without touching the port (the frames show the link works; a `v` would only cost time).
+ * Three port errors or three unanswered requests in a row (WLED restarted, and so went back to
+ * 115200 baud) make the link [Phase.LOST]: [connect] again. Unplugging is the hub's business
+ * (Android's detach broadcast closes the link at once).
  */
 class SerialWledLink(
     val port: SerialPort,
@@ -53,6 +58,11 @@ class SerialWledLink(
         private set
 
     private var noAnswers = 0
+    private var portErrors = 0
+    /** The rest of an Adalight frame that WLED did not take whole (sent before anything else). */
+    private var pending: ByteArray? = null
+    /** When the last frame went out whole (ms of [clock]); frames flow while it is recent. */
+    @Volatile private var lastFrameAt = Long.MIN_VALUE / 2
     private val lock = ReentrantLock()
     private val reader = LineReader()
     private val buf = ByteArray(4096)
@@ -71,7 +81,14 @@ class SerialWledLink(
         phase = Phase.DETECTING
         steps = emptyList()
         noAnswers = 0
+        portErrors = 0
         try {
+            // a frame cut off before (WLED reset or not, we cannot tell): try to complete it
+            try {
+                settle()
+            } catch (e: UsbTransientException) {
+                pending = null
+            }
             val v = detect(bootMillis) ?: throw UsbWledException(
                 if (port.hasBaudRate) "USB: no answer from WLED at any baud rate" else "USB: no answer from WLED on native USB",
             )
@@ -106,7 +123,7 @@ class SerialWledLink(
             for (rate in WledSerial.BAUD_RATES) {
                 if (round == 0 && rate == WledSerial.DEFAULT_BAUD) continue
                 setBaud(rate)
-                if (round == 1) port.write(ByteArray(FLUSH_BYTES), 500)
+                if (round == 1) writeAll(ByteArray(FLUSH_BYTES), 500)
                 (askVersion(250) ?: askVersion(250))?.let { return it }
             }
         }
@@ -117,7 +134,7 @@ class SerialWledLink(
     private fun askVersion(timeoutMillis: Long): String? {
         port.purgeInput()
         reader.clear()
-        port.write(byteArrayOf(WledSerial.VERSION_COMMAND), 200)
+        if (!send(byteArrayOf(WledSerial.VERSION_COMMAND), 300)) return null
         return readLine(timeoutMillis) { WledSerial.parseVersion(it) }
     }
 
@@ -148,7 +165,7 @@ class SerialWledLink(
             val code = WledSerial.baudCommand(rate) ?: continue
             port.purgeInput()
             reader.clear()
-            port.write(byteArrayOf(code), 200)
+            send(byteArrayOf(code), 300)
             // "Baud is now <rate>", still at the old rate (not there if WLED cannot send)
             readLine(300) { it.takeIf { l -> "Baud is now" in l } }
             sleep(20)
@@ -160,7 +177,7 @@ class SerialWledLink(
             step("$rate baud failed")
             // it switched, but its answers do not come through: ask it back to 115200 at this
             // rate (our bytes may still reach it), then see where it is
-            WledSerial.baudCommand(WledSerial.DEFAULT_BAUD)?.let { back -> port.write(byteArrayOf(back), 200) }
+            WledSerial.baudCommand(WledSerial.DEFAULT_BAUD)?.let { back -> send(byteArrayOf(back), 300) }
             sleep(20)
             detect(1_000) ?: throw UsbWledException("USB: WLED stopped answering after switching to $rate baud")
             if (baud == rate) return
@@ -172,9 +189,45 @@ class SerialWledLink(
     private fun requestLocked(json: String): SerialReply? {
         port.purgeInput()
         reader.clear()
-        port.write(WledSerial.jsonCommand(json), 500)
+        if (!send(WledSerial.jsonCommand(json), 1_000)) return null
         // up to 16 KB of reply on the wire, plus WLED's own time
         return readLine(600 + WledSerial.wireMillis(16 * 1024, baud)) { WledSerial.parseReply(it) }
+    }
+
+    /**
+     * Writes all of [bytes] within [timeoutMillis], in as many writes as the device needs;
+     * returns how many went out.
+     */
+    private fun writeAll(bytes: ByteArray, timeoutMillis: Long): Int {
+        val end = clock() + timeoutMillis
+        var off = 0
+        while (off < bytes.size) {
+            val left = end - clock()
+            if (left <= 0) break
+            val part = if (off == 0) bytes else bytes.copyOfRange(off, bytes.size)
+            off += port.write(part, left.coerceIn(1, 500).toInt())
+        }
+        return off
+    }
+
+    /**
+     * Sends the rest of a frame cut off before ([pending]), so WLED's parser is back at a frame
+     * header. Throws [UsbTransientException] if WLED still does not take it.
+     */
+    private fun settle() {
+        val rest = pending ?: return
+        val n = writeAll(rest, SETTLE_MILLIS)
+        pending = if (n < rest.size) rest.copyOfRange(n, rest.size) else null
+        pending?.let { throw UsbTransientException("USB: WLED is not taking data (${it.size} bytes of a frame still to send)") }
+    }
+
+    /** A command: the parser back at a frame header first, then [bytes] whole. False if they did not go out in time. */
+    private fun send(bytes: ByteArray, timeoutMillis: Long): Boolean {
+        settle()
+        val n = writeAll(bytes, timeoutMillis)
+        // a command cut off: WLED ignores what follows the idle state's bytes anyway, except a
+        // JSON object it waits 100 ms for; nothing to complete
+        return n == bytes.size
     }
 
     private fun remember(reply: SerialReply) {
@@ -183,9 +236,9 @@ class SerialWledLink(
         infoAt = clock()
     }
 
-    /** Runs [block] on a ready link; a port error or the third unanswered request in a row loses it. */
-    private fun <T> ready(block: () -> T?): T {
-        if (!lock.tryLock(3, TimeUnit.SECONDS)) throw UsbWledException("USB: busy")
+    /** Runs [block] on a ready link, waiting up to [lockMillis] for it. */
+    private fun <T> ready(lockMillis: Long = 3_000, block: () -> T?): T {
+        if (!lock.tryLock(lockMillis, TimeUnit.MILLISECONDS)) throw UsbTransientException("USB: busy")
         try {
             if (phase != Phase.READY) throw UsbWledException(if (phase == Phase.DETECTING) "USB: connecting to WLED" else "USB: connection lost")
             val r = try {
@@ -193,9 +246,11 @@ class SerialWledLink(
             } catch (e: UsbWledException) {
                 throw e
             } catch (e: IOException) {
-                phase = Phase.LOST
+                // the port failed (cable pulled: the detach broadcast follows and closes the link)
+                if (++portErrors >= 3) phase = Phase.LOST
                 throw UsbWledException("USB: ${e.message ?: e}", e)
             }
+            portErrors = 0
             if (r == null) {
                 if (++noAnswers >= 3) phase = Phase.LOST
                 throw UsbWledException("USB: WLED did not answer (timeout)")
@@ -207,15 +262,25 @@ class SerialWledLink(
         }
     }
 
-    /** Whether WLED answers `v`. */
-    fun ping(): Boolean = runCatching { ready { askVersion(300) } }.isSuccess
+    /** Frames went out whole within the last [STREAMING_MILLIS]: the link works, no need to ask. */
+    val streaming: Boolean get() = phase == Phase.READY && clock() - lastFrameAt < STREAMING_MILLIS
+
+    private fun checkReady() {
+        if (phase != Phase.READY) throw UsbWledException(if (phase == Phase.DETECTING) "USB: connecting to WLED" else "USB: connection lost")
+    }
+
+    /** Whether WLED answers `v` (or takes our frames). */
+    fun ping(): Boolean = streaming || runCatching { ready { askVersion(300) } }.isSuccess
 
     /**
-     * WLED's info: the JSON reply if the last one is older than [maxAgeMillis] (it is 2-4 KB, the
-     * stream pauses meanwhile), else the last one after a `v` that shows WLED still answers.
+     * WLED's info: while frames flow the last reply (live, as WLED shows our frames), without a
+     * request in between; else the JSON reply if the last one is older than [maxAgeMillis] (it is
+     * 2-4 KB, the stream pauses meanwhile), else the last one after a `v` that shows WLED still
+     * answers.
      */
     fun info(maxAgeMillis: Long = INFO_MAX_AGE_MILLIS): WledInfo {
         val cached = info
+        if (cached != null && streaming) return cached.copy(live = true, lm = LIVE_MODE)
         if (cached != null && clock() - infoAt < maxAgeMillis) {
             ready { askVersion(300) }
             return cached
@@ -225,6 +290,7 @@ class SerialWledLink(
 
     fun state(maxAgeMillis: Long = INFO_MAX_AGE_MILLIS): WledState {
         val cached = state
+        if (cached != null && streaming) return cached
         if (cached != null && clock() - infoAt < maxAgeMillis) {
             ready { askVersion(300) }
             return cached
@@ -232,7 +298,7 @@ class SerialWledLink(
         return command("{\"v\":true}").state
     }
 
-    /** A JSON command; `"v":true` is added, the reply (state and info) is returned and remembered. */
+    /** A JSON command; `"v":true` is added, the reply (state and info) is returned and remembered. Goes between two frames. */
     fun command(json: String): SerialReply {
         val withV = if ("\"v\"" in json) json else json.trim().removeSuffix("}").trimEnd().let { if (it == "{") "{\"v\":true}" else "$it,\"v\":true}" }
         return ready { requestLocked(withV) }.also { remember(it) }
@@ -243,17 +309,39 @@ class SerialWledLink(
     /** Wire time of [bytes] at the current rate (native USB: none to speak of). */
     fun wireMillis(bytes: Int): Long = if (port.hasBaudRate) WledSerial.wireMillis(bytes, baud) else 0
 
-    /** Writes one Adalight frame (whole, never cut by a JSON command). */
+    /**
+     * Writes one Adalight frame, whole: commands go only between frames. If WLED does not take
+     * all of it in time (busy), the frame is dropped ([UsbTransientException]) and the rest of it
+     * is sent as zeros before the next thing goes out. Blocking until written.
+     */
     fun writeFrame(bytes: ByteArray) {
-        try {
-            ready {
-                port.write(bytes, (wireMillis(bytes.size) * 2 + 500).toInt())
-                framesSent++
-                Unit
-            }
-        } catch (e: IOException) {
+        if (!lock.tryLock(FRAME_LOCK_MILLIS, TimeUnit.MILLISECONDS)) {
             frameErrors++
-            throw e
+            throw UsbTransientException("USB: busy")
+        }
+        try {
+            checkReady()
+            try {
+                settle()
+                val n = writeAll(bytes, maxOf(FRAME_WRITE_MILLIS, wireMillis(bytes.size) * 3))
+                if (n < bytes.size) {
+                    // none of it taken: nothing to finish; part of it: the rest goes first next time
+                    pending = if (n > 0) bytes.copyOfRange(n, bytes.size) else null
+                    throw UsbTransientException("USB: WLED took only $n of ${bytes.size} bytes in time")
+                }
+            } catch (e: UsbWledException) {
+                frameErrors++
+                throw e
+            } catch (e: IOException) {
+                frameErrors++
+                if (++portErrors >= 3) phase = Phase.LOST
+                throw UsbWledException("USB: ${e.message ?: e}", e)
+            }
+            portErrors = 0
+            framesSent++
+            lastFrameAt = clock()
+        } finally {
+            lock.unlock()
         }
     }
 
@@ -270,6 +358,16 @@ class SerialWledLink(
 
     companion object {
         const val INFO_MAX_AGE_MILLIS = 10_000L
+        /** Frames within this long count as "streaming": no status requests then. */
+        const val STREAMING_MILLIS = 2_000L
+        /** How long a frame waits for the link (a JSON reply, a reconnect) before it is dropped. */
+        const val FRAME_LOCK_MILLIS = 300L
+        /** How long WLED may take to accept one frame (native USB: it reads between LED updates). */
+        const val FRAME_WRITE_MILLIS = 1_000L
+        /** How long the rest of a cut frame may take. */
+        const val SETTLE_MILLIS = 1_000L
+        /** What WLED's info says while it shows Adalight frames. */
+        const val LIVE_MODE = "USB Adalight/TPM2"
         /** Zeros sent to complete an Adalight frame cut off half-way (up to ~680 LEDs). */
         const val FLUSH_BYTES = 2048
     }
