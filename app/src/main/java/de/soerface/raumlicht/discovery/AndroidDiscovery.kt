@@ -64,10 +64,16 @@ object LocalNetworkInfo {
             (listOfNotNull(c.activeNetwork) + runCatching { c.allNetworks.toList() }.getOrDefault(emptyList())).distinct().mapNotNull { n ->
                 val caps = c.getNetworkCapabilities(n) ?: return@mapNotNull null
                 val lp = c.getLinkProperties(n) ?: return@mapNotNull null
+                // the own hotspot / tethering, listed as a network since Android 15
+                val localOnly = Build.VERSION.SDK_INT >= 35 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK)
+                // TRANSPORT_VPN is set on every VPN network (the same as NET_CAPABILITY_NOT_VPN missing);
+                // a VPN also reports its underlying transport (Wi-Fi), so it is checked first
                 val kind = when {
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetKind.VPN
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetKind.WIFI
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) || caps.hasTransport(NetworkCapabilities.TRANSPORT_USB) -> NetKind.ETHERNET
+                    // Bluetooth tethering of the phone itself (local-only): ScanPlan.kindOf makes it TETHERING
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) && localOnly -> NetKind.ETHERNET
                     else -> null
                 }
                 // mobile data, and anything we do not know (satellite, …): never swept
@@ -82,6 +88,8 @@ object LocalNetworkInfo {
                     routes = lp.routes.filter { !it.isDefaultRoute && it.destination.address is Inet4Address }
                         .mapNotNull { r -> r.destination.address.hostAddress?.let { it to r.destination.prefixLength } },
                     handle = n.networkHandle,
+                    localOnly = localOnly,
+                    hasDefaultRoute = lp.routes.any { it.isDefaultRoute },
                 )
             }
         }.orEmpty()

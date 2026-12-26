@@ -60,7 +60,22 @@ data class SeenNetwork(
     val routes: List<Pair<String, Int>> = emptyList(),
     /** Handle of the Android `Network`, to route the sweep through it. */
     val handle: Long? = null,
+    /**
+     * A local-only network (NET_CAPABILITY_LOCAL_NETWORK, Android 15+): the phone's own
+     * hotspot or tethering, which newer Android lists with TRANSPORT_WIFI / USB.
+     */
+    val localOnly: Boolean = false,
+    /** Has a default route (a Wi-Fi the phone is a client of has one; its own hotspot not). */
+    val hasDefaultRoute: Boolean = true,
 )
+
+/**
+ * A connected VPN that is not swept: it has only a single address (/32, /31) or only a
+ * default route (full tunnel, typical for WireGuard, Tailscale), or it would run over mobile
+ * data ([overMobileData]). Shown with [address] and the hint to enter a range; [suggestion]
+ * (the /24 of its address) prefills the range field.
+ */
+data class VpnHint(val iface: String?, val address: String?, val suggestion: String?, val overMobileData: Boolean)
 
 /** A network interface from `java.net.NetworkInterface` (finds the own hotspot and tethering). */
 data class SeenInterface(val name: String, val addresses: List<Pair<String, Int>>)
@@ -75,6 +90,11 @@ data class ScanTarget(
     val own: Long?,
     val iface: String?,
     val handle: Long?,
+    /**
+     * The interface of a VPN that reaches the same network too; it is swept once, through this
+     * (non-VPN) network.
+     */
+    val alsoVpn: String? = null,
 ) {
     val id: String get() = "$kind $cidr"
 
@@ -113,6 +133,8 @@ object ScanPlan {
 
     /** Interfaces ConnectivityManager does not list: the own hotspot and tethering. */
     private val HOTSPOT_NAMES = listOf("ap", "swlan", "softap", "wlan", "wigig")
+    /** VPN interfaces (only used when ConnectivityManager does not list the VPN). */
+    private val VPN_NAMES = listOf("tun", "wg", "ppp", "ipsec", "tailscale", "nordlynx", "utun", "zt")
     private val TETHER_NAMES = listOf("rndis", "usb", "ncm", "bt-pan", "bnep")
 
     /**
@@ -126,14 +148,19 @@ object ScanPlan {
         val out = ArrayList<ScanTarget>()
         val cellularIfaces = networks.filter { it.cellular }.flatMap { it.interfaces }.toSet()
         val knownIfaces = networks.flatMap { it.interfaces }.toSet()
-        val local = networks.any { !it.cellular && (it.kind == NetKind.WIFI || it.kind == NetKind.ETHERNET) }
+        val local = hasLocal(networks)
         fun add(kind: NetKind, ip: String, prefix: Int, own: Boolean, iface: String?, handle: Long?) {
             val v = Ipv4.parse(ip) ?: return
             // the own network may be large (swept around the own address); a route only up to a /16
             if (prefix !in (if (own) 8 else MIN_ROUTE_PREFIX)..30) return
             if (!usable(v)) return
             val cidr = Cidr.of(v, prefix)
-            if (out.any { it.cidr == cidr }) return
+            val i = out.indexOfFirst { it.cidr == cidr }
+            if (i >= 0) {
+                // the same network through a VPN (e.g. the home LAN while at home): swept once, not via the VPN
+                if (kind == NetKind.VPN && out[i].kind != NetKind.VPN && out[i].alsoVpn == null) out[i] = out[i].copy(alsoVpn = iface ?: "vpn")
+                return
+            }
             out += ScanTarget(kind, cidr, if (own) v else null, iface, handle)
         }
         val ordered = networks.filterNot { it.cellular }.sortedBy { if (it.kind == NetKind.VPN) 1 else 0 }
@@ -141,15 +168,87 @@ object ScanPlan {
             if (n.kind == NetKind.VPN && !local) continue
             if (n.interfaces.any { it in cellularIfaces || cellularName(it) }) continue
             val iface = n.interfaces.firstOrNull()
-            for ((ip, p) in n.addresses) add(n.kind, ip, p, own = true, iface, n.handle)
+            val kind = kindOf(n, networks)
+            for ((ip, p) in n.addresses) add(kind, ip, p, own = true, iface, n.handle)
             if (n.kind == NetKind.VPN) {
-                for ((ip, p) in n.routes) add(n.kind, ip, p, own = false, iface, n.handle)
+                for (ip in singleAddressLans(n)) add(kind, ip, 24, own = true, iface, n.handle)
+                for ((ip, p) in n.routes) add(kind, ip, p, own = false, iface, n.handle)
             }
         }
         for (i in interfaces) {
             if (i.name in knownIfaces || i.name in cellularIfaces) continue
             val kind = interfaceKind(i.name) ?: continue
+            if (kind == NetKind.VPN && !local) continue
             for ((ip, p) in i.addresses) add(kind, ip, p, own = true, i.name, null)
+        }
+        return out
+    }
+
+    /**
+     * Single private addresses (/31, /32) of VPN [n] whose /24 the VPN routes (a route that
+     * contains it, or its default route). A FRITZ!Box IPsec VPN, for one, gives the phone a /32
+     * from its own LAN, and that LAN is where the strips are.
+     */
+    fun singleAddressLans(n: SeenNetwork): List<String> = n.addresses.filter { (ip, p) ->
+        val v = Ipv4.parse(ip) ?: return@filter false
+        if (p < 31 || !private(v)) return@filter false
+        val lan = Cidr.of(v, 24)
+        n.hasDefaultRoute || n.routes.any { (r, rp) -> rp <= 24 && Cidr.of(r, rp)?.let { lan.network in it } == true }
+    }.map { it.first }
+
+    /** 10/8, 172.16/12, 192.168/16. */
+    private fun private(ip: Long): Boolean {
+        val a = ip ushr 24
+        val b = (ip ushr 16) and 255
+        return a == 10L || (a == 172L && b in 16..31) || (a == 192L && b == 168L)
+    }
+
+    /**
+     * The kind a network is shown as. Newer Android lists the phone's own hotspot as a network
+     * with TRANSPORT_WIFI: it is a hotspot if it is local-only, or if it has no default route
+     * while another Wi-Fi (the one the phone is a client of) has one. USB/Ethernet that is
+     * local-only is tethering.
+     */
+    fun kindOf(n: SeenNetwork, networks: List<SeenNetwork>): NetKind = when {
+        n.kind == NetKind.WIFI && n.localOnly -> NetKind.HOTSPOT
+        n.kind == NetKind.WIFI && !n.hasDefaultRoute &&
+            networks.any { it !== n && it.kind == NetKind.WIFI && !it.cellular && !it.localOnly && it.hasDefaultRoute } -> NetKind.HOTSPOT
+        n.kind == NetKind.ETHERNET && n.localOnly -> NetKind.TETHERING
+        else -> n.kind
+    }
+
+    /** A Wi-Fi or Ethernet the phone is a client of is connected (not just its own hotspot). */
+    private fun hasLocal(networks: List<SeenNetwork>): Boolean =
+        networks.any { !it.cellular && kindOf(it, networks).let { k -> k == NetKind.WIFI || k == NetKind.ETHERNET } }
+
+    /**
+     * Connected VPNs that [targets] does not sweep (so they are not left out silently): from
+     * ConnectivityManager, and VPN-like interfaces it does not list.
+     */
+    fun vpnHints(networks: List<SeenNetwork>, interfaces: List<SeenInterface>, targets: List<ScanTarget>): List<VpnHint> {
+        val local = hasLocal(networks)
+        val knownIfaces = networks.flatMap { it.interfaces }.toSet()
+        fun hint(iface: String?, addresses: List<Pair<String, Int>>): VpnHint {
+            val a = addresses.firstOrNull { Ipv4.parse(it.first)?.let(::usable) == true }
+            return VpnHint(
+                iface,
+                a?.let { "${it.first}/${it.second}" },
+                a?.let { Cidr.of(it.first, 24).toString() },
+                overMobileData = !local,
+            )
+        }
+        val out = ArrayList<VpnHint>()
+        for (n in networks) {
+            if (n.kind != NetKind.VPN || n.cellular) continue
+            val iface = n.interfaces.firstOrNull()
+            val swept = targets.any { t ->
+                (t.kind == NetKind.VPN && t.handle != null && t.handle == n.handle) || (iface != null && t.alsoVpn == iface)
+            }
+            if (!swept) out += hint(n.interfaces.firstOrNull(), n.addresses)
+        }
+        for (i in interfaces) {
+            if (i.name in knownIfaces || interfaceKind(i.name) != NetKind.VPN || i.addresses.isEmpty()) continue
+            if (targets.none { it.iface == i.name || it.alsoVpn == i.name }) out += hint(i.name, i.addresses)
         }
         return out
     }
@@ -162,8 +261,8 @@ object ScanPlan {
     fun defaultIsLocal(networks: List<SeenNetwork>, default: Long?): Boolean {
         val d = networks.firstOrNull { it.handle != null && it.handle == default } ?: return false
         if (d.cellular) return false
-        val local = networks.any { !it.cellular && (it.kind == NetKind.WIFI || it.kind == NetKind.ETHERNET) }
-        return d.kind == NetKind.WIFI || d.kind == NetKind.ETHERNET || (d.kind == NetKind.VPN && local)
+        val k = kindOf(d, networks)
+        return k == NetKind.WIFI || k == NetKind.ETHERNET || (k == NetKind.VPN && hasLocal(networks))
     }
 
     /** How to reach a typed-in range: through one of the networks, the default routing, or not at all. */
@@ -195,11 +294,12 @@ object ScanPlan {
         return targets.any { ip in it.cidr }
     }
 
-    /** Hotspot, tethering or Ethernet by name; null for interfaces never swept (cellular, loopback, …). */
+    /** VPN, hotspot, tethering or Ethernet by name; null for interfaces never swept (cellular, loopback, …). */
     fun interfaceKind(name: String): NetKind? {
         val n = name.lowercase()
-        if (cellularName(n) || NEVER_NAMES.any { n.startsWith(it) } || n.startsWith("tun")) return null
+        if (cellularName(n) || NEVER_NAMES.any { n.startsWith(it) }) return null
         return when {
+            VPN_NAMES.any { n.startsWith(it) } -> NetKind.VPN
             TETHER_NAMES.any { n.startsWith(it) } -> NetKind.TETHERING
             HOTSPOT_NAMES.any { n.startsWith(it) } -> NetKind.HOTSPOT
             n.startsWith("eth") -> NetKind.ETHERNET

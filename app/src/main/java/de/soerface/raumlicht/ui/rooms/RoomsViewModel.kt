@@ -21,6 +21,7 @@ import de.soerface.raumlicht.discovery.RangeInput
 import de.soerface.raumlicht.discovery.ScanPlan
 import de.soerface.raumlicht.discovery.ScanTarget
 import de.soerface.raumlicht.discovery.SweepPart
+import de.soerface.raumlicht.discovery.VpnHint
 import de.soerface.raumlicht.discovery.WledFinder
 import de.soerface.raumlicht.rooms.Room
 import de.soerface.raumlicht.rooms.RoomDevice
@@ -60,6 +61,8 @@ data class NetworkProgress(
     val probed: Int = 0,
     /** The network's size if only part of it is swept (the nearest addresses), else null. */
     val of: Long? = null,
+    /** A VPN reaches this network too; it is swept through this one. */
+    val alsoVpn: Boolean = false,
 )
 
 /** A network only part of which was swept: "search further" can add [count] more addresses. */
@@ -76,6 +79,8 @@ data class FinderState(
     val mdnsHits: Int = 0,
     /** What "search further" offers once the search is done. */
     val more: List<MoreOption> = emptyList(),
+    /** Connected VPNs that are not swept (single address or full tunnel): a range has to be entered. */
+    val vpnHints: List<VpnHint> = emptyList(),
 ) {
     val total: Int get() = networks.sumOf { it.total }
     val probed: Int get() = networks.sumOf { it.probed }
@@ -363,11 +368,12 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         finder.nodeFilter = { ScanPlan.mayProbe(it, t, local) }
         val hosts = ScanPlan.withoutDuplicates(targets.map { it.autoHosts() })
         val sweeps = targets.zip(hosts).filter { it.second.isNotEmpty() }.map { (t, h) ->
-            Sweep(NetworkProgress(t.id, t.kind, t.cidr.toString(), h.size, of = if (t.partial) t.hostCount() else null), h, t.handle)
+            Sweep(NetworkProgress(t.id, t.kind, t.cidr.toString(), h.size, of = if (t.partial) t.hostCount() else null, alsoVpn = t.alsoVpn != null), h, t.handle)
         }
         _finder.value = FinderState(
             scanning = true,
             networks = sweeps.map { it.progress },
+            vpnHints = ScanPlan.vpnHints(snapshot.networks, snapshot.interfaces, targets),
             error = if (targets.isEmpty()) app.getString(R.string.finder_no_wifi) else null,
         )
         run(sweeps, mdnsOn = targets.mapNotNull { it.handle }.toSet())

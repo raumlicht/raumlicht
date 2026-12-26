@@ -92,7 +92,14 @@ is, and shows the room it is already in. Sources, all at once:
   Wi-Fi, Ethernet (also USB), VPN (its own subnet and its routes up to a /16, not a default
   route), and the phone's **own hotspot / USB or Bluetooth tethering**, which ConnectivityManager
   does not list (found with `java.net.NetworkInterface`: `ap*`, `swlan*`, `wlan*`, `rndis*`,
-  `ncm*`, `bt-pan` …). **Mobile data is never swept**: cellular networks and interfaces
+  `ncm*`, `bt-pan` …). Android 15+ lists the own hotspot as a network with TRANSPORT_WIFI: it
+  counts as hotspot if it has NET_CAPABILITY_LOCAL_NETWORK, or no default route while the Wi-Fi
+  the phone is a client of has one (`ScanPlan.kindOf`). VPNs are recognised by TRANSPORT_VPN,
+  and by interface name (`tun*`, `wg*`, `tailscale*` …) if ConnectivityManager does not list
+  them (a VPN that excludes the app). A VPN with only a /32 (/31) address or only a default
+  route (full tunnel, e.g. WireGuard, Tailscale) is not swept but shown with its address and
+  the hint to enter a range under "Search further", prefilled with its /24
+  (`ScanPlan.vpnHints`). **Mobile data is never swept**: cellular networks and interfaces
   (`rmnet*`, `ccmni*`, clat's `v4-*` …) are left out, and a VPN only counts while a Wi-Fi or
   Ethernet network is connected. Each network is swept with its real prefix, nearest addresses
   first; automatically at most 1022 addresses per network (a /22; larger networks around the

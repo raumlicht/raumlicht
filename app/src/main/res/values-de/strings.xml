@@ -371,6 +371,9 @@
     <string name="finder_range_invalid">Gib einen Bereich ein, z. B. 192.168.2.0/24, 10.0.0.20-10.0.0.80 oder 10.0.0.20-80.</string>
     <string name="finder_range_too_large">Das sind %1$d Adressen; höchstens %2$d auf einmal.</string>
     <string name="finder_range_no_network">Nur über mobile Daten erreichbar, die werden nie durchsucht. Verbinde dich zuerst mit einem WLAN.</string>
+    <string name="finder_vpn_enter_range">Nur eine einzelne Adresse oder der ganze Verkehr: nichts automatisch zu durchsuchen. Trag den Bereich der Streifen unter „Weiter suchen“ ein.</string>
+    <string name="finder_vpn_mobile">Läuft ohne WLAN über mobile Daten: wird nicht durchsucht.</string>
+    <string name="finder_net_also_vpn">(auch im VPN; hier durchsucht, nicht übers VPN)</string>
     <string name="finder_range_search">Suchen</string>
     <string name="identify_title">Welcher Streifen ist wo?</string>
     <string name="identify_nothing">Keine Streifen zum Suchen.</string>

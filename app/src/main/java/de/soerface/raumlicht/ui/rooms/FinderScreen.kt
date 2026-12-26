@@ -51,6 +51,7 @@ import de.soerface.raumlicht.discovery.FoundVia
 import de.soerface.raumlicht.discovery.NetKind
 import de.soerface.raumlicht.discovery.RangeInput
 import de.soerface.raumlicht.discovery.ScanPlan
+import de.soerface.raumlicht.discovery.VpnHint
 import de.soerface.raumlicht.rooms.Mac
 import de.soerface.raumlicht.ui.DeviceStatus
 import de.soerface.raumlicht.ui.DeviceViewModel
@@ -132,6 +133,7 @@ fun FinderRoute(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             finder.networks.forEach { n -> NetworkRow(n, finder.scanning) }
+            finder.vpnHints.forEach { h -> VpnHintRow(h) }
             finder.error?.let { Text(it, color = Amber, style = MaterialTheme.typography.bodySmall) }
 
             if (finder.found.isNotEmpty()) {
@@ -190,7 +192,11 @@ fun FinderRoute(
             }
 
             if (!finder.scanning) {
-                SearchFurther(finder.more, expandedAtFirst = finder.found.isEmpty(), onMore = roomsViewModel::scanMore, onRange = roomsViewModel::scanRange)
+                SearchFurther(
+                    finder.more,
+                    expandedAtFirst = finder.found.isEmpty() || finder.vpnHints.any { !it.overMobileData },
+                    suggestion = finder.vpnHints.firstOrNull { !it.overMobileData }?.suggestion,
+                    onMore = roomsViewModel::scanMore, onRange = roomsViewModel::scanRange)
             }
 
             Text(stringResource(R.string.finder_enter_address), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
@@ -236,7 +242,11 @@ fun FinderRoute(
 private fun NetworkRow(n: NetworkProgress, scanning: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(stringResource(R.string.finder_net, n.kind.label(), n.range), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            Text(
+                stringResource(R.string.finder_net, n.kind.label(), n.range) + if (n.alsoVpn) " " + stringResource(R.string.finder_net_also_vpn) else "",
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f),
+            )
             Text(
                 if (n.of != null) stringResource(R.string.finder_net_count_partial, n.probed, n.total, n.of)
                 else stringResource(R.string.finder_net_count, n.probed, n.total),
@@ -250,6 +260,22 @@ private fun NetworkRow(n: NetworkProgress, scanning: Boolean) {
     }
 }
 
+/** A connected VPN that is not swept: its address and what to do. */
+@Composable
+private fun VpnHintRow(h: VpnHint) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            stringResource(R.string.finder_net, stringResource(R.string.finder_kind_vpn), h.address ?: h.iface.orEmpty()),
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Text(
+            stringResource(if (h.overMobileData) R.string.finder_vpn_mobile else R.string.finder_vpn_enter_range),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /**
  * "Search further": the rest of networks that were swept only in part, and a range of one's own
  * (CIDR or from-to). Open at once when nothing was found, else behind a button.
@@ -258,11 +284,13 @@ private fun NetworkRow(n: NetworkProgress, scanning: Boolean) {
 private fun SearchFurther(
     more: List<MoreOption>,
     expandedAtFirst: Boolean,
+    /** Prefills the range field (a VPN's /24). */
+    suggestion: String?,
     onMore: (String) -> Unit,
     onRange: (String) -> RangeInput.Result,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var range by rememberSaveable { mutableStateOf("") }
+    var range by rememberSaveable(suggestion) { mutableStateOf(suggestion.orEmpty()) }
     var error by remember { mutableStateOf<RangeInput.Result?>(null) }
     if (!expanded && !expandedAtFirst) {
         TextButton(onClick = { expanded = true }) { Text(stringResource(R.string.finder_more_open)) }
