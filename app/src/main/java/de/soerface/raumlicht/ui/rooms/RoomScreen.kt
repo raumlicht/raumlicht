@@ -133,16 +133,16 @@ fun RoomRoute(
                             val st = session?.devices?.firstOrNull { it.deviceId == d.id }?.let { s ->
                                 statuses[d.id]?.let { p -> s.copy(online = p.online, live = p.live) } ?: s
                             } ?: statuses[d.id] ?: DeviceStatus(
-                                deviceId = d.id, label = d.label, host = d.host,
+                                deviceId = d.id, label = d.label, host = d.address,
                                 online = if (d.simulated) true else null, ledCount = d.ledCount, rgbw = d.rgbw, simulated = d.simulated,
                             )
                             val inSession = session != null && deviceViewModel.isStreamingTo(d.id)
-                            val blinking = device.blinking == d.id || blinkingHost == d.host
+                            val blinking = device.blinking == d.id || blinkingHost == RoomsViewModel.blinkKey(d)
                             DeviceRow(st.copy(label = d.label), highlight = blinking) {
                                 IconButton(
                                     onClick = {
                                         if (inSession) deviceViewModel.blink(d.id)
-                                        else gate { roomsViewModel.blink(d.host, st.ledCount, st.rgbw) }
+                                        else gate { roomsViewModel.blink(d, st.ledCount, st.rgbw) }
                                     },
                                     enabled = !blinking && (inSession || (!d.simulated && st.ledCount > 0)),
                                 ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, d.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
@@ -249,7 +249,7 @@ fun RoomRoute(
         NameDialog(
             title = stringResource(R.string.roomsetup_rename_strip),
             initial = d.name,
-            hint = d.wledName ?: d.host,
+            hint = d.wledName ?: d.address,
             onDismiss = { renaming = null },
             onConfirm = { name -> roomsViewModel.renameDevice(d.id, name); renaming = null },
         )

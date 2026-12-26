@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- USB serial adapters of ESP boards: Android offers to open Raumlicht when one is plugged in
+     (usb/UsbAttachActivity). Ids as decimal numbers (hex in the comments). -->
+<resources>
+    <!-- WCH CH340 / CH341 (1a86:7523, 1a86:5523) -->
+    <usb-device vendor-id="6790" product-id="29987" />
+    <usb-device vendor-id="6790" product-id="21795" />
+    <!-- WCH CH9102 / CH343 / CH9101 (1a86:55d4, 55d3, 55d2, 55d5, 55d8) -->
+    <usb-device vendor-id="6790" product-id="21972" />
+    <usb-device vendor-id="6790" product-id="21971" />
+    <usb-device vendor-id="6790" product-id="21970" />
+    <usb-device vendor-id="6790" product-id="21973" />
+    <usb-device vendor-id="6790" product-id="21976" />
+    <!-- Silicon Labs CP2102/CP2104/CP2102N (10c4:ea60), CP2105 (ea70), CP2108 (ea71) -->
+    <usb-device vendor-id="4292" product-id="60000" />
+    <usb-device vendor-id="4292" product-id="60016" />
+    <usb-device vendor-id="4292" product-id="60017" />
+    <!-- FTDI FT232R (0403:6001), FT2232H (6010), FT4232H (6011), FT232H (6014), FT231X/FT230X (6015) -->
+    <usb-device vendor-id="1027" product-id="24577" />
+    <usb-device vendor-id="1027" product-id="24592" />
+    <usb-device vendor-id="1027" product-id="24593" />
+    <usb-device vendor-id="1027" product-id="24596" />
+    <usb-device vendor-id="1027" product-id="24597" />
+    <!-- Espressif native USB (303a:*): ESP32-S2/S3 CDC, ESP32-C3/C6/S3 USB-Serial/JTAG -->
+    <usb-device vendor-id="12346" />
+</resources>

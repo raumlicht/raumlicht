@@ -3,6 +3,16 @@ package de.soerface.raumlicht.rooms
 import de.soerface.raumlicht.wled.WledInfo
 import kotlinx.serialization.Serializable
 
+/** How the app reaches a device. Rooms saved before USB existed have no field: [NETWORK]. */
+@Serializable
+enum class Connection {
+    /** Wi-Fi / LAN: JSON API over HTTP, LEDs over DDP (UDP). */
+    NETWORK,
+
+    /** A USB cable at the phone: JSON API and Adalight over serial (identified by its MAC). */
+    USB,
+}
+
 /**
  * A saved WLED device. It belongs to exactly one [Room] (it is stored inside it).
  *
@@ -12,6 +22,8 @@ import kotlinx.serialization.Serializable
  * @property ledCount last known LED count (from `/json/info`), so the room's LED addressing
  *   stays the same while the device is offline.
  * @property rgbw the strip has a white channel: frames are sent as DDP RGBW (4 bytes per LED).
+ * @property connection network or USB cable; a USB device has its MAC as [id] and [USB_HOST] as
+ *   host when added over USB (a device switched to USB keeps its network host, unused meanwhile).
  */
 @Serializable
 data class RoomDevice(
@@ -25,12 +37,23 @@ data class RoomDevice(
     val wledName: String? = null,
     /** In-app simulated device (demo rooms only, never saved). */
     val simulated: Boolean = false,
+    val connection: Connection = Connection.NETWORK,
 ) {
+    val usb: Boolean get() = connection == Connection.USB
+
     /** What to call the device in the UI. */
-    val label: String get() = name?.takeIf { it.isNotBlank() } ?: wledName?.takeIf { it.isNotBlank() } ?: host
+    val label: String get() = name?.takeIf { it.isNotBlank() } ?: wledName?.takeIf { it.isNotBlank() } ?: address
+
+    /** Where it is, as shown: its host, or "USB". */
+    val address: String get() = if (usb) USB_HOST else host
 
     /** Channels per LED in the DDP stream. */
     val channels: Int get() = if (rgbw) 4 else 3
+
+    companion object {
+        /** The host of a USB device (shown as such; never used as an address). */
+        const val USB_HOST = "USB"
+    }
 }
 
 /**
@@ -136,7 +159,8 @@ object RoomsEditor {
         val same = existing?.second ?: room.devices.firstOrNull { mac == null && it.host.equals(h, ignoreCase = true) }
         if (same != null) {
             return updateDevice(data, same.id) { d ->
-                d.copy(host = h, name = name?.trim()?.ifEmpty { null } ?: d.name).withInfo(info)
+                // added by its address: reached over the network (again)
+                d.copy(host = h, name = name?.trim()?.ifEmpty { null } ?: d.name, connection = Connection.NETWORK).withInfo(info)
             }
         }
         val device = RoomDevice(
@@ -146,6 +170,40 @@ object RoomsEditor {
         ).withInfo(info)
         return updateRoom(data, roomId) { it.copy(devices = it.devices + device) }
     }
+
+    /**
+     * Adds the WLED on the USB cable ([info] from its serial JSON API) to [roomId]. Its MAC is its
+     * identity: if it is already in this room (also as a network device), it is switched to USB;
+     * in another room, [DeviceInOtherRoom] is thrown.
+     */
+    fun addUsbDevice(data: RoomsData, roomId: String, info: WledInfo, name: String? = null): RoomsData {
+        val room = data.room(roomId) ?: throw IllegalArgumentException("No room $roomId")
+        val mac = Mac.normalize(info.mac) ?: throw IllegalArgumentException("WLED on USB reports no MAC")
+        val existing = data.findByMac(mac)
+        if (existing != null && existing.first.id != room.id) throw DeviceInOtherRoom(existing.first, existing.second)
+        if (existing != null) {
+            return updateDevice(data, existing.second.id) { d ->
+                d.copy(connection = Connection.USB, name = name?.trim()?.ifEmpty { null } ?: d.name).withInfo(info)
+            }
+        }
+        val device = RoomDevice(id = mac, host = RoomDevice.USB_HOST, name = name?.trim()?.ifEmpty { null }, connection = Connection.USB).withInfo(info)
+        return updateRoom(data, roomId) { it.copy(devices = it.devices + device) }
+    }
+
+    /**
+     * Device [deviceId] is reached the other way from now on: over the network at [host], or over
+     * USB (it needs a MAC for that). Its place in the room, map and painting stay.
+     */
+    fun setConnection(data: RoomsData, deviceId: String, connection: Connection, host: String? = null): RoomsData =
+        updateDevice(data, deviceId) { d ->
+            when (connection) {
+                Connection.USB -> {
+                    require(d.mac != null || Mac.normalize(d.id) != null) { "\"${d.label}\" has no MAC: it cannot be told apart on USB" }
+                    d.copy(connection = Connection.USB)
+                }
+                Connection.NETWORK -> d.copy(connection = Connection.NETWORK, host = host?.trim()?.ifEmpty { null } ?: d.host)
+            }
+        }
 
     fun renameDevice(data: RoomsData, deviceId: String, name: String?): RoomsData =
         updateDevice(data, deviceId) { it.copy(name = name?.trim()?.ifEmpty { null }) }
@@ -188,7 +246,7 @@ object RoomsEditor {
             r.copy(devices = r.devices.map { d ->
                 val mac = d.mac ?: Mac.normalize(d.id)
                 val host = mac?.let { hostsByMac[it] }
-                if (host != null && !host.equals(d.host, ignoreCase = true) && !d.simulated) {
+                if (host != null && !host.equals(d.host, ignoreCase = true) && !d.simulated && !d.usb) {
                     changed = true
                     d.copy(host = host)
                 } else d

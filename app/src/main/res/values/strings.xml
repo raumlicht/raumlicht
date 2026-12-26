@@ -711,4 +711,23 @@
     <string name="demo_room_1">Demo room</string>
     <string name="demo_room_2">Demo room, 2 strips</string>
     <string name="demo_room_3d">Demo room, 3D</string>
+    <!-- WLED over a USB cable -->
+    <string name="finder_usb">USB</string>
+    <string name="finder_usb_hint">Plug the ESP in with a USB cable (USB-C/OTG adapter at the phone).</string>
+    <string name="finder_usb_unsupported">This phone cannot drive USB devices (no USB host).</string>
+    <string name="finder_usb_detecting">%s: looking for WLED…</string>
+    <string name="finder_usb_no_permission">%s: Android has not allowed Raumlicht to use it yet.</string>
+    <string name="finder_usb_allow">Allow</string>
+    <string name="finder_usb_failed">%s: no WLED found</string>
+    <string name="finder_usb_failed_hint">Is WLED running on it? ESP8266: if the LED data is on GPIO3 (RX, WLED\'s DMA output) or GPIO1 (TX), WLED switches its serial port off: move the LEDs to another pin (e.g. GPIO2). ESP32: the same for GPIO1/GPIO3. ESP32-C3/S2/S3: WLED\'s official builds talk over the chip\'s own USB, not over this %s chip: use the board\'s other USB port if it has one. Unplugging and plugging in again also helps.</string>
+    <string name="finder_usb_failed_hint_native">Is WLED running on it? On ESP32-C3/S2/S3 WLED talks over this native USB port (GPIO1 is no problem there). Unplugging and plugging in again also helps.</string>
+    <string name="finder_usb_retry">Try again</string>
+    <string name="finder_usb_details">%1$s · %2$d baud · WLED %3$s</string>
+    <string name="finder_usb_details_native">%1$s · native USB · WLED %2$s</string>
+    <string name="finder_usb_use">Use over USB</string>
+    <string name="finder_use_network">Use over network</string>
+    <string name="msg_added_usb">Added %s (USB)</string>
+    <string name="msg_now_network">Now reached over the network: %s</string>
+    <string name="err_usb">USB connection to WLED</string>
+    <string name="err_usb_hint">Check the cable. The device search shows the USB device with details.</string>
 </resources>

@@ -139,6 +139,8 @@ dependencies {
     implementation(libs.androidx.camera.view)
 
     implementation(libs.okhttp)
+    // WLED over a USB cable (MIT licence)
+    implementation(libs.usbserial)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 

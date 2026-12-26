@@ -134,6 +134,9 @@ fun FinderRoute(
             )
             finder.networks.forEach { n -> NetworkRow(n, finder.scanning) }
             finder.vpnHints.forEach { h -> VpnHintRow(h) }
+            UsbFinderSection(roomsViewModel, deviceViewModel, data, busy) { info, roomId ->
+                roomsViewModel.addUsbDevice(roomId ?: target, info) { id -> if (target == null) { target = id; onRoomCreated(id) } }
+            }
             finder.error?.let { Text(it, color = Amber, style = MaterialTheme.typography.bodySmall) }
 
             if (finder.found.isNotEmpty()) {
@@ -163,6 +166,8 @@ fun FinderRoute(
                                 ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, status.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
                                 if (saved == null) {
                                     TextButton(onClick = { add(f.host, f.info) }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
+                                } else if (saved.second.usb) {
+                                    TextButton(onClick = { roomsViewModel.useNetwork(saved.second.id, f.host) }, enabled = !busy) { Text(stringResource(R.string.finder_use_network)) }
                                 }
                             }
                             Text(

@@ -24,6 +24,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         AppScope.deviceViewModel(application).uiOpened()
+        // USB: plug/unplug broadcasts and the ESPs already plugged in (usb/UsbWled)
+        de.soerface.raumlicht.usb.UsbWled.get(this)
         // calibration photos of older versions out of ledmaps/, so Android's backup leaves them out
         lifecycleScope.launch(Dispatchers.IO) { Backup.migratePhotos(filesDir) }
         setContent {

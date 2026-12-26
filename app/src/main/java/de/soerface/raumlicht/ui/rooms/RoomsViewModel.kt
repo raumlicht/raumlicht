@@ -31,6 +31,10 @@ import de.soerface.raumlicht.ui.DeviceStatus
 import de.soerface.raumlicht.wled.Blink
 import de.soerface.raumlicht.wled.DdpOutput
 import de.soerface.raumlicht.wled.WledClient
+import de.soerface.raumlicht.usb.WledDevices
+import de.soerface.raumlicht.usb.UsbEntry
+import de.soerface.raumlicht.usb.UsbWled
+import de.soerface.raumlicht.rooms.Connection
 import de.soerface.raumlicht.wled.WledInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -317,12 +321,12 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 val r = store.room(roomId) ?: break
                 val list = r.devices.filterNot { it.simulated }
                 val answers = coroutineScope {
-                    list.map { d -> async { d to runCatching { withTimeout(3_000) { WledClient(d.host).info() } } } }.awaitAll()
+                    list.map { d -> async { d to runCatching { withTimeout(3_000) { WledDevices.create(app, d).info() } } } }.awaitAll()
                 }
                 _statuses.value = answers.associate { (d, a) ->
                     val info = a.getOrNull()
                     d.id to DeviceStatus(
-                        deviceId = d.id, label = d.label, host = d.host, online = info != null, info = info,
+                        deviceId = d.id, label = d.label, host = d.address, online = info != null, info = info,
                         error = a.exceptionOrNull()?.let { it.message ?: it.toString() },
                         ledCount = info?.leds?.count ?: d.ledCount, rgbw = info?.leds?.rgbw ?: d.rgbw,
                         live = info?.live == true,
@@ -346,14 +350,27 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      * Blinks the WLED at [host] on its own (a short DDP stream), then hands it back: WLED returns
      * to its own effect after its realtime timeout.
      */
-    fun blink(host: String, ledCount: Int, rgbw: Boolean) {
+    fun blink(host: String, ledCount: Int, rgbw: Boolean) =
+        blinkWith(host, ledCount) { DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw) }
+
+    /** Blinks the saved device [d] on its own: over the network or the USB cable. */
+    fun blink(d: RoomDevice, ledCount: Int, rgbw: Boolean) {
+        if (!d.usb) return blink(d.host, ledCount, rgbw)
+        blinkWith(blinkKey(d), ledCount) { WledDevices.create(app, d).openOutput(ledCount, rgbw) }
+    }
+
+    /** Blinks the WLED on the USB cable with [mac] (the finder's USB row). */
+    fun blinkUsb(mac: String, ledCount: Int) =
+        blinkWith(usbBlinkKey(mac), ledCount) { de.soerface.raumlicht.usb.UsbWledDevice(mac, UsbWled.get(app).hub).openOutput(ledCount) }
+
+    private fun blinkWith(key: String, ledCount: Int, open: () -> de.soerface.raumlicht.wled.LedOutput) {
         if (_blinking.value != null || ledCount <= 0) return
-        _blinking.value = host
+        _blinking.value = key
         viewModelScope.launch {
-            val out = DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw)
+            val out = open()
             try {
                 Blink.run(ledCount) { out.show(it) }
-                delay(50)
+                delay(80)
             } catch (e: Exception) {
                 _message.value = RoomsMessage(app.getString(R.string.msg_blink_failed, e.message ?: e.toString()))
             } finally {
@@ -361,6 +378,48 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 out.close()
                 _blinking.value = null
             }
+        }
+    }
+
+    // ---- USB ----
+
+    private val usbWled = UsbWled.get(application)
+    /** The USB serial devices plugged in, and the WLED on each. */
+    val usbEntries: StateFlow<List<UsbEntry>> = usbWled.hub.entries
+    val usbSupported: Boolean get() = usbWled.supported
+
+    /** Looks for plugged-in devices now (the finder does it every few seconds, in case a broadcast was missed). */
+    fun usbRefresh() = usbWled.refresh()
+
+    fun usbRequestPermission(key: String) = usbWled.requestPermission(key)
+
+    fun usbRetry(key: String) = usbWled.hub.retry(key)
+
+    /**
+     * Adds the WLED on the USB cable to [roomId] (null: a new room), or switches the device with
+     * its MAC in that room to USB. Calls [onAdded] with the room id.
+     */
+    fun addUsbDevice(roomId: String?, info: WledInfo, onAdded: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            _message.value = null
+            try {
+                val target = roomId ?: createRoom(null)
+                store.update { RoomsEditor.addUsbDevice(it, target, info) }
+                _message.value = RoomsMessage(app.getString(R.string.msg_added_usb, info.name.ifBlank { "WLED" }), isError = false)
+                onAdded(target)
+            } catch (e: RoomsEditor.DeviceInOtherRoom) {
+                _message.value = RoomsMessage(e.message ?: app.getString(R.string.msg_other_room))
+            } catch (e: Exception) {
+                _message.value = RoomsMessage(e.message ?: e.toString())
+            }
+        }
+    }
+
+    /** The saved device [deviceId] is reached over the network at [host] again (the finder found it there). */
+    fun useNetwork(deviceId: String, host: String) {
+        viewModelScope.launch {
+            store.update { RoomsEditor.setConnection(it, deviceId, Connection.NETWORK, host) }
+            _message.value = RoomsMessage(app.getString(R.string.msg_now_network, host), isError = false)
         }
     }
 
@@ -535,5 +594,10 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         const val MDNS_MILLIS = 8_000L
+
+        /** What [blinking] holds while device [d] blinks on its own. */
+        fun blinkKey(d: RoomDevice): String = if (d.usb) usbBlinkKey(d.mac ?: d.id) else d.host
+
+        fun usbBlinkKey(mac: String): String = "usb:$mac"
     }
 }

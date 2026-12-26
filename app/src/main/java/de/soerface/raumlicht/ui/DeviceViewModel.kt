@@ -508,7 +508,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                             name = d.label,
                             mac = "02000000000${index + 1}",
                         ).also { sims += it }
-                    } else RealWledDevice(d.host)
+                    } else de.soerface.raumlicht.usb.WledDevices.create(getApplication(), d)
                     check(i == created.size - 1)
                 }
                 // ask every device at once; the room opens with those that answer
@@ -537,7 +537,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     DeviceStatus(
                         deviceId = d.id,
                         label = d.label,
-                        host = d.host,
+                        host = d.address,
                         online = info != null,
                         info = info,
                         error = answers[i].exceptionOrNull()?.let { it.message ?: it.toString() },

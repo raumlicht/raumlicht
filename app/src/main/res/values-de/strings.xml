@@ -710,4 +710,23 @@
     <string name="demo_room_1">Demoraum</string>
     <string name="demo_room_2">Demoraum, 2 Streifen</string>
     <string name="demo_room_3d">Demoraum, 3D</string>
+    <!-- WLED over a USB cable -->
+    <string name="finder_usb">USB</string>
+    <string name="finder_usb_hint">ESP per USB-Kabel anschließen (am Handy über USB-C/OTG-Adapter).</string>
+    <string name="finder_usb_unsupported">Dieses Handy kann keine USB-Geräte ansteuern (kein USB-Host).</string>
+    <string name="finder_usb_detecting">%s: suche WLED …</string>
+    <string name="finder_usb_no_permission">%s: Android hat Raumlicht den Zugriff noch nicht erlaubt.</string>
+    <string name="finder_usb_allow">Erlauben</string>
+    <string name="finder_usb_failed">%s: kein WLED gefunden</string>
+    <string name="finder_usb_failed_hint">Läuft WLED darauf? ESP8266: Liegen die LED-Daten auf GPIO3 (RX, WLEDs DMA-Ausgang) oder GPIO1 (TX), schaltet WLED die serielle Schnittstelle ab: LEDs auf einen anderen Pin legen (z. B. GPIO2). ESP32: dasselbe für GPIO1/GPIO3. ESP32-C3/S2/S3: Die offiziellen WLED-Builds sprechen über das eigene USB des Chips, nicht über diesen %s-Chip – nimm den anderen USB-Anschluss des Boards, falls es einen hat. Ab- und wieder Anstecken hilft auch.</string>
+    <string name="finder_usb_failed_hint_native">Läuft WLED darauf? Beim ESP32-C3/S2/S3 spricht WLED über diesen nativen USB-Anschluss (GPIO1 stört dort nicht). Ab- und wieder Anstecken hilft auch.</string>
+    <string name="finder_usb_retry">Erneut versuchen</string>
+    <string name="finder_usb_details">%1$s · %2$d Baud · WLED %3$s</string>
+    <string name="finder_usb_details_native">%1$s · natives USB · WLED %2$s</string>
+    <string name="finder_usb_use">Per USB nutzen</string>
+    <string name="finder_use_network">Übers Netzwerk nutzen</string>
+    <string name="msg_added_usb">%s (USB) hinzugefügt</string>
+    <string name="msg_now_network">Jetzt übers Netzwerk erreichbar: %s</string>
+    <string name="err_usb">USB-Verbindung zu WLED</string>
+    <string name="err_usb_hint">Prüfe das Kabel. Die Gerätesuche zeigt das USB-Gerät mit Details.</string>
 </resources>

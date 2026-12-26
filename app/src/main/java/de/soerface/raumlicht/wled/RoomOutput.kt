@@ -122,6 +122,6 @@ class RoomOutput(
     /** Send statistics per device (labels in device order), for the calibration details. */
     fun describe(labels: List<String>): String =
         outputs.mapIndexedNotNull { d, o ->
-            (o as? DdpOutput)?.describe()?.let { if (outputs.size == 1) it else "${labels.getOrElse(d) { "#$d" }}: $it" }
+            ((o as? DdpOutput)?.describe() ?: (o as? de.soerface.raumlicht.usb.SerialLedOutput)?.describe())?.let { if (outputs.size == 1) it else "${labels.getOrElse(d) { "#$d" }}: $it" }
         }.joinToString("; ")
 }

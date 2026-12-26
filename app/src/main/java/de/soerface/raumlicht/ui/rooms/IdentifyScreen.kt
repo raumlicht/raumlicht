@@ -328,7 +328,7 @@ fun IdentifyDestination(
             return
         }
         val candidates = remember(room.id) {
-            room.devices.map { d -> IdentifyCandidate(d.id, d.label, d.host, d.ledCount, d.rgbw, simulated = d.simulated) }
+            room.devices.map { d -> IdentifyCandidate(d.id, d.label, d.address, d.ledCount, d.rgbw, simulated = d.simulated, usbMac = if (d.usb) d.mac ?: d.id else null) }
         }
         var renaming by remember { mutableStateOf<String?>(null) }
         IdentifyRoute(candidates, onBack) { c ->
@@ -343,7 +343,7 @@ fun IdentifyDestination(
                 NameDialog(
                     title = stringResource(R.string.roomsetup_rename_strip),
                     initial = d.name,
-                    hint = d.wledName ?: d.host,
+                    hint = d.wledName ?: d.address,
                     onDismiss = { renaming = null },
                     onConfirm = { name -> roomsViewModel.renameDevice(d.id, name); renaming = null },
                 )

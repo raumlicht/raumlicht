@@ -35,6 +35,8 @@ data class IdentifyCandidate(
     val simulated: Boolean = false,
     /** The finder's info (for adding it to a room). */
     val info: WledInfo? = null,
+    /** A device on the USB cable (its MAC): streamed over serial, not to [host]. */
+    val usbMac: String? = null,
 )
 
 enum class IdentifyPhase { FRAMING, CAPTURING, RESULT }
@@ -90,7 +92,11 @@ class IdentifyViewModel : ViewModel() {
             demoCamera = DemoCamera(s, viewModelScope, VirtualCameraConfig(jitterPx = 0.3f, noise = 3f, fastNoise = true))
             outputs = sims.mapIndexed { i, d -> d.openOutput(candidates[i].ledCount) }
         } else {
-            outputs = candidates.map { DdpOutput.udp(it.host, it.ledCount, rgbw = it.rgbw) }
+            outputs = candidates.map { c ->
+                val hub = c.usbMac?.let { de.soerface.raumlicht.usb.UsbWled.hubOrNull }
+                if (c.usbMac != null && hub != null) de.soerface.raumlicht.usb.UsbWledDevice(c.usbMac, hub).openOutput(c.ledCount)
+                else DdpOutput.udp(c.host, c.ledCount, rgbw = c.rgbw)
+            }
         }
         showAll()
     }

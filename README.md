@@ -13,8 +13,9 @@ needed), see each device's status, blink it, switch the room on and off, stream 
 blinks LED patterns, and the app learns where every LED is) and **paint the strips by touch** on
 the resulting map or play **effects in space** on it.
 
-LED output goes only through WLED's realtime **DDP** stream (UDP port 4048); the JSON API is used
-for `/json/info` and power only. On Android 17+ the app asks for the local network permission.
+LED output goes through WLED's realtime **DDP** stream (UDP port 4048), or as **Adalight** over a
+**USB cable** (see "USB cable"); the JSON API is used for info and power only. On Android 17+ the
+app asks for the local network permission.
 
 ## Rooms and several strips
 
@@ -805,6 +806,50 @@ shows yellow, and the violet and blue were weak against the bright whites.
 - `ColorImagesTest` draws `app/build/effects3d/colors-strip-vs-screen.png`: the old swatches,
   the new ones and every palette on screen, on the strip as sent before (raw) and corrected.
 
+## USB cable
+
+An ESP with WLED can also hang on a **USB cable at the phone** (USB-C or an OTG adapter), next to
+or instead of the network. The finder has a row **USB**: an ESP plugged in shows up there by
+itself (no search; "Plug the ESP in with a USB cable" while there is none), with Blink and Add.
+Android asks once whether Raumlicht may open it ("Always" remembers it), or the row has
+"Allow". A room can mix USB and network devices; a device found on both is one device (its
+MAC), and "Use over USB" / "Use over network" switch it.
+
+- **Chips** (`res/xml/device_filter.xml`, library
+  [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android), MIT): CH340/CH341,
+  CH9102/CH343, CP210x, FTDI, PL2303 and Espressif's native USB (VID 303a: ESP32-S2/S3 CDC,
+  ESP32-C3/C6/S3 USB-Serial/JTAG).
+- **Protocol** (WLED's `wled00/wled_serial.cpp`): `v` answers "WLED <build>"; the app tries
+  115200 baud for 6 s (the cable powers the ESP, it may be booting), then every other rate
+  (WLED keeps a switched rate until it restarts). Name, LED count, version and MAC come from the
+  serial JSON API (`{"v":true}` answers `{"state":…,"info":…}`; WLED discards one byte after the
+  JSON, so a newline follows it). Then the rate is switched (`0xB0`..`0xB7`) to the smallest of
+  230400, 460800, 921600 that carries the LEDs at 50 fps (frame = 6 + 3·N bytes, 10 bits a
+  byte: 139 LEDs need 230400), checked with `v`; if WLED's answers do not come through it is asked
+  back to 115200 and the next lower rate is tried. Native USB has no baud rate: nothing switched.
+- **Output**: `usb/SerialLedOutput`, Adalight (not TPM2: WLED computes its LED count wrongly for
+  many lengths), like `DdpOutput`: newest frame only, never faster than the cable carries it,
+  keep-alive every second, the same back-off while the device does not answer. RGB only; WLED's
+  auto-white makes the white of RGBW strips.
+- **Status**: the JSON reply (2-4 KB, the stream pauses meanwhile) at most every 10 s, `v` in
+  between. Unplugged = offline (the room goes on, the stream backs off); plugged in again it is
+  found again and the stream resumes. WLED restarted (three requests unanswered): found again by
+  itself.
+- **Which USB port**: ESP8266 and the classic ESP32 talk through their USB-UART chip (UART0);
+  there an LED output on GPIO1/GPIO3 (TX/RX) switches WLED's serial port off (on the ESP8266
+  often GPIO3, for WLED's DMA output: move the LEDs to e.g. GPIO2). WLED's official
+  ESP32-C3/S2/S3 builds (`ARDUINO_USB_CDC_ON_BOOT=1`) talk over the chip's own USB instead
+  (Espressif VID 303a; GPIO1 does not matter), not over a CH340/CP210x on the same board: plug
+  in the board's native USB port. The USB-Serial/JTAG's DTR/RTS lines reset the chip, so the
+  app leaves them alone there (bridge chips: both stay low, as usb-serial-for-android opens them, so the auto-reset circuit of
+  NodeMCU / D1 mini / ESP32 boards never fires).
+  WLED debug builds print on the same port. Errors stay in the USB row with what was tried and a
+  hint for the chip (no logcat needed).
+- Code: pure Kotlin in `usb/WledSerial` (framing, parsing, rates), `usb/SerialWledLink`
+  (detection, switching, JSON, frames), `usb/UsbHub` (plugged-in devices, reconnecting),
+  unit-tested against a simulated WLED (`FakeWledEsp`); the Android side (`usb/UsbWled`,
+  `usb/UsbAttachActivity`) only lists ports, asks permissions and opens them.
+
 ## Backup
 
 The **⋮** menu on the rooms screen has **Export backup…** and **Import backup…**. The backup is
@@ -962,6 +1007,7 @@ app/src/main/java/de/soerface/raumlicht/
   wled/                        WLED JSON API client, LedFrame/LedOutput, DDP encoder + DdpOutput
   wled/sim/                    simulated WLED device (DDP receiver, virtual 2D strip layouts, demo room scene)
   rooms/                       rooms and devices, room-global LED addressing, room maps (pure Kotlin)
+  usb/                         WLED over a USB cable: serial protocol, link, hub (pure), Android USB glue
   discovery/                   WLED finder: networks to sweep, sweep, mDNS, node lists, MAC de-duplication
   calibration/                 camera calibration: patterns, registration, decoder, LedMap;
                                DeviceIdentifier (which device is where), MapMerge (one strip again),
