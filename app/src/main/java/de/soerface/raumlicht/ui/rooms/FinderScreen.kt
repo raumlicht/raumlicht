@@ -170,12 +170,22 @@ fun FinderRoute(
                                     saved?.let { (r, _) -> stringResource(R.string.finder_in_room, roomLabel(r, data?.rooms?.indexOf(r) ?: 0)) },
                                     f.mac?.let { stringResource(R.string.mac_address, Mac.pretty(it)) },
                                     stringResource(R.string.finder_via, f.via.map { it.label() }.joinToString()),
+                                    finder.networkOf(f.network)?.let { n -> stringResource(R.string.finder_found_on, stringResource(R.string.finder_net, n.kind.label(), n.range)) },
                                     f.info.ver.takeIf { it.isNotBlank() }?.let { "WLED $it" },
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (saved != null) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),
                             )
+                            finder.routeWarnings[f.key]?.let { w ->
+                                Text(
+                                    if (w.kind != null && w.range != null) stringResource(R.string.finder_route_elsewhere, f.host, stringResource(R.string.finder_net, w.kind.label(), w.range))
+                                    else stringResource(R.string.finder_route_elsewhere_unknown, f.host),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Amber,
+                                    modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -243,7 +253,7 @@ private fun NetworkRow(n: NetworkProgress, scanning: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
-                stringResource(R.string.finder_net, n.kind.label(), n.range) + if (n.alsoVpn) " " + stringResource(R.string.finder_net_also_vpn) else "",
+                stringResource(R.string.finder_net, n.kind.label(), n.range),
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f),
             )

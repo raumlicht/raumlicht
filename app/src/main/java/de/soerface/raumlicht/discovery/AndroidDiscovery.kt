@@ -19,7 +19,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.TimeUnit
@@ -120,6 +122,19 @@ object LocalNetworkInfo {
             false
         }
         return if (canBind) HttpWledProbe(fallback.http.newBuilder().socketFactory(network.socketFactory).build()) else fallback
+    }
+
+    /**
+     * The phone's address the default routing would send to [ip] from (a UDP socket connected
+     * to it: nothing is sent), or null.
+     */
+    fun sourceAddressFor(ip: String): String? = try {
+        DatagramSocket().use { s ->
+            s.connect(InetAddress.getByName(ip.substringBefore(':')), 80)
+            s.localAddress?.takeIf { !it.isAnyLocalAddress }?.hostAddress
+        }
+    } catch (e: Exception) {
+        null
     }
 
     /** The Android networks to browse mDNS on separately (Android 14+), by handle. */

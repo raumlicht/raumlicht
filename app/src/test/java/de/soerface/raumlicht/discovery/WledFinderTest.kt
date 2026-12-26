@@ -139,6 +139,27 @@ class WledFinderTest {
     }
 
     @Test
+    fun theSameAddressOnTwoNetworksIsTwoDevices() = runTest {
+        // the Wi-Fi and the VPN's LAN are both 192.168.178.0/24, with different strips on .20
+        val wifi = FakeNet(mapOf("192.168.178.20" to wled("a8032a0000aa", "Desk"), "192.168.178.30" to wled("", "Shelf")))
+        val vpn = FakeNet(mapOf("192.168.178.20" to wled("a8032a0000bb", "Home"), "192.168.178.30" to wled("", "Old")))
+        val finder = WledFinder(FakeNet(emptyMap()), probeTimeoutMillis = 500)
+        val hosts = listOf("192.168.178.20", "192.168.178.30")
+        finder.sweepParts(
+            listOf(
+                SweepPart("w", hosts, wifi, network = "wifi"),
+                SweepPart("v", hosts, vpn, network = "vpn"),
+            ),
+        )
+        val found = finder.found.value
+        assertEquals(4, found.size)
+        assertEquals(setOf("Desk" to "wifi", "Home" to "vpn", "Shelf" to "wifi", "Old" to "vpn"), found.map { it.info.name to it.network }.toSet())
+        // every address asked once per network
+        assertEquals(hosts, vpn.asked.sorted())
+        assertEquals(2, found.map { it.key }.filter { it.startsWith("host:") }.toSet().size)
+    }
+
+    @Test
     fun aProbeThatThrowsCountsAsNoAnswer() = runTest {
         val net = object : WledProbe {
             override suspend fun info(host: String): WledInfo? = throw IllegalStateException("boom")

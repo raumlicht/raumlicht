@@ -98,8 +98,15 @@ is, and shows the room it is already in. Sources, all at once:
   and by interface name (`tun*`, `wg*`, `tailscale*` …) if ConnectivityManager does not list
   them (a VPN that excludes the app). A VPN with a single private address (/32, /31) whose /24 it routes (a route containing it, or
   its default route) gets that /24 swept around the address: a FRITZ!Box IPsec VPN gives the
-  phone a /32 from its own LAN (`ScanPlan.singleAddressLans`). If a non-VPN network has the same
-  subnet (at home), it is swept once, through that network, and its row says so. A VPN with
+  phone a /32 from its own LAN (`ScanPlan.singleAddressLans`).
+  Two networks may use the same addresses (the Wi-Fi at home and the
+  FRITZ!Box LAN behind the VPN, both 192.168.178.0/24): each is swept on its own, bound to its
+  network, addresses are asked once per network, and found devices are kept apart (by MAC, else
+  by network and address) and labelled with their network. Blinking and the room use the default
+  routing, which reaches only one of them: a device the routing reaches through another network
+  (a UDP socket connected to its address shows the source, `ScanPlan.routedElsewhere`) gets a
+  warning in the finder. A network is its interface: another agent on the same interface
+  (`getAllNetworks` may list a lingering one) is not swept twice. A VPN with
   nothing to sweep (a /32 no route covers, a public or CGNAT address) is not left out but shown
   with its address and the hint to enter a range under "Search further", prefilled with its /24
   (`ScanPlan.vpnHints`). **Mobile data is never swept**: cellular networks and interfaces

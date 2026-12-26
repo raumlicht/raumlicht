@@ -21,16 +21,25 @@ data class FoundDevice(
     val host: String,
     val info: WledInfo,
     val via: Set<FoundVia>,
+    /**
+     * The network it was found on ([SweepPart.network]), null for the default routing (mDNS,
+     * typed in). Two networks may use the same addresses (the Wi-Fi and a VPN's LAN both
+     * 192.168.178.0/24): the same address there can be two devices.
+     */
+    val network: String? = null,
 ) {
     /** 12 hex digits, or null if the device reports none. */
     val mac: String? get() = Mac.normalize(info.mac)
 
-    /** Identity for de-duplication: the MAC, else the host. */
-    val key: String get() = mac ?: "host:$host"
+    /** Identity for de-duplication: the MAC, else the host on its network. */
+    val key: String get() = mac ?: "host:${network.orEmpty()}|$host"
 }
 
-/** Hosts of one network to sweep, counted under [id], probed through [probe] (null: the finder's). */
-class SweepPart(val id: String, val hosts: List<String>, val probe: WledProbe? = null)
+/**
+ * Hosts of one network to sweep, counted under [id], probed through [probe] (null: the
+ * finder's). Addresses are asked once per [network] (null: the default routing).
+ */
+class SweepPart(val id: String, val hosts: List<String>, val probe: WledProbe? = null, val network: String? = null)
 
 /** The calls the finder makes to a host; [de.soerface.raumlicht.wled.WledClient] on the phone, fakes in tests. */
 interface WledProbe {
@@ -103,7 +112,7 @@ class WledFinder(
         val jobs = ScanPlan.interleave(parts.map { p -> p.hosts.map { p to it } })
         for ((p, h) in jobs) launch {
             try {
-                check(h, FoundVia.SWEEP, p.probe ?: probe)
+                check(h, FoundVia.SWEEP, p.probe ?: probe, p.network)
             } finally {
                 _progress.update { it + (p.id to (it[p.id] ?: 0) + 1) }
             }
@@ -111,15 +120,15 @@ class WledFinder(
     }
 
     /** Probes one candidate (from mDNS, a node list or typed in). Returns the device if it is a WLED. */
-    suspend fun offer(host: String, via: FoundVia): FoundDevice? = check(host, via, probe)
+    suspend fun offer(host: String, via: FoundVia): FoundDevice? = check(host, via, probe, null)
 
-    private suspend fun check(host: String, via: FoundVia, probe: WledProbe): FoundDevice? {
+    private suspend fun check(host: String, via: FoundVia, probe: WledProbe, network: String?): FoundDevice? {
         val h = host.trim().trimEnd('.')
         if (h.isEmpty()) return null
-        val first = synchronized(asked) { asked.add(h.lowercase()) }
+        val first = synchronized(asked) { asked.add("${network.orEmpty()}|${h.lowercase()}") }
         if (!first) {
-            // already probed (or being probed): just note the extra source
-            val existing = _found.value.firstOrNull { it.host.equals(h, ignoreCase = true) } ?: return null
+            // already probed (or being probed) on this network: just note the extra source
+            val existing = _found.value.firstOrNull { it.host.equals(h, ignoreCase = true) && it.network == network } ?: return null
             add(existing.copy(via = existing.via + via))
             return existing
         }
@@ -141,7 +150,7 @@ class WledFinder(
             }
         }
         if (info == null || !isWled(info)) return null
-        val device = add(FoundDevice(h, info, setOf(via)))
+        val device = add(FoundDevice(h, info, setOf(via), network))
         if (askNodes && synchronized(asked) { nodesAsked.add(device.key) }) {
             val nodes = withTimeoutOrNull(probeTimeoutMillis) {
                 try {
@@ -152,7 +161,7 @@ class WledFinder(
                     emptyList()
                 }
             }.orEmpty()
-            coroutineScope { for (n in nodes.filter { nodeFilter(it) }) launch { check(n, FoundVia.NODES, probe) } }
+            coroutineScope { for (n in nodes.filter { nodeFilter(it) }) launch { check(n, FoundVia.NODES, probe, network) } }
         }
         return device
     }
@@ -166,8 +175,13 @@ class WledFinder(
             else {
                 val old = list[i]
                 // prefer a numeric address over a name (mDNS), and the fresher info
-                val host = if (isIpv4(old.host) && !isIpv4(d.host)) old.host else d.host
-                result = FoundDevice(host, d.info, old.via + d.via)
+                val host = when {
+                    old.network != null && old.network != d.network -> old.host
+                    isIpv4(old.host) && !isIpv4(d.host) -> old.host
+                    else -> d.host
+                }
+                // the same device (MAC) on two networks: it keeps the network it was first found on
+                result = FoundDevice(host, d.info, old.via + d.via, old.network ?: d.network)
                 list.toMutableList().also { it[i] = result }
             }
         }

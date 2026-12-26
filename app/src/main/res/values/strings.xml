@@ -374,7 +374,9 @@
     <string name="finder_range_no_network">Only reachable over mobile data, which is never searched. Connect to a Wi-Fi first.</string>
     <string name="finder_vpn_enter_range">Only a single address or all traffic: nothing to search automatically. Enter the range of the strips under \"Search further\".</string>
     <string name="finder_vpn_mobile">Runs over mobile data without a Wi-Fi: not searched.</string>
-    <string name="finder_net_also_vpn">(also in the VPN; searched here, not through the VPN)</string>
+    <string name="finder_found_on">on %s</string>
+    <string name="finder_route_elsewhere">Blink and the room reach %1$s through %2$s, not this network: with the same addresses on both, that may be another device.</string>
+    <string name="finder_route_elsewhere_unknown">Blink and the room reach %s through another network, not this one: that may be another device.</string>
     <string name="finder_range_search">Search</string>
     <string name="identify_title">Which strip is where?</string>
     <string name="identify_nothing">No strips to look for.</string>

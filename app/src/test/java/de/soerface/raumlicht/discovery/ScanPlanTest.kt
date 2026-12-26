@@ -128,20 +128,23 @@ class ScanPlanTest {
     }
 
     @Test
-    fun linkLocalAndDuplicatesAreSkipped() {
+    fun linkLocalIsSkippedTheSameRangeOnTwoNetworksIsNot() {
         val targets = ScanPlan.targets(
             listOf(wifi("169.254.3.4", 16), wifi("192.168.1.57", 24), wifi("192.168.1.80", 24, iface = "wlan1", handle = 102)),
             emptyList(),
         )
-        assertEquals(listOf("WIFI 192.168.1.0/24"), targets.map { it.id })
+        assertEquals(listOf("WIFI 192.168.1.0/24", "WIFI 192.168.1.0/24"), targets.map { it.id })
+        assertEquals(2, targets.map { it.key }.toSet().size)
+        // a lingering second agent on the same interface (seen on Android 13) is the same network
+        assertEquals(listOf(100L), ScanPlan.targets(listOf(wifi("192.168.178.160", 24), wifi("192.168.178.160", 24, handle = 140)), emptyList()).map { it.handle })
+        // but once per network: the interface of a listed network is not swept again
+        assertEquals(1, ScanPlan.targets(listOf(wifi("192.168.1.57", 24)), listOf(SeenInterface("wlan0", listOf("192.168.1.57" to 24)))).size)
     }
 
     @Test
     fun interleaveAndDuplicates() {
         assertEquals(listOf(1, 10, 2, 20, 3), ScanPlan.interleave(listOf(listOf(1, 2, 3), listOf(10, 20))))
         assertEquals(emptyList<Int>(), ScanPlan.interleave(emptyList<List<Int>>()))
-        assertEquals(listOf(listOf(1L, 2L), listOf(3L)), ScanPlan.withoutDuplicates(listOf(listOf(1L, 2L), listOf(2L, 3L))))
-        assertEquals(listOf(listOf(2L)), ScanPlan.withoutDuplicates(listOf(listOf(1L, 2L)), already = setOf(1L)))
     }
 
     @Test
@@ -260,13 +263,18 @@ class ScanPlanTest {
             assertEquals(253, lan.autoHosts().size)
             assertTrue(ScanPlan.vpnHints(listOf(away, vpn), emptyList(), t).isEmpty())
         }
-        // at home: the Wi-Fi is the same /24; swept once, through the Wi-Fi, and marked
+        // the local Wi-Fi is 192.168.178.0/24 too, but another network: both swept, each bound to its own
         val home = wifi("192.168.178.160", 24)
         val t = ScanPlan.targets(listOf(full, home), emptyList())
-        assertEquals(listOf("WIFI 192.168.178.0/24"), t.map { it.id })
-        assertEquals("ipsec348", t.single().alsoVpn)
-        assertEquals(100L, t.single().handle)
+        assertEquals(listOf("WIFI 192.168.178.0/24", "VPN 192.168.178.0/24"), t.map { it.id })
+        assertEquals(listOf(100L, 500L), t.map { it.handle })
+        assertEquals(listOf(listOf("192.168.178.160"), listOf("192.168.178.201")), t.map { it.localAddresses })
         assertTrue(ScanPlan.vpnHints(listOf(full, home), emptyList(), t).isEmpty())
+        // the default routing sends to 192.168.178.20 from the Wi-Fi: a device found in the VPN may be another one
+        assertTrue(ScanPlan.routedElsewhere("192.168.178.160", t[1]))
+        assertFalse(ScanPlan.routedElsewhere("192.168.178.201", t[1]))
+        assertFalse(ScanPlan.routedElsewhere("192.168.178.160", t[0]))
+        assertFalse(ScanPlan.routedElsewhere(null, t[1]))
         // no route covers the /24 (only another network): a hint, prefilled with the /24
         val other = full.copy(hasDefaultRoute = false, routes = listOf("10.0.0.0" to 24))
         val t2 = ScanPlan.targets(listOf(away, other), emptyList())

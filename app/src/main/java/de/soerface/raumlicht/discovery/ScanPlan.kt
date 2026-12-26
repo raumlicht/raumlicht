@@ -90,13 +90,13 @@ data class ScanTarget(
     val own: Long?,
     val iface: String?,
     val handle: Long?,
-    /**
-     * The interface of a VPN that reaches the same network too; it is swept once, through this
-     * (non-VPN) network.
-     */
-    val alsoVpn: String? = null,
+    /** The phone's own addresses on this network (to tell which network the routing picks). */
+    val localAddresses: List<String> = emptyList(),
 ) {
     val id: String get() = "$kind $cidr"
+
+    /** Unique per network: two networks may have the same [cidr] (Wi-Fi and a VPN's LAN). */
+    val key: String get() = "$id@${handle ?: iface}"
 
     /** All addresses to probe, nearest to [own] first (lazy: a /8 has 16 million). */
     fun order(): Sequence<Long> = ScanPlan.nearest(cidr.hostFirst, cidr.hostLast, own)
@@ -149,19 +149,17 @@ object ScanPlan {
         val cellularIfaces = networks.filter { it.cellular }.flatMap { it.interfaces }.toSet()
         val knownIfaces = networks.flatMap { it.interfaces }.toSet()
         val local = hasLocal(networks)
-        fun add(kind: NetKind, ip: String, prefix: Int, own: Boolean, iface: String?, handle: Long?) {
+        fun add(kind: NetKind, ip: String, prefix: Int, own: Boolean, iface: String?, handle: Long?, local: List<String>) {
             val v = Ipv4.parse(ip) ?: return
             // the own network may be large (swept around the own address); a route only up to a /16
             if (prefix !in (if (own) 8 else MIN_ROUTE_PREFIX)..30) return
             if (!usable(v)) return
             val cidr = Cidr.of(v, prefix)
-            val i = out.indexOfFirst { it.cidr == cidr }
-            if (i >= 0) {
-                // the same network through a VPN (e.g. the home LAN while at home): swept once, not via the VPN
-                if (kind == NetKind.VPN && out[i].kind != NetKind.VPN && out[i].alsoVpn == null) out[i] = out[i].copy(alsoVpn = iface ?: "vpn")
-                return
-            }
-            out += ScanTarget(kind, cidr, if (own) v else null, iface, handle)
+            // once per network; the same range on another network is another network (the Wi-Fi
+            // at home and a VPN to a FRITZ!Box both 192.168.178.0/24): swept on each, bound to it
+            // (a network is its interface: getAllNetworks may also list a lingering agent of the same wlan0)
+            if (out.any { it.cidr == cidr && (if (iface != null) it.iface == iface else it.handle == handle) }) return
+            out += ScanTarget(kind, cidr, if (own) v else null, iface, handle, local)
         }
         val ordered = networks.filterNot { it.cellular }.sortedBy { if (it.kind == NetKind.VPN) 1 else 0 }
         for (n in ordered) {
@@ -169,17 +167,18 @@ object ScanPlan {
             if (n.interfaces.any { it in cellularIfaces || cellularName(it) }) continue
             val iface = n.interfaces.firstOrNull()
             val kind = kindOf(n, networks)
-            for ((ip, p) in n.addresses) add(kind, ip, p, own = true, iface, n.handle)
+            val local = n.addresses.map { it.first }
+            for ((ip, p) in n.addresses) add(kind, ip, p, own = true, iface, n.handle, local)
             if (n.kind == NetKind.VPN) {
-                for (ip in singleAddressLans(n)) add(kind, ip, 24, own = true, iface, n.handle)
-                for ((ip, p) in n.routes) add(kind, ip, p, own = false, iface, n.handle)
+                for (ip in singleAddressLans(n)) add(kind, ip, 24, own = true, iface, n.handle, local)
+                for ((ip, p) in n.routes) add(kind, ip, p, own = false, iface, n.handle, local)
             }
         }
         for (i in interfaces) {
             if (i.name in knownIfaces || i.name in cellularIfaces) continue
             val kind = interfaceKind(i.name) ?: continue
             if (kind == NetKind.VPN && !local) continue
-            for ((ip, p) in i.addresses) add(kind, ip, p, own = true, i.name, null)
+            for ((ip, p) in i.addresses) add(kind, ip, p, own = true, i.name, null, i.addresses.map { it.first })
         }
         return out
     }
@@ -240,15 +239,12 @@ object ScanPlan {
         val out = ArrayList<VpnHint>()
         for (n in networks) {
             if (n.kind != NetKind.VPN || n.cellular) continue
-            val iface = n.interfaces.firstOrNull()
-            val swept = targets.any { t ->
-                (t.kind == NetKind.VPN && t.handle != null && t.handle == n.handle) || (iface != null && t.alsoVpn == iface)
-            }
+            val swept = targets.any { t -> t.kind == NetKind.VPN && t.handle != null && t.handle == n.handle }
             if (!swept) out += hint(n.interfaces.firstOrNull(), n.addresses)
         }
         for (i in interfaces) {
             if (i.name in knownIfaces || interfaceKind(i.name) != NetKind.VPN || i.addresses.isEmpty()) continue
-            if (targets.none { it.iface == i.name || it.alsoVpn == i.name }) out += hint(i.name, i.addresses)
+            if (targets.none { it.iface == i.name }) out += hint(i.name, i.addresses)
         }
         return out
     }
@@ -343,11 +339,14 @@ object ScanPlan {
         return out
     }
 
-    /** Drops addresses an earlier list already has (two networks covering the same addresses). */
-    fun withoutDuplicates(lists: List<List<Long>>, already: Set<Long> = emptySet()): List<List<Long>> {
-        val seen = HashSet(already)
-        return lists.map { l -> l.filter { seen.add(it) } }
-    }
+    /**
+     * Whether the default routing reaches a device of [target] through another network: the
+     * phone's address it would send from ([source], from a connected UDP socket) is not one of
+     * [target]'s. Then blinking and streaming (which use the default routing) may reach a
+     * different device with the same address.
+     */
+    fun routedElsewhere(source: String?, target: ScanTarget): Boolean =
+        target.handle != null && source != null && target.localAddresses.isNotEmpty() && source !in target.localAddresses
 }
 
 /** A range typed in by the user: CIDR, from–to, or one address. */

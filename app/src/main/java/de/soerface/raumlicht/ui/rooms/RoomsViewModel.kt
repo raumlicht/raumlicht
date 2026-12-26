@@ -61,9 +61,12 @@ data class NetworkProgress(
     val probed: Int = 0,
     /** The network's size if only part of it is swept (the nearest addresses), else null. */
     val of: Long? = null,
-    /** A VPN reaches this network too; it is swept through this one. */
-    val alsoVpn: Boolean = false,
+    /** The network ([ScanTarget.key]) the sweep runs on, null for the default routing. */
+    val network: String? = null,
 )
+
+/** A found device the default routing (blink, streaming) reaches through another network. */
+data class RouteWarning(val kind: NetKind?, val range: String?)
 
 /** A network only part of which was swept: "search further" can add [count] more addresses. */
 data class MoreOption(val id: String, val kind: NetKind, val range: String, val count: Int)
@@ -81,7 +84,12 @@ data class FinderState(
     val more: List<MoreOption> = emptyList(),
     /** Connected VPNs that are not swept (single address or full tunnel): a range has to be entered. */
     val vpnHints: List<VpnHint> = emptyList(),
+    /** By [FoundDevice.key]: found devices the default routing reaches through another network. */
+    val routeWarnings: Map<String, RouteWarning> = emptyMap(),
 ) {
+    /** The network [network] (a [FoundDevice.network]) as shown, or null. */
+    fun networkOf(network: String?): NetworkProgress? = network?.let { n -> networks.firstOrNull { it.network == n } }
+
     val total: Int get() = networks.sumOf { it.total }
     val probed: Int get() = networks.sumOf { it.probed }
 }
@@ -366,9 +374,9 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         val t = targets
         val local = defaultLocal
         finder.nodeFilter = { ScanPlan.mayProbe(it, t, local) }
-        val hosts = ScanPlan.withoutDuplicates(targets.map { it.autoHosts() })
-        val sweeps = targets.zip(hosts).filter { it.second.isNotEmpty() }.map { (t, h) ->
-            Sweep(NetworkProgress(t.id, t.kind, t.cidr.toString(), h.size, of = if (t.partial) t.hostCount() else null, alsoVpn = t.alsoVpn != null), h, t.handle)
+        // two networks with the same addresses are both swept, each bound to its network
+        val sweeps = targets.map { it to it.autoHosts() }.filter { it.second.isNotEmpty() }.map { (t, h) ->
+            Sweep(NetworkProgress(t.key, t.kind, t.cidr.toString(), h.size, of = if (t.partial) t.hostCount() else null, network = t.key), h, t.handle)
         }
         _finder.value = FinderState(
             scanning = true,
@@ -381,10 +389,10 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Sweeps the rest of the network [id] of the last [scan] (up to [ScanPlan.MORE_LIMIT] addresses). */
     fun scanMore(id: String) {
-        val t = targets.firstOrNull { it.id == id } ?: return
+        val t = targets.firstOrNull { it.key == id } ?: return
         moreDone += id
         val hosts = t.moreHosts()
-        start(Sweep(NetworkProgress("more ${t.id}", t.kind, t.cidr.toString(), hosts.size, of = t.hostCount()), hosts, t.handle))
+        start(Sweep(NetworkProgress("more ${t.key}", t.kind, t.cidr.toString(), hosts.size, of = t.hostCount(), network = t.key), hosts, t.handle))
     }
 
     /** Sweeps the range typed in [text]; returns why not if it cannot be read or is too large. */
@@ -397,7 +405,8 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 // only mobile data: never
                 ScanPlan.Route.None -> return RangeInput.NoNetwork
             }
-            start(Sweep(NetworkProgress("range ${customCount++} $r", NetKind.CUSTOM, r.toString(), r.size.toInt()), r.hosts(), handle))
+            val network = handle?.let { h -> (targets.firstOrNull { it.handle == h && r.first in it.cidr } ?: targets.firstOrNull { it.handle == h })?.key }
+            start(Sweep(NetworkProgress("range ${customCount++} $r", NetKind.CUSTOM, r.toString(), r.size.toInt(), network = network), r.hosts(), handle))
         }
         return r
     }
@@ -441,7 +450,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 val base = HttpWledProbe()
                 val parts = sweeps.map { sw ->
-                    SweepPart(sw.progress.id, sw.hosts.map(Ipv4::format), LocalNetworkInfo.probeFor(getApplication(), sw.handle, base))
+                    SweepPart(sw.progress.id, sw.hosts.map(Ipv4::format), LocalNetworkInfo.probeFor(getApplication(), sw.handle, base), sw.progress.network)
                 }
                 finder.sweepParts(parts)
             }
@@ -455,20 +464,36 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             if (byMac.isNotEmpty()) store.update { RoomsEditor.applyDiscovered(it, byMac) }
             collect.cancel()
             progress.cancel()
+            val warnings = withContext(Dispatchers.IO) { routeWarnings(finder.found.value) }
             _finder.update { st ->
                 st.copy(
                     scanning = false,
                     found = finder.found.value,
                     networks = st.networks.map { n -> finder.progress.value[n.id]?.let { n.copy(probed = it) } ?: n },
                     more = moreOptions(),
+                    routeWarnings = warnings,
                 )
             }
         }
     }
 
+    /**
+     * Found devices that blinking and streaming (default routing, no binding) would reach through
+     * another network than the one they were found on: with the same addresses on two networks
+     * that may be a different device.
+     */
+    private fun routeWarnings(found: List<FoundDevice>): Map<String, RouteWarning> = found.mapNotNull { d ->
+        val t = targets.firstOrNull { it.key == d.network } ?: return@mapNotNull null
+        if (!WledFinder.isIpv4(d.host)) return@mapNotNull null
+        val source = LocalNetworkInfo.sourceAddressFor(d.host)
+        if (!ScanPlan.routedElsewhere(source, t)) return@mapNotNull null
+        val other = targets.firstOrNull { source in it.localAddresses && it.key != t.key }
+        d.key to RouteWarning(other?.kind, other?.cidr?.toString())
+    }.toMap()
+
     /** Networks of the last [scan] that were swept only in part and not extended yet. */
-    private fun moreOptions(): List<MoreOption> = targets.filter { it.partial && it.id !in moreDone }.map { t ->
-        MoreOption(t.id, t.kind, t.cidr.toString(), (minOf(t.hostCount(), ScanPlan.MORE_LIMIT.toLong()) - ScanPlan.AUTO_LIMIT).toInt())
+    private fun moreOptions(): List<MoreOption> = targets.filter { it.partial && it.key !in moreDone }.map { t ->
+        MoreOption(t.key, t.kind, t.cidr.toString(), (minOf(t.hostCount(), ScanPlan.MORE_LIMIT.toLong()) - ScanPlan.AUTO_LIMIT).toInt())
     }
 
     fun stopScan() {

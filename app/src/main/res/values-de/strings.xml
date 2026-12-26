@@ -373,7 +373,9 @@
     <string name="finder_range_no_network">Nur über mobile Daten erreichbar, die werden nie durchsucht. Verbinde dich zuerst mit einem WLAN.</string>
     <string name="finder_vpn_enter_range">Nur eine einzelne Adresse oder der ganze Verkehr: nichts automatisch zu durchsuchen. Trag den Bereich der Streifen unter „Weiter suchen“ ein.</string>
     <string name="finder_vpn_mobile">Läuft ohne WLAN über mobile Daten: wird nicht durchsucht.</string>
-    <string name="finder_net_also_vpn">(auch im VPN; hier durchsucht, nicht übers VPN)</string>
+    <string name="finder_found_on">in %s</string>
+    <string name="finder_route_elsewhere">Blinken und der Raum erreichen %1$s über %2$s, nicht über dieses Netz: bei gleichen Adressen in beiden kann das ein anderes Gerät sein.</string>
+    <string name="finder_route_elsewhere_unknown">Blinken und der Raum erreichen %s über ein anderes Netz, nicht über dieses: das kann ein anderes Gerät sein.</string>
     <string name="finder_range_search">Suchen</string>
     <string name="identify_title">Welcher Streifen ist wo?</string>
     <string name="identify_nothing">Keine Streifen zum Suchen.</string>
