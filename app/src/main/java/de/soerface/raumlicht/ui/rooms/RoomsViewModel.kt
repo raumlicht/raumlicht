@@ -451,6 +451,11 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             vpnHints = ScanPlan.vpnHints(snapshot.networks, snapshot.interfaces, targets),
             error = if (targets.isEmpty()) app.getString(R.string.finder_no_wifi) else null,
         )
+        de.soerface.raumlicht.diag.AppLog.i(
+            "finder",
+            "search: " + targets.joinToString { "${it.kind} ${it.cidr}${if (it.partial) " (part)" else ""}" }.ifEmpty { "no network" } +
+                ScanPlan.vpnHints(snapshot.networks, snapshot.interfaces, targets).let { if (it.isEmpty()) "" else "; hints: $it" },
+        )
         run(sweeps, mdnsOn = targets.mapNotNull { it.handle }.toSet())
     }
 
@@ -544,6 +549,12 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             collect.cancel()
             progress.cancel()
             val warnings = withContext(Dispatchers.IO) { routeWarnings(finder.found.value) }
+            de.soerface.raumlicht.diag.AppLog.i(
+                "finder",
+                "done: ${finder.found.value.size} found" + finder.found.value.joinToString("") { d ->
+                    "\n${d.info.name} ${d.host} MAC ${d.mac ?: "?"} via ${d.via} on ${d.network ?: "default"}${warnings[d.key]?.let { " (routed elsewhere: $it)" } ?: ""}"
+                },
+            )
             _finder.update { st ->
                 st.copy(
                     scanning = false,

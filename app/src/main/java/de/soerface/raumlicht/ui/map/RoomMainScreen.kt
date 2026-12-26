@@ -140,7 +140,13 @@ fun MapScreen(
     /** Colours are corrected for the LEDs (see StripColor). */
     colorCorrection: Boolean = true,
     onColorCorrection: (Boolean) -> Unit = {},
+    /** The live stream's diagnostics in words ("Connection & diagnostics"), null: no such entry. */
+    diagnostics: (() -> String)? = null,
 ) {
+    var showDiagnostics by remember { mutableStateOf(false) }
+    if (showDiagnostics && diagnostics != null) {
+        de.soerface.raumlicht.ui.common.StreamDiagnosticsDialog(diagnostics) { showDiagnostics = false }
+    }
     val show3D = geometry3D != null && input3D != null && (paint.view3D ?: true)
     val session = state.session
     var tab by rememberSaveable { mutableStateOf(if (effects.mode == MapMode.EFFECTS) RoomTab.EFFECTS else RoomTab.PAINT) }
@@ -169,6 +175,8 @@ fun MapScreen(
                 onPower = onPower,
                 onPattern = onPattern,
                 onDisconnect = onDisconnect,
+                onDiagnostics = diagnostics?.let { { showDiagnostics = true } },
+                diagnostics = diagnostics,
             )
         },
         bottomBar = {
@@ -283,7 +291,10 @@ private fun RoomTopBar(
     onPower: (Boolean) -> Unit,
     onPattern: (TestPattern?) -> Unit,
     onDisconnect: () -> Unit,
+    onDiagnostics: (() -> Unit)? = null,
+    diagnostics: (() -> String)? = null,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val session = state.session
     var menu by remember { mutableStateOf(false) }
     var patterns by remember { mutableStateOf(false) }
@@ -349,6 +360,16 @@ private fun RoomTopBar(
                             text = { Text(stringResource(R.string.menu_back_to_wled)) },
                             leadingIcon = { Icon(RlIcons.Undo, null) },
                             onClick = { menu = false; onPattern(null) },
+                        )
+                        if (onDiagnostics != null) DropdownMenuItem(
+                            text = { Text(stringResource(R.string.diag_title)) },
+                            leadingIcon = { Icon(RlIcons.Info, null) },
+                            onClick = { menu = false; onDiagnostics() },
+                        )
+                        if (de.soerface.raumlicht.ui.common.LogExport.available) DropdownMenuItem(
+                            text = { Text(stringResource(R.string.log_export)) },
+                            leadingIcon = { Icon(RlIcons.Share, null) },
+                            onClick = { menu = false; de.soerface.raumlicht.ui.common.LogExport.share(context, diagnostics?.invoke()) },
                         )
                         HorizontalDivider()
                         DropdownMenuItem(

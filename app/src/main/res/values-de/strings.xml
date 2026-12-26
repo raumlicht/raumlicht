@@ -476,6 +476,11 @@
     <string name="rate_every_2_bars">alle 2 Takte</string>
     <string name="rate_every_4_bars">alle 4 Takte</string>
     <string name="action_close">Schließen</string>
+    <string name="action_copy">Kopieren</string>
+    <string name="diag_title">Verbindung &amp; Diagnose</string>
+    <string name="diag_copied">Kopiert</string>
+    <string name="log_export">Log exportieren</string>
+    <string name="log_export_help">Was die App zuletzt gemacht hat (Verbindungen, Suchen, Kalibrierungen, Effekte), als Textdatei zum Verschicken. Ohne Passwörter.</string>
     <string name="test_title">LED-Test</string>
     <string name="test_not_connected">Nicht verbunden</string>
     <string name="test_colors_live">Die Farben sind live.</string>

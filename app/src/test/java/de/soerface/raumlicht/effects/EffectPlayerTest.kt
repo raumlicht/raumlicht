@@ -3,6 +3,7 @@ package de.soerface.raumlicht.effects
 import de.soerface.raumlicht.wled.LedFrame
 import de.soerface.raumlicht.wled.LedOutput
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -92,5 +93,59 @@ class EffectPlayerTest {
         p.tap(0f, 0.5f)
         assertTrue(p.display.value[0] != 0)
         assertEquals(0, out.shown.size)
+    }
+
+    @Test
+    fun measuresItsFrameRateAndGaps() = runTest {
+        val out = Recorder(20)
+        val p = EffectPlayer(space(), out, backgroundScope, clock = { testScheduler.currentTime }, frameMillis = 20)
+        p.start()
+        advanceTimeBy(2_000)
+        runCurrent()
+        val s = p.renderStats()
+        assertEquals(50f, s.framesPerSecond, 0.5f)
+        assertEquals(20L, s.maxGapMillis)
+        p.stop()
+    }
+
+    @Test
+    fun runsOnItsOwnThreadWhileTheUiChangesIt() {
+        // the app plays effects on their own thread; the UI changes them from the main thread
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "effects-test") }
+        val dispatcher = executor.asCoroutineDispatcher()
+        val threads = java.util.Collections.synchronizedSet(HashSet<String>())
+        val shown = java.util.concurrent.atomic.AtomicInteger()
+        val out = object : LedOutput {
+            override val ledCount = 20
+            override val lastFrame: StateFlow<LedFrame> = MutableStateFlow(LedFrame.black(20))
+            override suspend fun show(frame: LedFrame) {
+                threads += Thread.currentThread().name
+                shown.incrementAndGet()
+            }
+            override fun release() {}
+            override fun close() {}
+        }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val p = EffectPlayer(space(), out, scope, frameMillis = 5, context = dispatcher)
+        try {
+            p.start()
+            val kinds = listOf(ChaseEffect(), SweepEffect(), ChaseEffect())
+            val end = System.currentTimeMillis() + 500
+            var k = 0
+            while (System.currentTimeMillis() < end) {
+                p.effect = kinds[k++ % kinds.size]
+                p.params = p.params.copy(speed = (k % 10) / 10f)
+                p.crossfadeTo(kinds[k % kinds.size], p.params, 0.2)
+                p.tap(0.5f, 0.5f)
+                p.trigger()
+                Thread.sleep(1)
+            }
+            p.stop()
+            assertTrue(shown.get() > 20)
+            assertTrue(threads.toString(), threads.isNotEmpty() && threads.all { it.startsWith("effects-test") })
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            dispatcher.close()
+        }
     }
 }

@@ -19,6 +19,9 @@ interface LedOutput {
      */
     suspend fun awaitSent() {}
 
+    /** What the stream does now (rate, errors), null if this output does not measure it. */
+    fun stats(): StreamStats? = null
+
     /**
      * Stops streaming (no more keep-alives) without closing, so the device falls back to its own
      * effects after its realtime timeout. The next [show] resumes streaming.

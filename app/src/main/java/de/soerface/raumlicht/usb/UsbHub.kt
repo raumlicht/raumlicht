@@ -59,6 +59,11 @@ class UsbHub(
     val entries: StateFlow<List<UsbEntry>> = _entries.asStateFlow()
 
     private fun set(key: String, state: UsbState) {
+        de.soerface.raumlicht.diag.AppLog.i("usb", "$key: " + when (state) {
+            is UsbState.Ready -> "ready, ${state.info.name}, ${state.info.leds.count} LEDs, MAC ${state.mac}, ${if (state.nativeUsb) "native USB" else "${state.baud} baud"}, WLED ${state.version}"
+            is UsbState.Failed -> "failed: ${state.message} (${state.steps.joinToString(" / ")})"
+            else -> state.toString()
+        })
         _entries.update { list ->
             val i = list.indexOfFirst { it.key == key }
             if (i < 0) list else list.toMutableList().also { it[i] = it[i].copy(state = state) }

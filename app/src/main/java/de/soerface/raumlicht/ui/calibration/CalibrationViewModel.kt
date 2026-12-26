@@ -353,6 +353,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun details(runner: CalibrationRunner, diagnostics: () -> String): String =
         listOf(runner.timings.summary(), runCatching(diagnostics).getOrDefault(""), deviceInfo).filter { it.isNotBlank() }.joinToString("\n")
+            .also { de.soerface.raumlicht.diag.AppLog.i("calibration", it) }
 
     private suspend fun showFramingFrame(out: LedOutput) {
         val level = config.ledLevel

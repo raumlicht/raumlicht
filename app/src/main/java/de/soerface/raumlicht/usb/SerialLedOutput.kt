@@ -75,6 +75,19 @@ class SerialLedOutput(
     @Volatile var lastSendError: String? = null
         private set
 
+    private val meter = de.soerface.raumlicht.diag.StreamMeter()
+    private var loggedError: String? = null
+
+    override fun stats(): de.soerface.raumlicht.wled.StreamStats = de.soerface.raumlicht.wled.StreamStats(
+        transport = "USB",
+        framesSent = framesSent,
+        rate = meter.snapshot(System.nanoTime() / 1_000_000),
+        sendErrors = sendErrors,
+        lastError = lastSendError,
+        backingOff = backingOff,
+        extra = sink.describe(),
+    )
+
     fun describe(): String =
         "USB frames sent $framesSent, send errors $sendErrors" + (lastSendError?.let { " (last: $it)" } ?: "") +
             sink.describe().let { if (it.isEmpty()) "" else " [$it]" }
@@ -102,18 +115,31 @@ class SerialLedOutput(
         try {
             sink.write(bytes)
             framesSent++
+            meter.record(System.nanoTime() / 1_000_000)
+            if (loggedError != null) {
+                de.soerface.raumlicht.diag.AppLog.i("usb", "frames go through again after: $loggedError")
+                loggedError = null
+            }
             failing = false
         } catch (e: UsbTransientException) {
             // busy this time: dropped, the next frame goes as usual
             sendErrors++
             lastSendError = e.message ?: e.toString()
+            logError()
         } catch (e: IOException) {
             failing = true
             sendErrors++
             lastSendError = e.message ?: e.toString()
+            logError()
         }
         if (shown.seq > doneSeq.value) doneSeq.value = shown.seq
         delay(maxOf(minFrameIntervalMillis, sink.wireMillis(bytes.size) + 1))
+    }
+
+    private fun logError() {
+        if (lastSendError == loggedError) return
+        loggedError = lastSendError
+        de.soerface.raumlicht.diag.AppLog.w("usb", "frame not sent: $lastSendError (error $sendErrors) [${sink.describe()}]")
     }
 
     override suspend fun show(frame: LedFrame) {

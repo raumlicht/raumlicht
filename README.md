@@ -1001,6 +1001,13 @@ Play: internal testing gets every build of `main`, closed testing the tagged ver
   the calibration ~50x slower on a Pixel 8a), signed with the public key in `keystore/`, so
   newer Dev builds install over older ones.
 - The version shown at the bottom of the app (`0.1.<commit count>-<sha>`) tells which commit it is.
+- It can **export its log** (room **⋮ > Export log**, or in the settings): a text file through the
+  share sheet with what the app did recently (stream statistics once a second, send errors, link
+  changes, finder searches, calibration details, WLED polls, effects started and stopped), app
+  version and device; no passwords or tokens. The log (`diag/AppLog`, the last 5,000 entries or
+  2 MB) is kept in every build, only the Dev build offers the export (and writes it to logcat,
+  tags `Raumlicht/*`). **⋮ > Connection & diagnostics** shows the live stream (frames/s, longest
+  gap, errors, retries, transport) in every build, to copy.
 
 Until December 2026 the Forgejo release had `raumlicht-latest.apk`, the app as
 `de.soerface.raumlicht` signed with the public key. It cannot be updated by the Play app (different

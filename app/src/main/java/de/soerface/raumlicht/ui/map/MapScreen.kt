@@ -253,6 +253,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
         onCalibrate = onCalibrate,
         onTests = onTests,
         onDisconnect = onDisconnect,
+        diagnostics = viewModel::streamDiagnostics,
         onMap3D = onMap3D,
         onCalibrate3D = onCalibrate3D,
         onRoom = onRoom,

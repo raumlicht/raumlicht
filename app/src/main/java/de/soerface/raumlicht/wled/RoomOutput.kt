@@ -125,6 +125,9 @@ class RoomOutput(
     }
 
     /** Send statistics per device (labels in device order), for the calibration details. */
+    /** Each device's stream (null where the output does not measure it). */
+    fun deviceStats(): List<StreamStats?> = outputs.map { it.stats() }
+
     fun describe(labels: List<String>): String =
         outputs.mapIndexedNotNull { d, o ->
             ((o as? DdpOutput)?.describe() ?: (o as? de.soerface.raumlicht.usb.SerialLedOutput)?.describe())?.let { if (outputs.size == 1) it else "${labels.getOrElse(d) { "#$d" }}: $it" }

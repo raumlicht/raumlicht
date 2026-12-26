@@ -72,6 +72,7 @@ import de.soerface.raumlicht.wled.sim.LayoutShape
 import de.soerface.raumlicht.wled.sim.SimulatedRoomScene
 import de.soerface.raumlicht.wled.sim.SimulatedScene
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -316,6 +317,20 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     private var room: Room? = null
     private var patternJob: Job? = null
     private var pollJob: Job? = null
+    /** Writes the stream statistics to the log once a second while frames go out. */
+    private var statsJob: Job? = null
+
+    /**
+     * The effects' own thread (high priority): on the main thread every slow UI frame delayed an
+     * LED frame, and uneven frame times make moving light step unevenly.
+     */
+    // scheduled: a delay resumes right on this thread, not via kotlinx' DefaultExecutor thread
+    private val effectDispatcher = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+            r.run()
+        }, "effects").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
 
     /**
      * While painting, an effect or a test pattern streams to the strips: why they do not follow
@@ -487,6 +502,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** Opens [roomId] (all its devices), or only device [soloDeviceId] of it. */
     fun openRoom(roomId: String, soloDeviceId: String? = null) {
         disconnect()
+        de.soerface.raumlicht.diag.AppLog.i("room", "open $roomId" + (soloDeviceId?.let { ", only $it" } ?: ""))
         openJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, openingRoomId = roomId) }
             val created = ArrayList<WledDevice>()
@@ -596,6 +612,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 pathKey = storageKey
                 _paths.value = PathUiState(savedPaths)
                 if (!fresh.demo) store.update { RoomsEditor.select(it, fresh.id) }
+                de.soerface.raumlicht.diag.AppLog.i("room", "opened ${session.label}: " + session.devices.joinToString { d ->
+                    "${d.label} ${d.host} ${if (d.online == true) "online, WLED ${d.info?.ver}, ${d.info?.leds?.count} LEDs, MAC ${d.info?.mac}" else "offline${d.error?.let { " ($it)" } ?: ""}"}"
+                })
                 _state.update {
                     it.copy(
                         loading = false, openingRoomId = null, session = session, pattern = null,
@@ -622,6 +641,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 created.forEach { it.close() }
                 devices = emptyList()
+                de.soerface.raumlicht.diag.AppLog.w("room", "open failed: ${e.message ?: e}")
                 _state.update { it.copy(loading = false, session = null, error = e.message ?: e.toString()) }
             }
         }
@@ -652,6 +672,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Polls the devices of the open view (online, live) every few seconds. */
     private fun startPolling() {
+        startStatsLog()
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
             while (isActive) {
@@ -661,6 +682,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     devices.map { dev -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { dev.info() } } } }.awaitAll()
                 }
                 if (_state.value.session?.id != session.id) break
+                logPolls(session, answers)
                 // the streams follow: an offline device's backs off, one that answers again resumes at once
                 output?.let { out ->
                     segmentDevices.forEachIndexed { seg, i -> answers.getOrNull(i)?.let { out.setReachable(seg, it.isSuccess) } }
@@ -689,6 +711,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         openJob = null
         pollJob?.cancel()
         pollJob = null
+        statsJob?.cancel()
+        statsJob = null
         linkJob?.cancel()
         linkJob = null
         flushSave()
@@ -732,6 +756,74 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Whether a strip of the open view hangs on a USB cable (texts name the cable instead of the Wi-Fi). */
     fun usesUsb(): Boolean = _state.value.session?.devices?.any { it.host == de.soerface.raumlicht.rooms.RoomDevice.USB_HOST } == true
+
+    /** Writes what changed in the devices' answers (online, live, the error) to the log. */
+    private fun logPolls(session: Session, answers: List<Result<WledInfo>>) {
+        session.devices.forEachIndexed { i, d ->
+            val a = answers.getOrNull(i) ?: return@forEachIndexed
+            val info = a.getOrNull()
+            val now = if (info != null) "online, live ${info.live}${if (info.lm.isNotBlank()) " (${info.lm})" else ""}"
+            else "no answer: ${a.exceptionOrNull()?.message ?: a.exceptionOrNull()}"
+            if (lastPollLog[d.deviceId] != now) {
+                lastPollLog[d.deviceId] = now
+                de.soerface.raumlicht.diag.AppLog.i("poll", "${d.label} (${d.host}): $now")
+            }
+        }
+    }
+
+    private val lastPollLog = HashMap<String, String>()
+
+    /** While frames go out: the streams' statistics to the log, once a second. */
+    private fun startStatsLog() {
+        statsJob?.cancel()
+        statsJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1_000)
+                val out = output ?: continue
+                val s = _state.value.session ?: continue
+                val stats = out.deviceStats()
+                if (stats.none { it != null && it.rate.frames > 0 }) continue
+                val labels = segmentDevices.map { s.devices.getOrNull(it)?.label ?: "?" }
+                val render = effectPlayer?.takeIf { it.playing }?.let { " | effect render ${it.renderStats()}" } ?: ""
+                de.soerface.raumlicht.diag.AppLog.i(
+                    "stream",
+                    stats.mapIndexedNotNull { i, st -> st?.let { "${labels.getOrElse(i) { "#$i" }}: ${it.format()}" } }.joinToString("; ") + render,
+                )
+            }
+        }
+    }
+
+    /**
+     * The live stream in words, for the diagnostics view: per device the transport and its
+     * statistics, the effect's own frame rate, and what WLED answered last.
+     */
+    fun streamDiagnostics(): String {
+        val s = _state.value.session ?: return "No room open."
+        val out = output
+        val stats = out?.deviceStats().orEmpty()
+        return buildString {
+            append("Raumlicht ${de.soerface.raumlicht.BuildConfig.VERSION_NAME}\n")
+            append("Room: ${s.label}, ${s.devices.size} device(s)\n")
+            val e = effectPlayer
+            when {
+                e != null && e.playing -> append("Effect ${EffectKind.of(e.effect)?.name ?: "?"}: rendering ${e.renderStats()}\n")
+                _state.value.pattern != null -> append("Test pattern ${_state.value.pattern}\n")
+                else -> append("No effect playing\n")
+            }
+            segmentDevices.forEachIndexed { seg, i ->
+                val d = s.devices.getOrNull(i) ?: return@forEachIndexed
+                append("\n${d.label} (${d.host})\n")
+                append("  Stream: ${stats.getOrNull(seg)?.format() ?: "not streaming"}\n")
+                val poll = when (d.online) {
+                    null -> "not asked yet"
+                    true -> "answers, live ${d.live}${d.info?.lm?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}"
+                    false -> "no answer${d.error?.let { ": $it" } ?: ""}"
+                }
+                append("  WLED: $poll\n")
+                d.info?.let { append("  WLED ${it.ver}, ${it.leds.count} LEDs, ${it.leds.fps} fps, MAC ${it.mac}\n") }
+            }
+        }
+    }
 
     /** DDP send statistics of the current output (for the calibration details), null if none. */
     fun streamInfo(): String? {
@@ -938,7 +1030,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val e = _effects.value
         // a 3D effect without a 3D map (it was deleted): back to the first effect
         if (e.kind.needs3D && g3 == null) _effects.update { it.copy(kind = EffectKind.SWEEP) }
-        effectPlayer = EffectPlayer(space, out, viewModelScope).apply {
+        effectPlayer = EffectPlayer(space, out, viewModelScope, context = effectDispatcher).apply {
             effect = _effects.value.kind.create()
             params = _effects.value.current
             brightness = _paint.value.brightness
@@ -1276,7 +1368,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val player = effectPlayer ?: return
         val effect = player.effect as? PathEffect ?: return
         val addressing = _state.value.session?.addressing ?: return
-        effect.spec = _paths.value.current?.let { LightPaths.resolve(it, addressing, player.space).spec }
+        val spec = _paths.value.current?.let { LightPaths.resolve(it, addressing, player.space).spec }
+        player.locked { effect.spec = spec }
         if (!player.playing) player.effect = effect
     }
 
@@ -2023,6 +2116,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        statsJob?.cancel()
+        effectDispatcher.close()
         engine?.stop()
         engine = null
         PlaybackBridge.micActive.value = false

@@ -110,6 +110,11 @@ fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewMod
 
             SectionHeader(stringResource(R.string.settings_about))
             Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium)
+            if (de.soerface.raumlicht.ui.common.LogExport.available) {
+                SettingsItem(RlIcons.Share, stringResource(R.string.log_export), stringResource(R.string.log_export_help)) {
+                    de.soerface.raumlicht.ui.common.LogExport.share(context, deviceViewModel.streamDiagnostics())
+                }
+            }
             Text(
                 stringResource(R.string.settings_about_text),
                 style = MaterialTheme.typography.bodySmall,

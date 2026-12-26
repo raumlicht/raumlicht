@@ -21,8 +21,12 @@ import kotlinx.coroutines.yield
  * the speed does not make the effect jump. [crossfadeTo] blends from the current effect to
  * another over a few seconds (both keep running meanwhile, each with its own time and speed).
  * Live [inputs] (the music) modulate the parameters per frame and fire or step the effects on
- * the beat (see [Modulation], [MusicLayer]). Not thread safe: use from the [scope]'s (single)
- * thread, in the app the main thread.
+ * the beat (see [Modulation], [MusicLayer]).
+ *
+ * The loop runs in [context] (in the app its own thread: on the main thread every slow UI frame
+ * delayed an LED frame, and uneven frame times make moving light step unevenly, which looks like
+ * flicker). The setters and actions may be called from any thread: they and the frame's work
+ * share one lock.
  */
 class EffectPlayer(
     val space: EffectSpace,
@@ -30,32 +34,52 @@ class EffectPlayer(
     private val scope: CoroutineScope,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val frameMillis: Long = 20,
+    private val context: kotlin.coroutines.CoroutineContext = kotlin.coroutines.EmptyCoroutineContext,
 ) {
+    private val lock = Any()
+
+    /** When frames were rendered and handed to the output: their rate and the longest gap. */
+    val renderMeter = de.soerface.raumlicht.diag.StreamMeter()
+
+    /** The effect's name for the log. */
+    private fun nameOf(e: Effect): String = EffectKind.of(e)?.name ?: e::class.simpleName ?: "?"
+
+    /** Runs [block] while no frame is being made (for changes to the effect object itself). */
+    fun <T> locked(block: () -> T): T = synchronized(lock, block)
+
+    /** Frames handed over a second and the longest gap between two, over the last seconds. */
+    fun renderStats(): de.soerface.raumlicht.diag.StreamMeter.Snapshot = renderMeter.snapshot(clock())
+
     init {
         require(space.size == output.ledCount) { "space has ${space.size} LEDs, output ${output.ledCount}" }
     }
 
     var effect: Effect = SweepEffect()
         set(value) {
-            field = value
-            layer.reset(value)
-            if (!playing) renderPreview()
+            synchronized(lock) {
+                if (playing && value::class != field::class) de.soerface.raumlicht.diag.AppLog.i("effect", "now ${nameOf(value)}")
+                field = value
+                layer.reset(value)
+                if (!playing) renderPreview()
+            }
         }
 
     var params: EffectParams = EffectParams()
         set(value) {
-            field = value
-            if (!playing) renderPreview()
+            synchronized(lock) {
+                field = value
+                if (!playing) renderPreview()
+            }
         }
 
     /** Live inputs for the reactions to the music (see [Modulation]); [ModInputs.NONE] without music. */
-    var inputs: ModInputs = ModInputs.NONE
+    @Volatile var inputs: ModInputs = ModInputs.NONE
 
     /** Called once per frame with the clock (ms) for the live inputs (the music); null: [inputs] stays as set. */
-    var live: ((Long) -> ModInputs)? = null
+    @Volatile var live: ((Long) -> ModInputs)? = null
 
     /** Sync test: instead of the effect, a white flash on every beat (to set the latency by eye). */
-    var flashTest: Boolean = false
+    @Volatile var flashTest: Boolean = false
 
     /** The music's effect on the current effect, and on the one fading out. */
     private var layer = MusicLayer(space.size)
@@ -80,7 +104,8 @@ class EffectPlayer(
      * Switches to [next] with [nextParams], blending over [seconds] (real time; 0 or less: a hard
      * cut). The new effect starts at effect time 0.
      */
-    fun crossfadeTo(next: Effect, nextParams: EffectParams, seconds: Double) {
+    fun crossfadeTo(next: Effect, nextParams: EffectParams, seconds: Double) = synchronized(lock) {
+        de.soerface.raumlicht.diag.AppLog.i("effect", "crossfade ${"%.1f".format(java.util.Locale.ROOT, seconds)} s to ${nameOf(next)}: $nextParams")
         if (seconds > 0.0) {
             fromEffect = effect
             fromParams = params
@@ -99,10 +124,10 @@ class EffectPlayer(
     }
 
     /** Send the colours corrected for the LEDs ([StripColor]): the strip then looks like the screen. */
-    var colorCorrection: Boolean = false
+    @Volatile var colorCorrection: Boolean = false
 
     /** Global brightness 0..1 (squared, like the painter's, see [MapPainter.scale]). */
-    var brightness: Float = 1f
+    @Volatile var brightness: Float = 1f
 
     /** Effect time in seconds (scaled by the speed). */
     var time: Double = 0.0
@@ -123,32 +148,36 @@ class EffectPlayer(
 
     fun start() {
         if (playing) return
-        job = scope.launch { loop() }
+        de.soerface.raumlicht.diag.AppLog.i("effect", "start ${nameOf(effect)}, brightness ${"%.2f".format(java.util.Locale.ROOT, brightness)}, colour correction $colorCorrection: $params")
+        job = scope.launch(context) { loop() }
     }
 
     /** Stops sending; the output stays open for someone else. No frame is shown after this returns. */
     fun stop() {
+        if (playing) de.soerface.raumlicht.diag.AppLog.i("effect", "stop ${nameOf(effect)} after $framesShown frames; render ${renderStats()}")
         job?.cancel()
         job = null
     }
 
     /** A tap at (u, v) in effect space, at the current effect time. */
-    fun tap(u: Float, v: Float) {
+    fun tap(u: Float, v: Float) = synchronized(lock) {
         effect.tap(u, v, time)
         if (!playing) renderPreview()
     }
 
     /** A live trigger: see [Effect.trigger]. */
-    fun trigger() {
+    fun trigger() = synchronized(lock) {
         effect.trigger(time)
     }
 
     /** A tap on LED [i] (3D view): 2D effects get its 2D position, 3D effects its 3D one. */
     fun tapLed(i: Int) {
         if (i !in 0 until space.size) return
-        effect.tap(space.u[i], space.v[i], time)
-        effect.tap3(space.x[i], space.y[i], space.z[i], time)
-        if (!playing) renderPreview()
+        synchronized(lock) {
+            effect.tap(space.u[i], space.v[i], time)
+            effect.tap3(space.x[i], space.y[i], space.z[i], time)
+            if (!playing) renderPreview()
+        }
     }
 
     private suspend fun loop() {
@@ -156,10 +185,15 @@ class EffectPlayer(
         var next = last
         while (true) {
             val now = clock()
-            live?.let { inputs = it(now) }
-            advance((now - last) / 1000.0)
+            val frame = synchronized(lock) {
+                live?.let { inputs = it(now) }
+                advance((now - last) / 1000.0)
+                nextFrame()
+            }
             last = now
-            showFrame()
+            output.show(frame)
+            framesShown++
+            renderMeter.record(clock())
             next += frameMillis
             val wait = next - clock()
             if (wait > 0) {
@@ -185,7 +219,8 @@ class EffectPlayer(
         }
     }
 
-    private suspend fun showFrame() {
+    /** Renders the current time and makes the frame to send (brightness, colour correction). */
+    private fun nextFrame(): LedFrame {
         val shown = render()
         val f = (brightness.coerceIn(0f, 1f) * if (flashTest) 1f else layer.brightness(params, inputs)).let { it * it }
         val sent = when {
@@ -193,8 +228,7 @@ class EffectPlayer(
             f >= 1f -> shown
             else -> IntArray(shown.size) { MapPainter.blend(0, shown[it], f) }
         }
-        output.show(LedFrame.fromColors(sent))
-        framesShown++
+        return LedFrame.fromColors(sent)
     }
 
     /** Renders the current time into a new display array (the only per-frame allocation besides the sent frame). */

@@ -131,6 +131,24 @@ class DdpOutput(
     @Volatile var maxRateAtError: Int = 0
         private set
 
+    private val meter = de.soerface.raumlicht.diag.StreamMeter()
+    /** The last error logged, so a run of equal ones is one entry. */
+    private var loggedError: String? = null
+
+    override fun stats(): StreamStats = StreamStats(
+        transport = "DDP",
+        framesSent = framesSent,
+        rate = meter.snapshot(clockMillis()),
+        sendErrors = sendErrors,
+        retries = retriedSends,
+        maxRateAtError = maxRateAtError,
+        lastError = lastSendError,
+        backingOff = backingOff,
+    )
+
+    /** When the last frame went out (for the minimum interval). */
+    private var lastSendAt = Long.MIN_VALUE / 2
+
     private val lockMutex = Any()
     private var lockHeld = false
 
@@ -157,6 +175,7 @@ class DdpOutput(
                     val frame = current ?: continue
                     // still offline: one quiet try; reachable again (woken): the current frame at once
                     if (backingOff) offlineSends++ else offlineSends = 0
+                    lastSendAt = clockMillis()
                     send(frame)
                     delay(minFrameIntervalMillis)
                     continue
@@ -164,8 +183,15 @@ class DdpOutput(
                 offlineSends = 0
                 withTimeoutOrNull(keepAliveMillis) { changed.receive() }
                 val frame = current ?: continue
-                send(frame)
-                delay(minFrameIntervalMillis)
+                // pace only when frames come faster than the minimum interval: a fixed sleep after
+                // every send woke late now and then, and the next frame was replaced unsent
+                val early = minFrameIntervalMillis - (clockMillis() - lastSendAt)
+                if (early > 0) {
+                    delay(early)
+                    changed.tryReceive()
+                }
+                lastSendAt = clockMillis()
+                send(current ?: frame)
             }
         } finally {
             sender.close()
@@ -191,10 +217,16 @@ class DdpOutput(
                     sender.send(packets[next])
                     recentSends.addLast(now)
                     retriedSends++
+                    de.soerface.raumlicht.diag.AppLog.w("ddp", "send refused, worked on the retry (${e.message}); ${recentSends.size} datagrams in the last second")
                 }
                 next++
             }
             framesSent++
+            meter.record(clockMillis())
+            if (loggedError != null) {
+                de.soerface.raumlicht.diag.AppLog.i("ddp", "sending works again after: $loggedError ($sendErrors errors so far)")
+                loggedError = null
+            }
             failing = false
             transientFailures = 0
             if (_lastError.value != null) _lastError.value = null
@@ -202,6 +234,10 @@ class DdpOutput(
             sendErrors++
             lastSendError = e.message ?: e.toString()
             _lastError.value = lastSendError
+            if (lastSendError != loggedError) {
+                de.soerface.raumlicht.diag.AppLog.w("ddp", "send failed: $lastSendError (error $sendErrors, ${recentSends.size} datagrams in the last second, max at an error $maxRateAtError)")
+                loggedError = lastSendError
+            }
             if (refused(e) && transientFailures < MAX_TRANSIENT_RETRIES && !failing) {
                 // the link works: try this frame again after the frame gap, no back-off
                 transientFailures++

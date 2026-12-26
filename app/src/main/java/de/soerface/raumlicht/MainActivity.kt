@@ -18,6 +18,12 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (de.soerface.raumlicht.ui.common.LogExport.available && de.soerface.raumlicht.diag.AppLog.mirror == null) {
+            de.soerface.raumlicht.diag.AppLog.mirror = { level, tag, msg ->
+                if (level == 'I') android.util.Log.i("Raumlicht/$tag", msg) else android.util.Log.w("Raumlicht/$tag", msg)
+            }
+        }
+        if (savedInstanceState == null) de.soerface.raumlicht.diag.AppLog.i("app", de.soerface.raumlicht.ui.common.LogExport.deviceLine())
         // the app is always dark: light status/navigation bar icons
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
