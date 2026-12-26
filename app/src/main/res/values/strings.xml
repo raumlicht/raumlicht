@@ -363,6 +363,7 @@
     <string name="finder_vpn_enter_range">Only a single address or all traffic: nothing to search automatically. Enter the range of the strips under \"Search further\".</string>
     <string name="finder_vpn_mobile">Not searched without a Wi-Fi or Ethernet (it could run over mobile data).</string>
     <string name="finder_found_on">on %s</string>
+    <string name="finder_other_devices">Found elsewhere</string>
     <string name="finder_route_elsewhere">Blink and the room reach %1$s through %2$s, not this network: with the same addresses on both, that may be another device.</string>
     <string name="finder_route_elsewhere_unknown">Blink and the room reach %s through another network, not this one: that may be another device.</string>
     <string name="finder_net_blocked_vpn">Not reachable: the VPN redirects the traffic. Turn the VPN off (or allow local network access in it) to search here.</string>

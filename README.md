@@ -135,7 +135,11 @@ is, and shows the room it is already in. Sources, all at once:
   routing if Android does not allow it, e.g. a VPN without bypass). The networks share 48
   probes at a time, one address of each in turn; 0.7 s connect and 1.5 s overall per address;
   a device counts if `brand` is "WLED". About 2-8 s for 253 addresses, ~20 s for 1022. The
-  screen shows each network with its progress.
+  screen shows each network with its progress. Each network is a block: its row (range, progress, hints such as
+  "the VPN redirects the traffic") and directly under it the devices found on it, sorted by name,
+  then address, so they stay put while the sweep runs. Blocks in this order: Wi-Fi, Ethernet,
+  hotspot, tethering, VPN, USB, typed-in ranges; a device found by mDNS or a node list goes
+  under the network whose range holds its address (`ui/rooms/FinderBlocks`, unit-tested).
 - **Search further** (after a search; open at once if nothing was found): the rest of a
   network that was swept only in part (up to 4094 addresses, a /20), and a **range of one's
   own**: `192.168.2.0/24`, `10.0.0.20-10.0.0.80` or `10.0.0.20-80`, at most 4096 addresses

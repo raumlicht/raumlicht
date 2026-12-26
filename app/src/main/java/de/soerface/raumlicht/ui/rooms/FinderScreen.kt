@@ -132,68 +132,30 @@ fun FinderRoute(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            finder.networks.forEach { n -> NetworkRow(n, finder.scanning) }
-            finder.vpnHints.forEach { h -> VpnHintRow(h) }
-            UsbFinderSection(roomsViewModel, deviceViewModel, data, busy) { info, roomId ->
+            // one block per network: its row (range, progress, hints), directly under it what was found there
+            val blocks = FinderBlocks.of(finder) { f -> roomsViewModel.savedAs(data, f)?.second?.label ?: f.info.name }
+            val onAddUsb: (de.soerface.raumlicht.wled.WledInfo, String?) -> Unit = { info, roomId ->
                 roomsViewModel.addUsbDevice(roomId ?: target, info) { id -> if (target == null) { target = id; onRoomCreated(id) } }
+            }
+            blocks.forEach { b ->
+                BlockCard {
+                    when (b) {
+                        is FinderBlock.Network -> {
+                            b.rows.forEach { n -> NetworkRow(n, finder.scanning) }
+                            b.hint?.let { h -> VpnHintRow(h) }
+                            b.devices.forEach { f -> FoundRow(f, finder, roomsViewModel, deviceViewModel, data, busy, blinkingHost, device.blinking, add) }
+                        }
+                        FinderBlock.Usb -> UsbFinderSection(roomsViewModel, deviceViewModel, data, busy, onAddUsb)
+                        is FinderBlock.Other -> {
+                            Text(stringResource(R.string.finder_other_devices), style = MaterialTheme.typography.labelMedium)
+                            b.devices.forEach { f -> FoundRow(f, finder, roomsViewModel, deviceViewModel, data, busy, blinkingHost, device.blinking, add) }
+                        }
+                    }
+                }
             }
             finder.error?.let { Text(it, color = Amber, style = MaterialTheme.typography.bodySmall) }
 
             if (finder.found.isNotEmpty()) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        finder.found.forEach { f ->
-                            val saved = roomsViewModel.savedAs(data, f)
-                            val status = DeviceStatus(
-                                deviceId = f.key,
-                                label = saved?.second?.label ?: f.info.name.ifBlank { f.host },
-                                host = f.host,
-                                online = true,
-                                info = f.info,
-                                ledCount = f.info.leds.count,
-                                rgbw = f.info.leds.rgbw,
-                                live = f.info.live,
-                            )
-                            val blinking = blinkingHost == f.host
-                            val inSession = saved != null && deviceViewModel.isStreamingTo(saved.second.id)
-                            DeviceRow(status, highlight = blinking || device.blinking == saved?.second?.id) {
-                                IconButton(
-                                    onClick = {
-                                        if (inSession) deviceViewModel.blink(saved.second.id)
-                                        else roomsViewModel.blink(f.host, f.info.leds.count, f.info.leds.rgbw)
-                                    },
-                                    enabled = !blinking && blinkingHost == null,
-                                ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, status.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
-                                if (saved == null) {
-                                    TextButton(onClick = { add(f.host, f.info) }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
-                                } else if (saved.second.usb) {
-                                    TextButton(onClick = { roomsViewModel.useNetwork(saved.second.id, f.host) }, enabled = !busy) { Text(stringResource(R.string.finder_use_network)) }
-                                }
-                            }
-                            Text(
-                                listOfNotNull(
-                                    saved?.let { (r, _) -> stringResource(R.string.finder_in_room, roomLabel(r, data?.rooms?.indexOf(r) ?: 0)) },
-                                    f.mac?.let { stringResource(R.string.mac_address, Mac.pretty(it)) },
-                                    stringResource(R.string.finder_via, f.via.map { it.label() }.joinToString()),
-                                    finder.networkOf(f.network)?.let { n -> stringResource(R.string.finder_found_on, stringResource(R.string.finder_net, n.kind.label(), n.range)) },
-                                    f.info.ver.takeIf { it.isNotBlank() }?.let { "WLED $it" },
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (saved != null) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),
-                            )
-                            finder.routeWarnings[f.key]?.let { w ->
-                                Text(
-                                    if (w.kind != null && w.range != null) stringResource(R.string.finder_route_elsewhere, f.host, stringResource(R.string.finder_net, w.kind.label(), w.range))
-                                    else stringResource(R.string.finder_route_elsewhere_unknown, f.host),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Amber,
-                                    modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
                 Text(
                     stringResource(R.string.finder_which_help),
                     style = MaterialTheme.typography.bodySmall,
@@ -249,6 +211,79 @@ fun FinderRoute(
                 TextButton(onClick = { roomsViewModel.stopScan(); onBack() }) { Text(stringResource(R.string.action_done)) }
             }
         }
+    }
+}
+
+/** A block of the finder: a network (or USB) and what was found there. */
+@Composable
+private fun BlockCard(content: @Composable () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            content()
+        }
+    }
+}
+
+/** A device found on the network: Blink, Add (or "use over network"), and where it is. */
+@Composable
+private fun FoundRow(
+    f: de.soerface.raumlicht.discovery.FoundDevice,
+    finder: FinderState,
+    roomsViewModel: RoomsViewModel,
+    deviceViewModel: DeviceViewModel,
+    data: de.soerface.raumlicht.rooms.RoomsData?,
+    busy: Boolean,
+    blinkingHost: String?,
+    sessionBlinking: String?,
+    add: (String, de.soerface.raumlicht.wled.WledInfo?) -> Unit,
+) {
+    val saved = roomsViewModel.savedAs(data, f)
+    val status = DeviceStatus(
+        deviceId = f.key,
+        label = saved?.second?.label ?: f.info.name.ifBlank { f.host },
+        host = f.host,
+        online = true,
+        info = f.info,
+        ledCount = f.info.leds.count,
+        rgbw = f.info.leds.rgbw,
+        live = f.info.live,
+    )
+    val blinking = blinkingHost == f.host
+    val inSession = saved != null && deviceViewModel.isStreamingTo(saved.second.id)
+    DeviceRow(status, highlight = blinking || sessionBlinking == saved?.second?.id) {
+        IconButton(
+            onClick = {
+                if (inSession) deviceViewModel.blink(saved.second.id)
+                else roomsViewModel.blink(f.host, f.info.leds.count, f.info.leds.rgbw)
+            },
+            enabled = !blinking && blinkingHost == null,
+        ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, status.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
+        if (saved == null) {
+            TextButton(onClick = { add(f.host, f.info) }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
+        } else if (saved.second.usb) {
+            TextButton(onClick = { roomsViewModel.useNetwork(saved.second.id, f.host) }, enabled = !busy) { Text(stringResource(R.string.finder_use_network)) }
+        }
+    }
+    Text(
+        listOfNotNull(
+            saved?.let { (r, _) -> stringResource(R.string.finder_in_room, roomLabel(r, data?.rooms?.indexOf(r) ?: 0)) },
+            f.mac?.let { stringResource(R.string.mac_address, Mac.pretty(it)) },
+            stringResource(R.string.finder_via, f.via.map { it.label() }.joinToString()),
+            finder.networkOf(f.network)?.let { n -> stringResource(R.string.finder_found_on, stringResource(R.string.finder_net, n.kind.label(), n.range)) },
+            f.info.ver.takeIf { it.isNotBlank() }?.let { "WLED $it" },
+        ).joinToString(" · "),
+        style = MaterialTheme.typography.labelSmall,
+        color = if (saved != null) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),
+    )
+    finder.routeWarnings[f.key]?.let { w ->
+        Text(
+            if (w.kind != null && w.range != null) stringResource(R.string.finder_route_elsewhere, f.host, stringResource(R.string.finder_net, w.kind.label(), w.range))
+            else stringResource(R.string.finder_route_elsewhere_unknown, f.host),
+            style = MaterialTheme.typography.labelSmall,
+            color = Amber,
+            modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),
+        )
     }
 }
 
