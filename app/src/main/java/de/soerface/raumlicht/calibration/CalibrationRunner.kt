@@ -75,6 +75,8 @@ sealed interface CaptureOutcome {
         val shifts: Map<PatternStep, Shift> = emptyMap(),
         /** Colour patterns: the frames in colour (those the camera delivered in colour). */
         val colors: Map<PatternStep, ColorImage> = emptyMap(),
+        /** When the last frame was taken (the runner's clock), null if unknown. */
+        val endNanos: Long? = null,
     ) : CaptureOutcome {
         val reference: GrayImage get() = captures.getValue(PatternStep.AllOn)
     }
@@ -522,7 +524,7 @@ class CalibrationRunner(
             shifts[st] = a.shift ?: Shift(0f, 0f, 0f)
             a.color?.let { colors[st] = it }
         }
-        return CaptureOutcome.Completed(captures, retakes, shifts, colors)
+        return CaptureOutcome.Completed(captures, retakes, shifts, colors, clock())
     }
 
     /**

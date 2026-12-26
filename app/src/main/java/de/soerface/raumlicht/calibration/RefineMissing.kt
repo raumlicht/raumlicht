@@ -251,6 +251,10 @@ class RefineOutcome(
     val single: Boolean = false,
     /** [RefineMode.SINGLE]: LEDs dropped because another spot was nearly as bright. */
     val ambiguous: Int = 0,
+    /** [RefineMode.SINGLE]: found LEDs whose glow reached far to one side (a reflection?), kept at their core, trusted less. */
+    val haloFlagged: Int = 0,
+    /** [RefineMode.SINGLE]: the clock LEDs used, their disagreement, the gyroscope (for the details). */
+    val clocks: String? = null,
 ) {
     /** What the Check step should say about a look that found nothing; null if it found some. */
     val issueShown: RefineIssue? get() = if (recovered > 0) null else issue ?: if (tried > 0) RefineIssue.NONE_SEEN else null
@@ -259,11 +263,13 @@ class RefineOutcome(
         append("Refine missing LEDs${if (single) " (single LEDs)" else ""}: looked for $tried, found $recovered")
         if (rejected > 0) append(" ($rejected dropped by the strip order)")
         if (ambiguous > 0) append(", $ambiguous ambiguous")
+        if (haloFlagged > 0) append(", $haloFlagged with a glow off to one side")
         if (unseenFrames > 0) append(", $unseenFrames never shown cleanly")
         append(", %d frames, %.1f s".format(frames, millis / 1000))
         shift?.let { append(", view moved %.1f px".format(it.magnitude)) }
         if (retakes > 0) append(", $retakes re-takes")
         message?.let { append(" – $it") }
+        if (message == null) clocks?.let { append("; $it") }
     }
 }
 
@@ -310,7 +316,7 @@ class RefineMissing(
         if (!result.success) return RefineOutcome(result, 0, 0, message = "the capture failed", issue = RefineIssue.CAPTURE_FAILED)
         if (result.leds.none { it.estimated }) return RefineOutcome(result, 0, 0, message = "every LED was found", issue = RefineIssue.NOTHING_MISSED)
         if (config.mode == RefineMode.SINGLE) {
-            return SingleLedLook(output, source, calibration, clock, deviceSpreadNanos).run(outcome, result, level, latencyNanos, onProgress)
+            return SingleLedLook(output, source, calibration, clock, deviceSpreadNanos, motion, motionConfig, outcome.endNanos).run(outcome, result, level, latencyNanos, onProgress)
         }
         val spacing = result.stats.medianSpacingPx
         // null also if no found LED is far enough from every missed one to serve as an anchor:

@@ -181,6 +181,69 @@ class DdpOutputTest {
         assertTrue(times.count { it > 20_000 } > 400)
     }
 
+    @Test
+    fun aSendThePhoneRefusesOnceIsRetriedAtOnce() = runTest {
+        var refuse = 0
+        val times = mutableListOf<Long>()
+        val sender = PacketSender {
+            times += testScheduler.currentTime
+            if (refuse > 0) {
+                refuse--
+                throw java.io.IOException("sendto failed: EPERM (Operation not permitted)")
+            }
+        }
+        val out = DdpOutput(150, sender, backgroundScope, keepAliveMillis = 1000, minFrameIntervalMillis = 16)
+        refuse = 1
+        out.show(LedFrame.solid(150, 1))
+        runCurrent()
+        advanceTimeBy(10)
+        // refused, then sent 4 ms later: no error, no back-off
+        assertEquals(listOf(0L, 4L), times)
+        assertEquals(0L, out.sendErrors)
+        assertEquals(1L, out.retriedSends)
+        assertEquals(1L, out.framesSent)
+        assertTrue(!out.backingOff)
+        assertTrue(out.describe(), out.describe().contains("retried 1"))
+    }
+
+    @Test
+    fun aFrameRefusedTwiceIsSentAgainAfterTheFrameGapNotASecondLater() = runTest {
+        var refuse = 0
+        val times = mutableListOf<Long>()
+        val sender = PacketSender {
+            times += testScheduler.currentTime
+            if (refuse > 0) {
+                refuse--
+                throw java.io.IOException("sendto failed: EPERM (Operation not permitted)")
+            }
+        }
+        val out = DdpOutput(150, sender, backgroundScope, keepAliveMillis = 1000, minFrameIntervalMillis = 16)
+        refuse = 2
+        out.show(LedFrame.solid(150, 1))
+        runCurrent()
+        advanceTimeBy(100)
+        assertEquals(listOf(0L, 4L, 20L), times)
+        assertEquals(1L, out.sendErrors)
+        assertEquals(1L, out.framesSent)
+        assertTrue(!out.backingOff)
+    }
+
+    @Test
+    fun refusedForGoodBacksOffAfterAFewTries() = runTest {
+        val times = mutableListOf<Long>()
+        val sender = PacketSender {
+            times += testScheduler.currentTime
+            throw java.io.IOException("sendto failed: EPERM (Operation not permitted)")
+        }
+        val out = DdpOutput(150, sender, backgroundScope, keepAliveMillis = 1000, minFrameIntervalMillis = 16)
+        out.show(LedFrame.solid(150, 1))
+        runCurrent()
+        advanceTimeBy(500)
+        // 4 frame tries (each with its retry), then the back-off
+        assertEquals(8, times.size)
+        assertTrue(out.backingOff)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsWrongFrameSize() = runTest {
         output(Recorder(this)).show(LedFrame.black(3))

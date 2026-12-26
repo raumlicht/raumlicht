@@ -69,6 +69,9 @@ interface MotionProbe {
 
     /** Net rotation around the lens axis in (from, to], in radians. */
     fun rollRad(fromNanos: Long, toNanos: Long): Float
+
+    /** Whether samples cover (from, to] without a gap (the sensor ran all the time): only then is "nothing moved" known. */
+    fun covers(fromNanos: Long, toNanos: Long): Boolean = false
 }
 
 /**
@@ -145,6 +148,20 @@ class MotionMonitor(
     }
 
     @Synchronized
+    override fun covers(fromNanos: Long, toNanos: Long): Boolean {
+        val first = samples.firstOrNull() ?: return false
+        if (first.t > fromNanos + MAX_GAP_NANOS || samples.last().t < toNanos - MAX_GAP_NANOS) return false
+        var prev = first.t
+        for (s in samples) {
+            if (s.t <= fromNanos) { prev = s.t; continue }
+            if (s.t - prev > MAX_GAP_NANOS) return false
+            prev = s.t
+            if (s.t > toNanos) break
+        }
+        return true
+    }
+
+    @Synchronized
     fun reset() {
         samples.clear()
         smoothed = 0f
@@ -184,6 +201,9 @@ class MotionMonitor(
 
     companion object {
         const val DEFAULT_FOV_DEGREES = 70f
+        /** [covers]: a longer pause between samples is a gap (the sensor stopped). */
+        const val MAX_GAP_NANOS = 250_000_000L
+
         /** All-zero samples are only suspicious after this many (a gyro at rest still shows noise). */
         private const val MIN_EVENTS_FOR_ZERO_CHECK = 20
 

@@ -40,6 +40,8 @@ object CaptureSimSupport {
         val refineDelayMillis: Long = 0,
         /** A camera made elsewhere (a 3D view, [de.soerface.raumlicht.calibration.sim.VirtualCamera3D.camera]); null: [shape] and [camera]. */
         val virtual: de.soerface.raumlicht.calibration.sim.VirtualCamera? = null,
+        /** Changes the decoded result before the refine step (e.g. a position the capture got wrong). */
+        val beforeRefine: ((CalibrationResult) -> CalibrationResult)? = null,
     )
 
     class Run(
@@ -110,7 +112,7 @@ object CaptureSimSupport {
             // like the app: the refine step runs right after the decoding, the camera still on
             val refine = if (sim.config.refineMissing && decoded?.success == true) {
                 if (sim.refineDelayMillis > 0) kotlinx.coroutines.delay(sim.refineDelayMillis)
-                runner.refineMissing(outcome as CaptureOutcome.Completed, decoded)
+                runner.refineMissing(outcome as CaptureOutcome.Completed, sim.beforeRefine?.invoke(decoded) ?: decoded)
             } else null
             val end = currentTime
             val result = refine?.result ?: decoded

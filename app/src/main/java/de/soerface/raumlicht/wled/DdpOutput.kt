@@ -62,6 +62,11 @@ class UdpPacketSender(private val host: String, private val port: Int) : PacketS
  * and then, after [offlineDelayMillis] (1 s, doubling up to [maxOfflineDelayMillis]): it fails
  * quietly, costs next to nothing, and the stream resumes on its own once the device answers again
  * ([setReachable] true wakes it at once, a send that works ends the back-off too).
+ *
+ * A send refused by the phone itself (EPERM: Android's firewall or a short rate limit, seen now
+ * and then on a working link) is retried once after [retryMillis]; if that fails too, the frame
+ * is sent again after the frame gap, up to [MAX_TRANSIENT_RETRIES] times, before the stream backs
+ * off: a calibration pattern lost for a second would cost its frames.
  */
 class DdpOutput(
     override val ledCount: Int,
@@ -77,6 +82,8 @@ class DdpOutput(
     private val offlineBaseMillis: Long = 1_000,
     /** Longest wait between sends while the device is offline. */
     private val maxOfflineDelayMillis: Long = 15_000,
+    /** Wait before the one retry of a send the phone refused (EPERM). */
+    private val retryMillis: Long = 4,
 ) : LedOutput {
     private val _lastFrame = MutableStateFlow(LedFrame.black(ledCount))
     override val lastFrame: StateFlow<LedFrame> = _lastFrame.asStateFlow()
@@ -111,6 +118,11 @@ class DdpOutput(
         private set
     @Volatile var lastSendError: String? = null
         private set
+    /** Sends the phone refused (EPERM) that worked when retried. */
+    @Volatile var retriedSends: Long = 0
+        private set
+    /** Refused sends in a row (EPERM): the frame is tried again soon instead of backing off. */
+    private var transientFailures = 0
 
     private val lockMutex = Any()
     private var lockHeld = false
@@ -126,7 +138,7 @@ class DdpOutput(
 
     /** DDP statistics for the calibration details. */
     fun describe(): String =
-        "DDP frames sent $framesSent, send errors $sendErrors" + (lastSendError?.let { " (last: $it)" } ?: "")
+        "DDP frames sent $framesSent, send errors $sendErrors" + (if (retriedSends > 0) ", retried $retriedSends" else "") + (lastSendError?.let { " (last: $it)" } ?: "")
 
     private val job: Job = scope.launch {
         try {
@@ -152,18 +164,39 @@ class DdpOutput(
         }
     }
 
-    private fun send(frame: LedFrame) {
+    private suspend fun send(frame: LedFrame) {
         sequence = Ddp.nextSequence(sequence)
+        val packets = Ddp.encode(frame, sequence, rgbw)
+        var next = 0
         try {
-            for (packet in Ddp.encode(frame, sequence, rgbw)) sender.send(packet)
+            while (next < packets.size) {
+                try {
+                    sender.send(packets[next])
+                } catch (e: IOException) {
+                    if (!refused(e)) throw e
+                    // refused by the phone (a short rate limit): once more, a moment later
+                    delay(retryMillis)
+                    sender.send(packets[next])
+                    retriedSends++
+                }
+                next++
+            }
             framesSent++
             failing = false
+            transientFailures = 0
             if (_lastError.value != null) _lastError.value = null
         } catch (e: IOException) {
-            failing = true
             sendErrors++
             lastSendError = e.message ?: e.toString()
             _lastError.value = lastSendError
+            if (refused(e) && transientFailures < MAX_TRANSIENT_RETRIES && !failing) {
+                // the link works: try this frame again after the frame gap, no back-off
+                transientFailures++
+                changed.trySend(Unit)
+            } else {
+                failing = true
+                transientFailures = 0
+            }
         }
     }
 
@@ -200,6 +233,13 @@ class DdpOutput(
     }
 
     companion object {
+        /** Refused sends (EPERM) of one frame tried again before the stream backs off. */
+        const val MAX_TRANSIENT_RETRIES = 3
+
+        /** The phone refused the datagram (EPERM), not the network: worth a quick retry. */
+        fun refused(e: IOException): Boolean =
+            (e.message ?: "").contains("EPERM") || (e.message ?: "").contains("Operation not permitted")
+
         /** Wait before send number [sent] + 1 while offline: [base] doubling per send, at most [max]. */
         fun offlineDelayMillis(sent: Int, base: Long, max: Long): Long {
             var d = base

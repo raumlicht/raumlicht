@@ -44,7 +44,12 @@ whose devices never answered cannot open.
   sequence numbers, so an unreachable device does not hold up the others. The stream to a device
   that does not answer (status poll, or failing sends) backs off: only the current frame now and
   then, 1 s, 2 s, 4 s … up to 15 s apart, quietly; it resumes at once when the device answers
-  again, and while no device of the room answers the Wi-Fi lock is not held. RGBW strips
+  again, and while no device of the room answers the Wi-Fi lock is not held. A send the phone
+  itself refuses (`sendto failed: EPERM`, now and then on a working link: Android's firewall or
+  a short rate limit, not a burst, frames go one datagram each at most every 16 ms) is retried
+  4 ms later, and if that fails too the frame is sent again after the frame gap (up to 3 times)
+  before backing off: during a calibration a lost frame would otherwise wait a second for the
+  next try (the details count "retried"). RGBW strips
   (`/json/info` `leds.rgbw`) get DDP data type 0x1B with 4 bytes per LED: the white channel takes
   min(R, G, B), so white shows on the strip's white LEDs. Matrices are just LEDs.
 - The devices are polled every 4 s while a room is open (status); during a calibration the
@@ -344,8 +349,18 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   over itself (at least 10 % of the found LEDs have a found LED within a spacing that is not
   their neighbour) always goes one at a time. Sequence: all off (waits for the found LEDs to go
   dark: the dark frame), up to 6 found LEDs far from the missed ones on (the clock reference:
-  where they are now against the capture gives the shift since; if they disagree by more than
-  3 px the phone turned and nothing is merged), then one frame per LED (group) without waiting
+  where they are now against the capture gives the shift since). The clock candidates are
+  isolated found LEDs first (no other found LED but their neighbours within 2 spacings, found
+  with confidence): in a coil the capture may have placed a LED where its neighbour's glow is,
+  and then the clock LEDs disagree although the phone did not move (anselm's first run, #6).
+  Each is looked for within 1.5 spacings of where the capture put it; the largest group that
+  agrees within 3-5 px (a quarter spacing) gives the shift, the others are dropped. If fewer than
+  3 agree, the clock frame is looked at once more; then the gyroscope decides (since the capture,
+  if it remembers that far): steady (under 1°, 12 px) means misplaced clock LEDs, the look goes
+  on without a new shift; turned (over 2°) stops it, as does, without a conclusive gyroscope, a
+  turn of more than 1.5° that explains most of the clock LEDs' offsets (a turn moves them all
+  around the centre, a misplaced one is off its own way). The details name the clock LEDs, their
+  disagreement in px and the gyroscope. Then one frame per LED (group) without waiting
   for the camera: each is held for 3 camera frames (at least 90 ms; several devices: plus their
   spread), and three of those found LEDs blink in turn as a **clock** (frame k lights clock LED
   k mod 3). Every camera frame is read by the clock: one clock LED on (above 70 % of its own
@@ -355,11 +370,17 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   a round trip (~0.2-0.3 s): 27 LEDs about 3.5 s in all. Of each frame's camera frames the
   cleanest is used; the clock LEDs' glow (as bright as they showed) is taken out, the lit clock
   LED also measures the drift of the view while the look runs. A single LED is its brightest
-  spot (3x3 mean, above 6 sigma of the dark noise), refined to the centroid of its glow; if
+  spot (3x3 mean, above 6 sigma of the dark noise), refined to the centroid of its core (above
+  65 % of the peak within half a spacing), not of its whole glow: a reflection beside the LED,
+  on the surface the strip lies on, widens the glow to one side and pulled positions outwards
+  (anselm, #6); a glow whose centroid lies a third of a spacing off the core is flagged (kept at
+  the core, low confidence, counted in the details); if
   another spot is at least half as bright more than 2 spacings away (a reflection, background
   where the view moved) it is dropped as ambiguous; in a group each LED is looked for in its
   region. Found LEDs must lie near at least one of their nearest found neighbours by index (in
-  a coil a found neighbour may itself be wrong); they become found (filled dots), the rest is
+  a coil a found neighbour may itself be wrong; at the spacing there, which is larger where the
+  strip runs loose), and between them if both are at most 4 LEDs apart and agree with each other
+  (distances to both add up to at most 1.3 times theirs plus half a spacing); they become found (filled dots), the rest is
   interpolated again. Frames the camera never showed cleanly get one second chance (within the
   announced count: dark, clock, one per LED, the end, plus a quarter). In 2D it looks into every
   gap, at most 60 LEDs. It runs right after the capture when "Look again for missed LEDs" is on

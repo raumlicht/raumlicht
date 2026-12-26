@@ -117,4 +117,19 @@ class MotionMonitorTest {
         sim.onAngularVelocity(1L, 0f, 0f, 0f)
         assertTrue(sim.available)
     }
+
+    /** "Nothing moved" is only known where the sensor ran all the time (the single-LED look asks it since the capture). */
+    @Test
+    fun coversOnlyWhereSamplesRanWithoutAGap() {
+        val m = MotionMonitor()
+        for (k in 0..100) m.onAngularVelocity(k * 10_000_000L, 0.001f, 0f, 0f) // 0 .. 1 s every 10 ms
+        for (k in 0..100) m.onAngularVelocity(3_000_000_000L + k * 10_000_000L, 0.001f, 0f, 0f) // 3 .. 4 s
+        assertTrue(m.covers(100_000_000L, 900_000_000L))
+        assertTrue(m.covers(3_100_000_000L, 4_000_000_000L))
+        // the paused sensor between 1 and 3 s
+        assertTrue(!m.covers(500_000_000L, 3_500_000_000L))
+        // before the first sample, after the last
+        assertTrue(!m.covers(-1_000_000_000L, 500_000_000L))
+        assertTrue(!m.covers(3_500_000_000L, 6_000_000_000L))
+    }
 }

@@ -198,6 +198,96 @@ class SingleLedLookTest {
         assertNull(SingleLedDetector.near(diff, 90f, 50f, 20f, 12f, 8f))
     }
 
+    /**
+     * A reflection beside the LED (on the surface the strip lies on) widens its glow to one side:
+     * the position is the LED's bright core, not the centroid of the whole glow, and the spot
+     * is flagged (#6, anselm: "some LEDs were found further out than they really are").
+     */
+    @Test
+    fun aReflectionHaloToOneSideDoesNotPullThePositionOutwards() {
+        val dark = noisy(120, 100, 1)
+        val frame = noisy(120, 100, 2).also {
+            blob(it, 60f, 50f, 120f)
+            // the reflection: wide and dimmer, 5 px to the right
+            blob(it, 65f, 50f, 55f, sigma = 3.5f)
+        }
+        val diff = SingleLedDetector.difference(frame, dark, 0, 0)
+        val r = SingleLedDetector.single(diff, 15f, 6f) as SingleLedDetector.Single.Found
+        assertTrue("${r.blob.x}, ${r.blob.y}", hypot(r.blob.x - 60f, r.blob.y - 50f) < 1f)
+        // the whole glow's centroid lies well to the right: flagged
+        assertTrue("${r.blob.halo}", r.blob.halo > maxOf(1.5f, SingleLedDetector.HALO_FLAG * 6f))
+        val wide = CalibrationDecoder.glowCentroid(diff, 60f, 50f, 0.7f * 6f, 15f)!!
+        assertTrue("the old centroid ${wide[0]}", wide[0] - 60f > r.blob.x - 60f + 0.5f)
+        // a clean LED: no halo
+        val clean = SingleLedDetector.single(SingleLedDetector.difference(noisy(120, 100, 4).also { blob(it, 60f, 50f, 120f) }, dark, 0, 0), 15f, 6f) as SingleLedDetector.Single.Found
+        assertTrue("${clean.blob.halo}", clean.blob.halo < 1f)
+    }
+
+    /** A found LED must fit between its strip neighbours: a spot on the surface beside the strip does not. */
+    @Test
+    fun aSpotBesideTheStripDoesNotFitBetweenItsNeighbours() {
+        val leds = line(30, setOf(10, 11, 12))
+        // 11 between 9 and 13 (40 px apart): on the line fits, 3 spacings beside it does not
+        assertTrue(SingleLedLook.fitsNeighbours(leds, 11, 130f, 101f, 9, 13, 10f))
+        assertTrue(SingleLedLook.fitsNeighbours(leds, 11, 131f, 108f, 9, 13, 10f))
+        assertTrue(!SingleLedLook.fitsNeighbours(leds, 11, 130f, 130f, 9, 13, 10f))
+        // beyond the end of the gap, along the strip: not between them either
+        assertTrue(!SingleLedLook.fitsNeighbours(leds, 11, 175f, 100f, 9, 13, 10f))
+        // far from both: no
+        assertTrue(!SingleLedLook.fitsNeighbours(leds, 11, 300f, 100f, 9, 13, 10f))
+        // one neighbour only (the strip's end): near it is enough
+        assertTrue(SingleLedLook.fitsNeighbours(leds, 11, 130f, 120f, 9, null, 10f))
+        // the strip runs looser here than the median spacing (its loose end around a reel): its own spacing counts
+        val loose = (0 until 10).map { DetectedLed(it, 20f + 40f * it, 100f, 1f, it == 5) }
+        assertTrue(SingleLedLook.fitsNeighbours(loose, 5, 222f, 103f, 4, 6, 10f))
+        assertTrue(!SingleLedLook.fitsNeighbours(loose, 5, 220f, 160f, 4, 6, 10f))
+    }
+
+    // --- the clock ---
+
+    @Test
+    fun clockCandidatesAreIsolatedFoundLeds() {
+        // a line with a second strip piece crossing near LED 25 (another found LED within 2 spacings of it)
+        val base = line(40, setOf(5, 6))
+        val leds = base.map { if (it.index >= 30) DetectedLed(it.index, 20f + 10f * 25 + 3f, 100f + 8f + 10f * (it.index - 30), 1f, false) else it }
+        val found = BooleanArray(leds.size) { !leds[it].estimated }
+        val crowd = SinglePlan.crowding(leds, found, leds.indices.filter { found[it] }, 10f)
+        assertEquals(0, crowd.getValue(15))
+        assertTrue(crowd.getValue(25) > 0)
+        // unsure: counts as crowded
+        val unsure = leds.mapIndexed { i, l -> if (i == 15) DetectedLed(i, l.x, l.y, 0.3f, false) else l }
+        assertEquals(1, SinglePlan.crowding(unsure, found, listOf(15), 10f).getValue(15))
+        val m = SinglePlan.markers(leds, found, listOf(5, 6), emptyMap(), 10f)
+        assertTrue(m.joinToString(), m.size >= 3)
+        // the isolated ones come first
+        val firstCrowded = m.indexOfFirst { crowd.getValue(it) > 0 }
+        assertTrue(m.joinToString(), firstCrowded == -1 || m.drop(firstCrowded).all { crowd.getValue(it) > 0 })
+    }
+
+    @Test
+    fun clockLedsThatDisagreeAreDroppedNotTakenForATurn() {
+        // four agree on (2, -1), two were placed wrongly by the capture
+        val offsets = listOf(2f to -1f, 2.4f to -0.8f, 1.8f to -1.3f, 9f to 3f, 2.1f to -1.1f, -4f to 5f)
+        val agree = SingleLedLook.clockConsensus(offsets, 3f)
+        assertEquals(listOf(0, 1, 2, 4), agree)
+        assertTrue(SingleLedLook.clockSpread(offsets) > 6f)
+        // a turn: offsets grow with the distance from the centre, perpendicular to it
+        val pts = listOf(0f to 0f, 100f to 0f, 0f to 100f, 100f to 100f)
+        val a = Math.toRadians(3.0)
+        val turned = pts.map { (x, y) ->
+            val dx = x - 50f
+            val dy = y - 50f
+            ((dx * cos(a) - dy * sin(a)) - dx).toFloat() to ((dx * sin(a) + dy * cos(a)) - dy).toFloat()
+        }
+        assertEquals(3f, SingleLedLook.clockRotationDegrees(pts, turned), 0.05f)
+        val (deg, explains) = SingleLedLook.clockTurn(pts, turned)
+        assertEquals(3f, deg, 0.05f)
+        assertTrue("$explains", explains > 0.95f)
+        // misplaced ones are not a turn
+        assertTrue(SingleLedLook.clockTurn(pts, listOf(2f to -1f, 9f to 3f, 2f to -1f, 2f to -1f)).second < 0.5f)
+        assertEquals(0f, SingleLedLook.clockRotationDegrees(pts, pts.map { 4f to -2f }), 0.01f)
+    }
+
     // --- merging ---
 
     @Test
@@ -309,6 +399,59 @@ class SingleLedLookTest {
         assertEquals(r.summary(), 0, r.recovered)
         assertEquals(r.summary(), RefineIssue.MOVED, r.issue)
         assertEquals(RefineIssue.MOVED, r.issueShown)
+        assertEquals(run.before!!.leds, run.result!!.leds)
+    }
+
+    /**
+     * anselm's first run (#6): a coiled strip, phone steady, yet "the clock LEDs moved against
+     * each other" after 2 frames. In a coil the capture's position of a clock LED can be its
+     * neighbour's glow: here four of the clock candidates sit a spacing off where the capture
+     * put them. The steady gyroscope says the phone did not turn: they are dropped (or the shift
+     * left as it was), and the look runs.
+     */
+    @Test
+    fun clockLedsPlacedWronglyInACoilDoNotStopTheLook() = runTest(timeout = 10.minutes) {
+        fun cam() = coilCamera(VirtualCameraConfig(noise = 3f, dimmed = coilDim))
+        val contaminated = ArrayList<Int>()
+        val contaminate = { r: CalibrationResult ->
+            val spacing = r.stats.medianSpacingPx
+            val plan = SinglePlan.of(r.leds, spacing, emptyList(), RefineConfig())!!
+            val bad = plan.markers.take(4)
+            contaminated += bad
+            val leds = r.leds.map { l ->
+                if (l.index !in bad) return@map l
+                // a spacing off, each its own way (away from its nearest found LED in another
+                // ring, so that it stays a clock candidate)
+                val o = r.leds.filter { !it.estimated && abs(it.index - l.index) > 2 }.minBy { hypot(it.x - l.x, it.y - l.y) }
+                val d = hypot(o.x - l.x, o.y - l.y)
+                DetectedLed(l.index, l.x - (o.x - l.x) / d * spacing, l.y - (o.y - l.y) / d * spacing, l.confidence, false)
+            }
+            CalibrationResult(r.map, r.failure, r.stats, leds, r.reference, r.shifts)
+        }
+        val run = simulate(Sim(virtual = cam(), config = CalibrationConfig(refineMissing = true), beforeRefine = contaminate))
+        val r = run.refine!!
+        println("contaminated clock $contaminated: ${r.summary()}; before ${run.beforeAccuracy}, after ${run.accuracy}")
+        assertTrue(r.summary(), r.issue != RefineIssue.MOVED)
+        // the clock candidates were the misplaced ones, and they disagreed
+        assertTrue(r.summary(), Regex("disagreement ([0-9.]+) px").find(r.summary())!!.groupValues[1].toFloat() > 3f)
+        assertTrue(r.summary(), r.frames > 2)
+        assertTrue(r.summary(), r.recovered >= 0.8f * r.tried)
+        // the details name the clock LEDs and how far they disagreed
+        assertTrue(r.summary(), r.summary().contains("clock LEDs") && r.summary().contains("disagreement"))
+    }
+
+    /** Without a gyroscope, clock LEDs that disagree in the pattern of a turn still stop the look. */
+    @Test
+    fun aTurnedPhoneWithoutGyroscopeMergesNothing() = runTest(timeout = 10.minutes) {
+        val cam = VirtualCameraConfig(noise = 4f, dimmed = dim, occluded = hidden)
+        val trace = { t: Double ->
+            val u = ((t - 3.1) / 0.4).coerceIn(0.0, 1.0)
+            CameraPose(0f, 0f, (Math.toRadians(4.0) * u).toFloat())
+        }
+        val run = simulate(Sim(LayoutShape.SPIRAL, cam, CalibrationConfig(refineMissing = true), trace = trace, gyro = false, refineDelayMillis = 1_000), visible)
+        val r = run.refine!!
+        println("turned, no gyroscope: ${r.summary()}")
+        assertEquals(r.summary(), RefineIssue.MOVED, r.issue)
         assertEquals(run.before!!.leds, run.result!!.leds)
     }
 
