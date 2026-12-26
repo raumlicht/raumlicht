@@ -135,6 +135,9 @@ internal fun PlayingRow(state: PresetsUiState, actions: PresetActions) {
                         if (state.saved.playlist.shuffle) " · " + stringResource(R.string.playlist_shuffle_short) else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.held) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                    // ticks every half second: one line, so the scrolling column around it keeps its height
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             FilterChip(selected = state.held, onClick = actions::hold, label = { Text(stringResource(if (state.held) R.string.playlist_holding_chip else R.string.playlist_hold)) })

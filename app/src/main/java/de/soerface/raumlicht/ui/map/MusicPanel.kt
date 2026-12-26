@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.soerface.raumlicht.ui.common.describeText
 import androidx.core.content.ContextCompat
@@ -194,6 +195,11 @@ private fun MusicStatus(music: MusicUiState) {
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (music.locked) FontWeight.SemiBold else FontWeight.Normal,
             color = if (music.locked) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+            // one line, whatever the state: a line break coming and going with the beat would
+            // change the height of the scrolling column (and used to shake the settings sheet)
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
         if (music.listening && music.locked && !music.silent) {
             // how sure the beat clock is: a row of five dots
@@ -205,6 +211,9 @@ private fun MusicStatus(music: MusicUiState) {
                 stringResource(when { music.confidence >= 0.7f -> R.string.music_sure; music.confidence >= 0.4f -> R.string.music_fairly_sure; else -> R.string.music_unsure }),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
         if (music.listening) {
