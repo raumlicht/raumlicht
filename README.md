@@ -53,6 +53,9 @@ whose devices never answered cannot open.
   polled every second): a device that stops answering for 3 s or leaves realtime mode shows
   "Lost connection to the strip – reconnecting…" with the reason and "Reconnect" above the map;
   the stream goes on, so the bar goes away by itself once the strip follows again.
+  This banner and the one for strips that do not answer can be swiped away to save room; they
+  stay away until what they report changes (the strip answers and drops out again, another strip
+  drops out), and show again after an app restart (`ui/common/BannerDismissal`).
 - **Calibration of a room** runs over all LEDs at once: one Gray-code sequence over the room's
   LED index, all strips in the picture. The decoder knows where each strip begins (no strip
   prior across a boundary: a hidden strip end is not pulled towards the next strip), and every
@@ -516,10 +519,13 @@ touch picking; the Compose view and the JVM test renderer share them).
 
 The room screen has the tabs **Paint | Effects | Scenes | Setup**. In **Effects** the map stays
 pinned at the top (a fixed share of the height), and one scrolling column under it holds the
-effect carousel, Speed and Size (Path: its path tools), "Save scene", and then all of the
-effect's settings (Look, Motion, Music; the music's "Advanced" folded), so every change shows on
-the map right away. There is no settings sheet and no nested scrolling (a sheet around its own
-scrolling column bounced on flings, issue #7). Effects use where the LEDs physically are, not
+effect carousel, the effect's name with Reset, Speed and Size (Path: its path tools), then all of
+the effect's settings (Look, Motion, Music; the music's "Advanced" folded), so every change shows
+on the map right away, and "Save scene" at the end. A section without controls for the effect is
+left out (`ui/map/EffectSettingsLayout`). No help texts between the controls: a tap on the
+effect's name (or its info icon) shows its description and the tips that apply. Folding
+"Advanced" switches the beat test off. There is no settings sheet and no nested scrolling (a
+sheet around its own scrolling column bounced on flings, issue #7). Effects use where the LEDs physically are, not
 the wiring order: each LED's position is normalized to the strip's bounding box (aspect ratio
 kept, longer side 0..1), so an effect spans the strip whatever its shape.
 

@@ -63,6 +63,7 @@ import de.soerface.raumlicht.ui.PaintUiState
 import de.soerface.raumlicht.ui.PathUiState
 import de.soerface.raumlicht.ui.Session
 import de.soerface.raumlicht.ui.common.StatusBanner
+import de.soerface.raumlicht.ui.common.rememberBannerState
 import de.soerface.raumlicht.ui.common.labelRes
 import de.soerface.raumlicht.ui.common.BannerKind
 import de.soerface.raumlicht.ui.test.TestPattern
@@ -197,7 +198,10 @@ fun MapScreen(
         ) {
             if (session != null) {
                 val offline = session.offline
-                if (offline.isNotEmpty()) {
+                // both banners can be swiped away until what they report changes (BannerDismissal)
+                val offlineBanner = rememberBannerState(offline.map { it.deviceId }.toSet().ifEmpty { null })
+                val linkBanner = rememberBannerState(if (linkLost != null) session.soloDeviceId ?: ALL_STRIPS else null)
+                if (offlineBanner.visible) {
                     val names = offline.joinToString { it.label }
                     StatusBanner(
                         kind = BannerKind.WARNING,
@@ -206,10 +210,11 @@ fun MapScreen(
                         text = if (offline.size < session.devices.size) stringResource(R.string.room_others_keep_playing) else null,
                         action = stringResource(R.string.action_try_again),
                         onAction = { onView(session.soloDeviceId) },
+                        onDismiss = offlineBanner.dismiss,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
-                if (linkLost != null) {
+                if (linkLost != null && linkBanner.visible) {
                     StatusBanner(
                         kind = BannerKind.ERROR,
                         icon = RlIcons.Wifi,
@@ -217,6 +222,7 @@ fun MapScreen(
                         text = linkLost,
                         action = stringResource(R.string.action_reconnect),
                         onAction = { onView(session.soloDeviceId) },
+                        onDismiss = linkBanner.dismiss,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
@@ -379,6 +385,9 @@ private fun roomTitle(session: Session?): String =
     (if (session?.demo == true && session.soloDeviceId == null) de.soerface.raumlicht.ui.rooms.demoRoomName(session.roomId) else null)
         ?: (if (session != null && (session.devices.size > 1 || session.soloDeviceId != null)) session.label else null)
         ?: session?.info?.name?.ifEmpty { null } ?: stringResource(R.string.room_default_title)
+
+/** Key of the link-lost banner while all strips are shown (not one on its own). */
+private const val ALL_STRIPS = "all"
 
 /** Share of the height the pinned map gets in the Effects tab; the scrolling effects column takes the rest. */
 private const val EFFECTS_MAP_WEIGHT = 0.42f

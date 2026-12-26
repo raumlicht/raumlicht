@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,7 +58,21 @@ fun StatusBanner(
     onSecondAction: () -> Unit = {},
     /** Technical details (an exception text): shown only after a tap on "Details". */
     details: String? = null,
+    /** Set: the banner can be swiped away (either side); see [rememberBannerState]. */
+    onDismiss: (() -> Unit)? = null,
 ) {
+    if (onDismiss != null) {
+        val state = rememberSwipeToDismissBoxState()
+        SwipeToDismissBox(
+            state = state,
+            backgroundContent = {},
+            modifier = modifier,
+            onDismiss = { onDismiss() },
+        ) {
+            StatusBanner(kind, title, Modifier, icon, text, action, onAction, secondAction, onSecondAction, details, onDismiss = null)
+        }
+        return
+    }
     val (container, content, iconColor) = kind.colors()
     var open by remember { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(12.dp), color = container, contentColor = content, modifier = modifier.fillMaxWidth()) {
