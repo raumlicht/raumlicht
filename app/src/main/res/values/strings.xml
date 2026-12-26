@@ -594,7 +594,7 @@
     <string name="calib_working">Working out where each LED is. This takes a few seconds.</string>
     <string name="calib_refine_checking">Checking for missed LEDs…</string>
     <string name="calib_refine_progress">Looking again for missed LEDs: %1$d/%2$d</string>
-    <string name="calib_refine_help">Experimental: only the LEDs the camera missed blink now; a few found ones glow dim blue. Keep the camera still.</string>
+    <string name="calib_refine_help">Experimental: the LEDs the camera missed light up one by one; three found ones blink in turn as a clock. Keep the camera still.</string>
     <string name="calib_getting_ready">Getting ready…</string>
     <string name="calib_frame_of">Picture %1$d/%2$d</string>
     <plurals name="calib_retakes">
@@ -615,14 +615,14 @@
     <string name="calib_hollow">Hollow circles: %d LEDs the camera did not see; their position is guessed from their neighbours (they are not broken).</string>
     <string name="calib_filled">Filled dots were seen. Colours run from LED 0 (red) along the strip; check they follow it.</string>
     <string name="calib_overexposed">The LEDs look overexposed; a darker room may give a better map.</string>
-    <string name="calib_second_look">Experimental second look: %1$d of the %2$d missed LEDs found.</string>
-    <string name="calib_second_look_failed">Second look: %s.</string>
+    <string name="calib_second_look">Looked again, LED by LED: %1$d of the %2$d missed LEDs found.</string>
+    <string name="calib_second_look_failed">Looked again: %s</string>
     <string name="calib_failed">Mapping failed</string>
     <string name="calib_fail_motion">The camera moved during the capture. Prop the phone up or hold it still, then try again.</string>
     <string name="calib_fail_leds">Only %1$d of %2$d LEDs were found. Make sure the whole strip is inside the frame and the room is not too bright, then try again.</string>
     <string name="calib_save_map">Save map</string>
     <string name="calib_look_again">Look again for missed LEDs</string>
-    <string name="calib_look_again_help">Experimental: point the phone at the strip again from where you captured it.</string>
+    <string name="calib_look_again_help">Experimental: lights the missed LEDs one by one. Point the phone at the strip again from where you captured it.</string>
     <string name="calib_experimental">Experimental detection</string>
     <string name="calib_color_patterns">Colour patterns (fewer frames)</string>
     <string name="stab_steady">Steady</string>
@@ -722,4 +722,29 @@
     <string name="fx_centre">Centre</string>
     <string name="fx_axis">Axis</string>
     <string name="fx_direction_value">Direction: %s</string>
+    <string name="calib_look_nothing_missed">every LED had been found.</string>
+    <string name="calib_look_nothing_to_do">too few LEDs were found to compare with. Try again with more of the strip in the picture.</string>
+    <string name="calib_look_capture_failed">the capture itself failed.</string>
+    <string name="calib_look_no_switch">the strip did not respond. Check that it is powered and on the same Wi-Fi.</string>
+    <string name="calib_look_moved">the phone moved or turned since the capture, so nothing was added. Point it at the strip from where you captured and try again.</string>
+    <string name="calib_look_none_seen">none of the missed LEDs lit up in the picture (hidden, or outside the picture).</string>
+    <string name="calib_look_failed">something went wrong (see Details).</string>
+    <string name="calib_no_camera_frames">The camera stopped delivering pictures. Try again.</string>
+    <string name="calib_something_failed">Something went wrong: %s</string>
+    <string name="calib_merge_not_seen">The strip itself was not in the picture.</string>
+    <string name="calib_merge_few_anchors">Only %1$d LEDs of the other strips were in the picture; at least %2$d are needed to place this strip in the room\'s map. Keep part of another strip in view, or calibrate the whole room.</string>
+    <string name="calib_merge_moved">The other strips don\'t line up with the saved map (did one of them move too?). Calibrate the whole room instead.</string>
+    <string name="walk_capture_cancelled">Capture cancelled.</string>
+    <string name="walk_too_shaky">Too shaky – starting this view again. Hold still.</string>
+    <string name="walk_no_leds">No LEDs found in this view. Point the phone at the strip and try again.</string>
+    <string name="walk_too_few_leds">Only %d LEDs found in this view – too few to use. Point the phone at the strip and try again.</string>
+    <string name="walk_analysis_failed">Analysis failed: %s</string>
+    <string name="walk_view_linked">View linked.</string>
+    <plurals name="walk_views_linked">
+        <item quantity="one">%d earlier view is connected now.</item>
+        <item quantity="other">%d earlier views are connected now.</item>
+    </plurals>
+    <string name="walk_need_second_angle">Now step to the side, about a quarter turn around the setup.</string>
+    <string name="walk_flat">Your strip is flat – the 2D map is all you need.</string>
+    <string name="walk_all_located">Every LED is located.</string>
 </resources>

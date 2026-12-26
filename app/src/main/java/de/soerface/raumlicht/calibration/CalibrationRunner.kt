@@ -916,11 +916,13 @@ class CalibrationRunner(
     }
 
     /**
-     * Experimental: looks again for the LEDs [result] (decoded from [outcome]) missed, with a short
-     * sequence of their own ([RefineMissing]); the camera must still point where it did.
+     * Experimental: looks again for the LEDs [result] (decoded from [outcome]) missed, one at a
+     * time ([SingleLedLook]) or with a short code of their own ([RefineMissing], see
+     * [RefineConfig.mode]); the camera must still point where it did.
      */
     suspend fun refineMissing(outcome: CaptureOutcome.Completed, result: CalibrationResult, onProgress: (frame: Int, total: Int) -> Unit = { _, _ -> }): RefineOutcome =
-        RefineMissing(output, source, config, clock, motion, motionConfig).run(outcome, result, patterns.level, maxLatencyNanos, onProgress)
+        RefineMissing(output, source, config, clock, motion, motionConfig, ((timings.deviceSpreadMs ?: 0.0) * 1e6).toLong())
+            .run(outcome, result, patterns.level, maxLatencyNanos, onProgress)
 
     fun decode(captures: Map<PatternStep, GrayImage>, createdAtMillis: Long = 0, hints: Map<PatternStep, Shift>? = null): CalibrationResult =
         CalibrationDecoder(output.ledCount, config).decode(captures, createdAtMillis, hints)

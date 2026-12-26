@@ -549,7 +549,19 @@ the extra frames were only discovered after the capture had seemingly finished. 
   it starts at 70 %)" before.
 
 In the demo walk around the tree (`WalkSessionTest.walkWithTheSecondLookForMissedLeds`) views
-1-6 take 14 frames, from view 7 (114 of 150 located) 20 are announced and the count never grows.
+1-6 take 14 frames, from view 7 (114 of 150 located) 20 are announced and the count never grows
+(with the single-LED look below: 37 announced; in this walk no view from 7 on misses a LED that
+still needs work in a short gap, so it ends after the 14).
+
+**One LED at a time** (issue #6, tester: "really try the variant where only a single LED is lit;
+in 3D only once a threshold like the 70 % is exceeded"): the walk's look is now the single-LED
+look (`SingleLedLook`, README "Calibration"; `RefineMode.SINGLE`), with the same gate (70 %
+located), the same choice of LEDs (`RefineConfig.only`, `preferred`, gaps of up to 16 and 4
+beyond the ends: `singleMaxGap`, `singleBeyondEnds`) and at most 15 LEDs (`singleMaxLeds`). In a
+view of a 3D setup parts of the strip lie in front of others, which is where the coded look mixed
+codes; a single LED cannot be confused. Each LED is held ~0.1 s (three camera frames; a clock of
+three found LEDs tells the frames apart, no round trip per LED), so at most 2 + 15 + 1 + 4 + 1 =
+23 frames are announced (instead of 6 frames of ~0.2 s), typically fewer are shown.
 Chart: `app/build/effects3d/walk-frames-per-view.png` (rendered by that test, not committed).
 
 ### Experimental: colour patterns, crosstalk matrix once per walk (issue #6)

@@ -593,7 +593,7 @@
     <string name="calib_working">Ermittle, wo jede LED ist. Das dauert ein paar Sekunden.</string>
     <string name="calib_refine_checking">Suche nach übersehenen LEDs…</string>
     <string name="calib_refine_progress">Suche erneut nach übersehenen LEDs: %1$d/%2$d</string>
-    <string name="calib_refine_help">Experimentell: jetzt blinken nur die LEDs, die die Kamera übersehen hat; einige gefundene leuchten schwach blau. Halte die Kamera still.</string>
+    <string name="calib_refine_help">Experimentell: die LEDs, die die Kamera übersehen hat, leuchten jetzt einzeln nacheinander; drei gefundene blinken abwechselnd als Takt. Halte die Kamera still.</string>
     <string name="calib_getting_ready">Bereite vor…</string>
     <string name="calib_frame_of">Bild %1$d/%2$d</string>
     <plurals name="calib_retakes">
@@ -614,14 +614,14 @@
     <string name="calib_hollow">Hohle Kreise: %d LEDs, die die Kamera nicht gesehen hat; ihre Position wird aus den Nachbarn geschätzt (sie sind nicht kaputt).</string>
     <string name="calib_filled">Gefüllte Punkte wurden gesehen. Die Farben laufen von LED 0 (rot) den Streifen entlang; prüf, ob sie ihm folgen.</string>
     <string name="calib_overexposed">Die LEDs wirken überbelichtet; ein dunklerer Raum ergibt vielleicht eine bessere Karte.</string>
-    <string name="calib_second_look">Experimenteller zweiter Blick: %1$d der %2$d übersehenen LEDs gefunden.</string>
-    <string name="calib_second_look_failed">Zweiter Blick: %s.</string>
+    <string name="calib_second_look">Erneut gesucht, LED für LED: %1$d der %2$d übersehenen LEDs gefunden.</string>
+    <string name="calib_second_look_failed">Erneut gesucht: %s</string>
     <string name="calib_failed">Erfassung fehlgeschlagen</string>
     <string name="calib_fail_motion">Die Kamera hat sich während der Aufnahme bewegt. Stell das Handy ab oder halte es still und versuch es noch einmal.</string>
     <string name="calib_fail_leds">Nur %1$d von %2$d LEDs wurden gefunden. Achte darauf, dass der ganze Streifen im Bild ist und der Raum nicht zu hell, und versuch es noch einmal.</string>
     <string name="calib_save_map">Karte speichern</string>
     <string name="calib_look_again">Erneut nach übersehenen LEDs suchen</string>
-    <string name="calib_look_again_help">Experimentell: richte das Handy wieder von dort auf den Streifen, wo du aufgenommen hast.</string>
+    <string name="calib_look_again_help">Experimentell: lässt die übersehenen LEDs einzeln leuchten. Richte das Handy wieder von dort auf den Streifen, wo du aufgenommen hast.</string>
     <string name="calib_experimental">Experimentelle Erkennung</string>
     <string name="calib_color_patterns">Farbmuster (weniger Bilder)</string>
     <string name="stab_steady">Ruhig</string>
@@ -721,4 +721,29 @@
     <string name="fx_centre">Mitte</string>
     <string name="fx_axis">Achse</string>
     <string name="fx_direction_value">Richtung: %s</string>
+    <string name="calib_look_nothing_missed">alle LEDs waren schon gefunden.</string>
+    <string name="calib_look_nothing_to_do">zu wenige LEDs gefunden, um zu vergleichen. Versuch es noch einmal mit mehr vom Streifen im Bild.</string>
+    <string name="calib_look_capture_failed">die Aufnahme selbst ist fehlgeschlagen.</string>
+    <string name="calib_look_no_switch">der Streifen hat nicht reagiert. Prüf, ob er Strom hat und im selben WLAN ist.</string>
+    <string name="calib_look_moved">das Handy wurde seit der Aufnahme bewegt oder gedreht, daher wurde nichts übernommen. Richte es von dort auf den Streifen, wo du aufgenommen hast, und versuch es noch einmal.</string>
+    <string name="calib_look_none_seen">keine der übersehenen LEDs hat im Bild geleuchtet (verdeckt oder außerhalb des Bildes).</string>
+    <string name="calib_look_failed">etwas ist schiefgegangen (siehe Details).</string>
+    <string name="calib_no_camera_frames">Die Kamera liefert keine Bilder mehr. Versuch es noch einmal.</string>
+    <string name="calib_something_failed">Etwas ist schiefgegangen: %s</string>
+    <string name="calib_merge_not_seen">Der Streifen selbst war nicht im Bild.</string>
+    <string name="calib_merge_few_anchors">Nur %1$d LEDs der anderen Streifen waren im Bild; mindestens %2$d sind nötig, um diesen Streifen in die Karte des Raums einzufügen. Behalte einen Teil eines anderen Streifens im Bild oder kalibriere den ganzen Raum.</string>
+    <string name="calib_merge_moved">Die anderen Streifen passen nicht zur gespeicherten Karte (wurde einer davon auch bewegt?). Kalibriere stattdessen den ganzen Raum.</string>
+    <string name="walk_capture_cancelled">Aufnahme abgebrochen.</string>
+    <string name="walk_too_shaky">Zu wackelig – diese Ansicht beginnt neu. Halte still.</string>
+    <string name="walk_no_leds">In dieser Ansicht wurden keine LEDs gefunden. Richte das Handy auf den Streifen und versuch es noch einmal.</string>
+    <string name="walk_too_few_leds">Nur %d LEDs in dieser Ansicht gefunden – zu wenige. Richte das Handy auf den Streifen und versuch es noch einmal.</string>
+    <string name="walk_analysis_failed">Auswertung fehlgeschlagen: %s</string>
+    <string name="walk_view_linked">Ansicht verbunden.</string>
+    <plurals name="walk_views_linked">
+        <item quantity="one">%d frühere Ansicht ist jetzt verbunden.</item>
+        <item quantity="other">%d frühere Ansichten sind jetzt verbunden.</item>
+    </plurals>
+    <string name="walk_need_second_angle">Geh jetzt zur Seite, etwa eine Vierteldrehung um den Aufbau.</string>
+    <string name="walk_flat">Dein Streifen ist flach – die 2D-Karte reicht völlig.</string>
+    <string name="walk_all_located">Alle LEDs sind verortet.</string>
 </resources>

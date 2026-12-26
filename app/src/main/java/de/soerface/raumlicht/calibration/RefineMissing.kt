@@ -13,8 +13,21 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/** How the missed LEDs are looked for again. */
+enum class RefineMode {
+    /**
+     * One LED at a time (or a few that cannot be confused), each against a dark frame
+     * ([SingleLedLook]): unambiguous also where LEDs overlap in the picture (a coiled strip).
+     */
+    SINGLE,
+
+    /** All of them at once with a short Gray code of their own and anchor LEDs ([RefineMissing]). */
+    CODED,
+}
+
 /** Tunables of [RefineMissing]. Defaults are what the app uses. */
 data class RefineConfig(
+    val mode: RefineMode = RefineMode.SINGLE,
     /** At most this many missed LEDs are looked for again (the shortest gaps first). */
     val maxLeds: Int = 30,
     /**
@@ -45,9 +58,41 @@ data class RefineConfig(
     val only: Set<Int>? = null,
     /** Of [only], these come first (the 3D walk: LEDs not seen in any view yet), then the shortest gaps. */
     val preferred: Set<Int> = emptySet(),
+    /** [RefineMode.SINGLE]: at most this many missed LEDs (about 0.1 s each). */
+    val singleMaxLeds: Int = 60,
+    /** [RefineMode.SINGLE]: gaps of up to this many LEDs (the 3D walk: [maxGap]); the 2D capture looks into every gap. */
+    val singleMaxGap: Int = Int.MAX_VALUE,
+    /** [RefineMode.SINGLE]: this many LEDs beyond each found end of a strip. */
+    val singleBeyondEnds: Int = Int.MAX_VALUE,
+    /** [RefineMode.SINGLE]: at most this many LEDs light in one frame (only those that cannot be confused). */
+    val singleGroup: Int = 4,
 ) {
-    /** Frames of one refine sequence at most ([maxLeds] LEDs): all on, all off, the code bits. */
-    val maxFrames: Int get() = 2 + CalibrationPatterns.bitsFor(maxLeds + 1)
+    /**
+     * Frames of one refine sequence at most: [RefineMode.CODED] all on, all off, the code bits
+     * ([maxLeds] LEDs); [RefineMode.SINGLE] see [SingleLedLook.maxFrames].
+     */
+    val maxFrames: Int get() = when (mode) {
+        RefineMode.CODED -> 2 + CalibrationPatterns.bitsFor(maxLeds + 1)
+        RefineMode.SINGLE -> SingleLedLook.maxFrames(singleMaxLeds)
+    }
+}
+
+/** Why the look for missed LEDs found nothing or did not run (the UI words it). */
+enum class RefineIssue {
+    /** The capture itself failed. */
+    CAPTURE_FAILED,
+    /** Every LED was found. */
+    NOTHING_MISSED,
+    /** Missed LEDs, but none this look can handle (e.g. no found LEDs to compare with). */
+    NOTHING_TO_LOOK_FOR,
+    /** The strip did not show the look's patterns. */
+    STRIP_DID_NOT_SWITCH,
+    /** The phone moved or turned too much since the capture. */
+    MOVED,
+    /** It ran, but none of the missed LEDs showed up (hidden, or out of the picture). */
+    NONE_SEEN,
+    /** Something went wrong (an exception; see the details). */
+    FAILED,
 }
 
 /**
@@ -73,6 +118,31 @@ class RefinePlan(val leds: IntArray, val anchors: IntArray) {
             val n = leds.size
             val found = BooleanArray(n) { !leds[it].estimated }
             if (found.count { it } < 4 || spacingPx <= 0f) return null
+            val chosen = choose(leds, stripBreaks, config.maxGap, config.beyondEnds, config.maxLeds, config.only, config.preferred).sorted()
+            if (chosen.isEmpty()) return null
+            val anchors = anchors(leds, found, chosen, spacingPx, config) ?: return null
+            return RefinePlan(chosen.toIntArray(), anchors)
+        }
+
+        /**
+         * The missed LEDs to look for, in priority order: those in gaps of up to [maxGap] between
+         * found ones and up to [beyondEnds] beyond each found end of a strip, the shortest gaps
+         * first (whole gaps), at most [maxLeds]. With [only] (the 3D walk): single LEDs of those,
+         * [preferred] first, then by gap.
+         */
+        internal fun choose(
+            leds: List<DetectedLed>,
+            stripBreaks: List<Int>,
+            maxGap: Int,
+            beyondEnds: Int,
+            maxLeds: Int,
+            only: Set<Int>?,
+            preferred: Set<Int>,
+        ): List<Int> {
+            val n = leds.size
+            val found = BooleanArray(n) { !leds[it].estimated }
+            val gapLimit = min(maxGap, n)
+            val beyond = min(beyondEnds, n)
             val breaks = (listOf(0) + stripBreaks.filter { it in 1 until n }.sorted() + n).distinct()
             // (priority, LEDs): interior gaps by length, then the ends
             val groups = ArrayList<Pair<Int, List<Int>>>()
@@ -81,27 +151,23 @@ class RefinePlan(val leds: IntArray, val anchors: IntArray) {
                 if (f.isEmpty()) continue // a strip not in view at all
                 for ((p, q) in f.zipWithNext()) {
                     val gap = q - p - 1
-                    if (gap in 1..config.maxGap) groups += gap to (p + 1 until q).toList()
+                    if (gap in 1..gapLimit) groups += gap to (p + 1 until q).toList()
                 }
-                val before = (max(a, f.first() - config.beyondEnds) until f.first()).toList()
-                if (before.isNotEmpty()) groups += (config.maxGap + before.size) to before
-                val after = (f.last() + 1..min(b - 1, f.last() + config.beyondEnds)).toList()
-                if (after.isNotEmpty()) groups += (config.maxGap + after.size) to after
+                val before = (max(a, f.first() - beyond) until f.first()).toList()
+                if (before.isNotEmpty()) groups += (gapLimit + before.size) to before
+                val after = (f.last() + 1..min(b - 1, f.last() + beyond)).toList()
+                if (after.isNotEmpty()) groups += (gapLimit + after.size) to after
             }
             val chosen = ArrayList<Int>()
-            val only = config.only
             if (only == null) {
-                for ((_, g) in groups.sortedBy { it.first }) if (chosen.size + g.size <= config.maxLeds) chosen += g
+                for ((_, g) in groups.sortedBy { it.first }) if (chosen.size + g.size <= maxLeds) chosen += g
             } else {
                 // the 3D walk: single LEDs that still need work, the preferred first, then by gap
                 chosen += groups.flatMap { (pri, g) -> g.filter { it in only }.map { it to pri } }
-                    .sortedWith(compareBy({ if (it.first in config.preferred) 0 else 1 }, { it.second }, { it.first }))
-                    .take(config.maxLeds).map { it.first }
+                    .sortedWith(compareBy({ if (it.first in preferred) 0 else 1 }, { it.second }, { it.first }))
+                    .take(maxLeds).map { it.first }
             }
-            if (chosen.isEmpty()) return null
-            chosen.sort()
-            val anchors = anchors(leds, found, chosen, spacingPx, config) ?: return null
-            return RefinePlan(chosen.toIntArray(), anchors)
+            return chosen
         }
 
         /** Found LEDs far from the missed ones, spread out (farthest point sampling); null if fewer than 2. */
@@ -175,12 +241,25 @@ class RefineOutcome(
     /** Where the anchors showed the view had moved since the capture. */
     val shift: Shift? = null,
     val retakes: Int = 0,
-    /** Why it was not run or stopped; null if it ran. */
+    /** Why it was not run or stopped; null if it ran (English, for the details). */
     val message: String? = null,
+    /** [message] for the UI; null if it ran (see [issueShown]). */
+    val issue: RefineIssue? = null,
+    /** [RefineMode.SINGLE]: missed LEDs whose frame the camera never showed cleanly. */
+    val unseenFrames: Int = 0,
+    /** Run as [RefineMode.SINGLE]. */
+    val single: Boolean = false,
+    /** [RefineMode.SINGLE]: LEDs dropped because another spot was nearly as bright. */
+    val ambiguous: Int = 0,
 ) {
+    /** What the Check step should say about a look that found nothing; null if it found some. */
+    val issueShown: RefineIssue? get() = if (recovered > 0) null else issue ?: if (tried > 0) RefineIssue.NONE_SEEN else null
+
     fun summary(): String = if (tried == 0) "Refine missing LEDs: ${message ?: "nothing to look for"}" else buildString {
-        append("Refine missing LEDs: looked for $tried, found $recovered")
+        append("Refine missing LEDs${if (single) " (single LEDs)" else ""}: looked for $tried, found $recovered")
         if (rejected > 0) append(" ($rejected dropped by the strip order)")
+        if (ambiguous > 0) append(", $ambiguous ambiguous")
+        if (unseenFrames > 0) append(", $unseenFrames never shown cleanly")
         append(", %d frames, %.1f s".format(frames, millis / 1000))
         shift?.let { append(", view moved %.1f px".format(it.magnitude)) }
         if (retakes > 0) append(", $retakes re-takes")
@@ -211,6 +290,8 @@ class RefineMissing(
     private val clock: () -> Long = System::nanoTime,
     private val motion: MotionProbe? = null,
     private val motionConfig: MotionConfig = MotionConfig(),
+    /** Several devices: the largest time between the first and the last showing a pattern (see [CalibrationRunner]). */
+    private val deviceSpreadNanos: Long = 0,
 ) {
     private val config = calibration.refine
 
@@ -226,10 +307,16 @@ class RefineMissing(
         latencyNanos: Long,
         onProgress: (frame: Int, total: Int) -> Unit = { _, _ -> },
     ): RefineOutcome {
-        if (!result.success) return RefineOutcome(result, 0, 0, message = "the capture failed")
+        if (!result.success) return RefineOutcome(result, 0, 0, message = "the capture failed", issue = RefineIssue.CAPTURE_FAILED)
+        if (result.leds.none { it.estimated }) return RefineOutcome(result, 0, 0, message = "every LED was found", issue = RefineIssue.NOTHING_MISSED)
+        if (config.mode == RefineMode.SINGLE) {
+            return SingleLedLook(output, source, calibration, clock, deviceSpreadNanos).run(outcome, result, level, latencyNanos, onProgress)
+        }
         val spacing = result.stats.medianSpacingPx
+        // null also if no found LED is far enough from every missed one to serve as an anchor:
+        // in a compact, coiled strip every found LED is near some missed one (issue #6)
         val plan = RefinePlan.of(result.leds, spacing, calibration.stripBreaks, config)
-            ?: return RefineOutcome(result, 0, 0, message = if (result.leds.none { it.estimated }) "every LED was found" else "no missed LED near found ones")
+            ?: return RefineOutcome(result, 0, 0, message = "no missed LED near found ones, or no anchor LEDs far from them", issue = RefineIssue.NOTHING_TO_LOOK_FOR)
         val patterns = RefinePatterns(output.ledCount, plan, (level * config.levelFactor).roundToInt().coerceIn(1, 255), config.anchorRgb)
         val scene = Scene(outcome, result, plan, spacing)
         val start = clock()
@@ -239,6 +326,7 @@ class RefineMissing(
         for (attempt in 0 until config.attempts) {
             val captured = capture(patterns, scene, latencyNanos, onProgress) ?: return RefineOutcome(
                 result, plan.leds.size, 0, frames = frames, millis = (clock() - start) / 1e6, message = "the strip did not switch",
+                issue = RefineIssue.STRIP_DID_NOT_SWITCH,
             )
             frames += captured.frames
             retakes += captured.retakes
@@ -248,8 +336,8 @@ class RefineMissing(
         }
         val d = last!!
         val millis = (clock() - start) / 1e6
-        if (d.moved != null) return RefineOutcome(result, plan.leds.size, 0, 0, frames, millis, null, retakes, d.moved)
-        val merged = merge(result, d.positions, plan.leds.size)
+        if (d.moved != null) return RefineOutcome(result, plan.leds.size, 0, 0, frames, millis, null, retakes, d.moved, RefineIssue.MOVED)
+        val merged = merge(result, d.positions, plan.leds.size, calibration)
         return RefineOutcome(merged, plan.leds.size, d.positions.size, d.rejected, frames, millis, d.shift, retakes)
     }
 
@@ -560,23 +648,23 @@ class RefineMissing(
         }
     }
 
-    /** [result] with [recovered] (index to x, y, confidence) found; the rest interpolated again. */
-    private fun merge(result: CalibrationResult, recovered: Map<Int, FloatArray>, tried: Int): CalibrationResult {
-        val ref = result.reference
-        val base = result.leds.map { l -> recovered[l.index]?.let { DetectedLed(l.index, it[0], it[1], it[2], false) } ?: l }
-        val leds = CalibrationDecoder(base.size, calibration).interpolated(base, ref.width, ref.height)
-        val old = result.map!!
-        val map = old.copy(leds = leds.map { MappedLed(it.index, (it.x + 0.5f) / ref.width, (it.y + 0.5f) / ref.height, it.confidence, it.estimated) })
-        val stats = result.stats.copy(
-            found = result.stats.found + recovered.size,
-            estimated = max(0, result.stats.estimated - recovered.size),
-            refineTried = tried,
-            recovered = recovered.size,
-        )
-        return CalibrationResult(map, null, stats, leds, ref, result.shifts)
-    }
+    internal companion object {
+        /** [result] with [recovered] (index to x, y, confidence) found; the rest interpolated again. */
+        internal fun merge(result: CalibrationResult, recovered: Map<Int, FloatArray>, tried: Int, calibration: CalibrationConfig): CalibrationResult {
+            val ref = result.reference
+            val base = result.leds.map { l -> recovered[l.index]?.let { DetectedLed(l.index, it[0], it[1], it[2], false) } ?: l }
+            val leds = CalibrationDecoder(base.size, calibration).interpolated(base, ref.width, ref.height)
+            val old = result.map!!
+            val map = old.copy(leds = leds.map { MappedLed(it.index, (it.x + 0.5f) / ref.width, (it.y + 0.5f) / ref.height, it.confidence, it.estimated) })
+            val stats = result.stats.copy(
+                found = result.stats.found + recovered.size,
+                estimated = max(0, result.stats.estimated - recovered.size),
+                refineTried = tried,
+                recovered = recovered.size,
+            )
+            return CalibrationResult(map, null, stats, leds, ref, result.shifts)
+        }
 
-    private companion object {
         const val WAIT_MARGIN_NANOS = 40_000_000L
         const val PARTIAL_FRACTION = 0.02f
         const val MAX_TRIES = 3

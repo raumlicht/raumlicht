@@ -148,7 +148,7 @@ class WalkSessionTest {
             chart += Triple(located, announced, st.statuses!!.count { it == LedStatus.LOCATED })
             if (refineDue) {
                 refined++
-                assertEquals(14 + 6, announced)
+                assertEquals(14 + de.soerface.raumlicht.calibration.SingleLedLook.maxFrames(15), announced)
                 assertTrue(st.details, !st.details!!.contains("Refine missing LEDs: not yet"))
             } else {
                 assertEquals(14, announced)

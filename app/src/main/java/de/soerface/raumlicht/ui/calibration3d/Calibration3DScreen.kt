@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import de.soerface.raumlicht.ui.calibration.FixedPreviewLayout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -265,17 +265,14 @@ fun Walk3DScreen(
             modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier
-                    .weight(1f, fill = false)
-                    .aspectRatio(3f / 4f, matchHeightConstraintsFirst = true)
-                    .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black),
+            // one size through the whole walk (issue #7), the rest scrolls below it
+            FixedPreviewLayout(
+                aspect = 3f / 4f,
+                preview = {
+                    camera()
+                    PreviewOverlay(state, onCancelCapture)
+                },
             ) {
-                camera()
-                PreviewOverlay(state, onCancelCapture)
-            }
             demoControl?.invoke()
             StatusBar(state)
             HintPanel(state, ui)
@@ -297,6 +294,7 @@ fun Walk3DScreen(
             onDetection?.let { de.soerface.raumlicht.ui.calibration.ExperimentalDetectionSettings(ui.detection, it) }
             ViewList(state, onRemove, onRetry)
             FinishRow(state, ui, onFinish)
+            }
         }
     }
 }
@@ -455,9 +453,10 @@ private fun HintPanel(state: WalkState, ui: Calibration3DUi) {
         }
         val error = state.error
         if (error != null) {
-            Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            Text(state.errorNotice?.let { noticeText(it) } ?: error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         } else {
-            state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Amber) }
+            val notices = state.notices.map { noticeText(it) }.filter { it.isNotBlank() }
+            (if (notices.isNotEmpty()) notices.joinToString(" ") else state.message)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Amber) }
         }
         if (ui.restored > 0 && state.viewCount == ui.restored && state.phase == WalkPhase.WALK && state.message == null) {
             Text(
@@ -479,6 +478,34 @@ private fun hintText(s: WalkState): String = when (s.hint) {
     WalkHint.ALL_LOCATED -> stringResource(R.string.walk_hint_done)
     WalkHint.GOOD_SPOT -> stringResource(R.string.walk_hint_good_spot)
     WalkHint.GUIDE -> s.guidance?.takeIf { it.kind != GuidanceKind.NONE }?.let { guidanceText(it) } ?: stringResource(R.string.walk_g_search)
+}
+
+/** A message or error of the walk ([WalkNotice]), in the app's language. */
+@Composable
+private fun noticeText(n: de.soerface.raumlicht.calibration3d.WalkNotice): String = when (n) {
+    de.soerface.raumlicht.calibration3d.WalkNotice.CaptureCancelled -> stringResource(R.string.walk_capture_cancelled)
+    de.soerface.raumlicht.calibration3d.WalkNotice.TooShaky -> stringResource(R.string.walk_too_shaky)
+    de.soerface.raumlicht.calibration3d.WalkNotice.NoLeds -> stringResource(R.string.walk_no_leds)
+    is de.soerface.raumlicht.calibration3d.WalkNotice.TooFewLeds -> stringResource(R.string.walk_too_few_leds, n.found)
+    is de.soerface.raumlicht.calibration3d.WalkNotice.Aborted -> when (n.reason) {
+        de.soerface.raumlicht.calibration.CaptureAbort.SHAKING -> stringResource(R.string.calib_abort_shaking)
+        de.soerface.raumlicht.calibration.CaptureAbort.DRIFT, de.soerface.raumlicht.calibration.CaptureAbort.ROTATION -> stringResource(R.string.calib_abort_drift)
+        de.soerface.raumlicht.calibration.CaptureAbort.STRIP_NOT_RESPONDING -> stringResource(R.string.calib_abort_strip)
+    }
+    de.soerface.raumlicht.calibration3d.WalkNotice.NoCameraFrames -> stringResource(R.string.calib_no_camera_frames)
+    is de.soerface.raumlicht.calibration3d.WalkNotice.Failed ->
+        stringResource(if (n.analysis) R.string.walk_analysis_failed else R.string.calib_something_failed, n.detail)
+    is de.soerface.raumlicht.calibration3d.WalkNotice.Reconstruction -> when (val m = n.message) {
+        is de.soerface.raumlicht.mapping3d.ReconstructionMessage.ViewLinked -> stringResource(R.string.walk_view_linked)
+        // not shown (the guidance says what to do)
+        is de.soerface.raumlicht.mapping3d.ReconstructionMessage.ViewPending -> ""
+        is de.soerface.raumlicht.mapping3d.ReconstructionMessage.PendingViewsLinked -> pluralStringResource(R.plurals.walk_views_linked, m.viewIds.size, m.viewIds.size)
+        de.soerface.raumlicht.mapping3d.ReconstructionMessage.NeedSecondAngle -> stringResource(R.string.walk_need_second_angle)
+        de.soerface.raumlicht.mapping3d.ReconstructionMessage.FlatSetup -> stringResource(R.string.walk_flat)
+        de.soerface.raumlicht.mapping3d.ReconstructionMessage.AllLocated -> stringResource(R.string.walk_all_located)
+        // shown on its own line (heavyOverlap)
+        de.soerface.raumlicht.mapping3d.ReconstructionMessage.HeavyOverlap -> ""
+    }
 }
 
 /** Where to go next, in the app's language. */

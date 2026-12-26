@@ -333,8 +333,48 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   robust; per pixel a bad channel can be confidently wrong). Only if that does not help either,
   or two channels are bad, the 8 grayscale bit frames follow as before. Strong red light: 10
   frames instead of 16, blue: 9 (the dense S-curve falls back to grayscale either way).
-- **Experimental: look again for missed LEDs** (`RefineMissing`, part of "Experimental
-  detection"). Right after the capture (the camera keeps running; "Checking for missed LEDs…",
+- **Look again for missed LEDs, one LED at a time** (`SingleLedLook`, `SinglePlan`,
+  `SingleLedDetector`; issue #6, the default `RefineMode.SINGLE`). Only the LEDs the capture
+  missed light, one at a time, each frame against a dark frame: whatever lights up is that LED,
+  also where LEDs overlap in the picture (a coiled strip: the Gray code mixes the codes of LEDs
+  lying on top of each other, the single LED does not). A few at once only where they cannot be
+  confused: each missed LED can only be within (1.3 d + 1) spacings of its nearest found LED by
+  index (d LEDs away); LEDs whose such regions are at most 5 spacings wide, 2 spacings apart from
+  each other and at least 8 LEDs apart along the strip share a frame (up to 4); a strip that lies
+  over itself (at least 10 % of the found LEDs have a found LED within a spacing that is not
+  their neighbour) always goes one at a time. Sequence: all off (waits for the found LEDs to go
+  dark: the dark frame), up to 6 found LEDs far from the missed ones on (the clock reference:
+  where they are now against the capture gives the shift since; if they disagree by more than
+  3 px the phone turned and nothing is merged), then one frame per LED (group) without waiting
+  for the camera: each is held for 3 camera frames (at least 90 ms; several devices: plus their
+  spread), and three of those found LEDs blink in turn as a **clock** (frame k lights clock LED
+  k mod 3). Every camera frame is read by the clock: one clock LED on (above 70 % of its own
+  brightness) and the others off (below 20 %) is a clean frame of that frame; a change of phase
+  is the next frame, or the one after if one was never seen cleanly. So the latency of Wi-Fi,
+  WLED and camera and its jitter need not be known, and each missed LED costs ~0.1 s instead of
+  a round trip (~0.2-0.3 s): 27 LEDs about 3.5 s in all. Of each frame's camera frames the
+  cleanest is used; the clock LEDs' glow (as bright as they showed) is taken out, the lit clock
+  LED also measures the drift of the view while the look runs. A single LED is its brightest
+  spot (3x3 mean, above 6 sigma of the dark noise), refined to the centroid of its glow; if
+  another spot is at least half as bright more than 2 spacings away (a reflection, background
+  where the view moved) it is dropped as ambiguous; in a group each LED is looked for in its
+  region. Found LEDs must lie near at least one of their nearest found neighbours by index (in
+  a coil a found neighbour may itself be wrong); they become found (filled dots), the rest is
+  interpolated again. Frames the camera never showed cleanly get one second chance (within the
+  announced count: dark, clock, one per LED, the end, plus a quarter). In 2D it looks into every
+  gap, at most 60 LEDs. It runs right after the capture when "Look again for missed LEDs" is on
+  in the experimental detection (the camera is still running and locked, the phone still where
+  it was: the best moment, and it costs only ~0.1 s per missed LED), and the Check step offers
+  **Look again for missed LEDs** whenever LEDs were missed (also with the experimental detection
+  off): the camera starts again and locks its exposure as for the capture. The 3D walk uses it
+  too (once 70 % are located, see below). Simulated (`SingleLedLookTest`): a coil of 139 LEDs, 5
+  turns with rings 1.5 px apart and the inner rings partly hidden: the capture finds 68 %, the
+  coded look below has nothing to do ("no missed LED near found ones": no found LED is far
+  enough from every missed one to serve as an anchor, which is why "Look again" did nothing for
+  the tester's coiled strip), the single-LED look finds 43 of the 44 it looks for (99.3 % in
+  all) in 47 frames, 4.8 s. Untested on real phones.
+- **Coded look for missed LEDs** (`RefineMissing`, `RefineMode.CODED`, the earlier "second
+  look"; no longer used by the app). Right after the capture (the camera keeps running; "Checking for missed LEDs…",
   then "Looking again for missed LEDs"), the capture is decoded and the LEDs it missed get a
   short code of their own: missed LEDs in gaps of up to 16 between found ones and up to 4
   beyond each found end of a strip (longer gaps are most likely out of sight, e.g. the back of
@@ -352,21 +392,20 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   its nearest found neighbours by index (the strip prior of the decoder) and does not sit on a
   found LED; the rest are interpolated again. The Check step says "Experimental second look: k
   of the n missed LEDs found", the Details "Refine missing LEDs: looked for n, found k, …".
-  With the experimental detection on, the Check step also offers **Look again for missed LEDs**
-  by hand (also when the automatic second look is off, or to try once more): the camera starts
-  again and locks its exposure as for the capture (lower with the colour patterns), and the
-  second look runs against the last capture, so the phone should point at the strip from where
-  it captured (the anchors compensate a small shift; a larger one is reported, nothing merged).
-  In the 3D walk it runs only once at least 70 % of the LEDs are located, and then only for
-  missed LEDs that still need work (not seen yet first, at most 15: 6 frames), announced with
-  the capture's frame count before it starts; it runs before the view is analysed (the status
-  animation stays off until then). See `docs/3d-mapping.md`. The colour patterns are not used for the second look: the LEDs it is for are the
-  dimmest, where chroma noise hurts most. The simulation has partly hidden LEDs for it
-  (`VirtualCameraConfig.dimmed`: 8-30 % of their light), and strong red / blue room light
-  (`ColorCameraConfig.RED_LIGHT`, `BLUE_LIGHT`).
+  It was the second look of the Check step's **Look again for missed LEDs** and of the 3D walk
+  until issue #6 (a coiled strip: no anchors far from the missed LEDs, so it had nothing to do);
+  both now use the single-LED look above. In the 3D walk the look runs only once at least 70 %
+  of the LEDs are located, and then only for missed LEDs that still need work (not seen yet
+  first, at most 15, in gaps of up to 16 and up to 4 beyond the ends: at most 23 frames of
+  ~0.1 s), announced with the capture's frame count before it starts; it runs before the view is
+  analysed (the status animation stays off until then). See `docs/3d-mapping.md`. The colour
+  patterns are not used for either look: the LEDs it is for are the dimmest, where chroma noise
+  hurts most. The simulation has partly hidden LEDs for it (`VirtualCameraConfig.dimmed`: 8-30 %
+  of their light), and strong red / blue room light (`ColorCameraConfig.RED_LIGHT`, `BLUE_LIGHT`).
 - **Comparison** (`DetectionComparisonTest`, through the whole runner, all four layouts with
   `SIM_STUDY=1`; 11 of 150 LEDs partly hidden, 3 fully hidden and not counted; time = simulated
-  capture incl. the second look; colour decoding: how the colour captures ended):
+  capture incl. the second look, measured with the coded look before the single-LED look; colour
+  decoding: how the colour captures ended):
 
   | condition | mode | found % (min) | wrong % | mean err px | frames | time s | colour decoding |
   |---|---|---|---|---|---|---|---|

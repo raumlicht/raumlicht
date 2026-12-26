@@ -5,6 +5,8 @@ import de.soerface.raumlicht.calibration.CalibrationResult
 import de.soerface.raumlicht.calibration.CalibrationRunner
 import de.soerface.raumlicht.calibration.RefineConfig
 import de.soerface.raumlicht.calibration.RefineOutcome
+import de.soerface.raumlicht.calibration.RefineIssue
+import de.soerface.raumlicht.calibration.NoCameraFramesException
 import de.soerface.raumlicht.calibration.CaptureAbort
 import de.soerface.raumlicht.wled.StripLinkMonitor
 import de.soerface.raumlicht.calibration.CameraFrame
@@ -113,11 +115,25 @@ data class WalkConfig(
     val refineAfterLocated: Float = 0.7f,
     /**
      * The walk's refine step looks for at most this many LEDs of those this view missed that
-     * still need work (not seen yet first, then seen in one view): 2 + 4 = 6 frames, announced
-     * with the capture's frame count before it starts.
+     * still need work (not seen yet first, then seen in one view), one at a time (about 0.1 s
+     * each, [de.soerface.raumlicht.calibration.SingleLedLook]): at most 23 frames, announced with
+     * the capture's frame count before it starts.
      */
     val refineMaxLeds: Int = 15,
 )
+
+/** What [WalkState.message] and [WalkState.error] say, for the UI to word in the app's language. */
+sealed interface WalkNotice {
+    data object CaptureCancelled : WalkNotice
+    data object TooShaky : WalkNotice
+    data object NoLeds : WalkNotice
+    data class TooFewLeds(val found: Int) : WalkNotice
+    data class Aborted(val reason: CaptureAbort) : WalkNotice
+    data object NoCameraFrames : WalkNotice
+    /** Something unexpected; [detail] is the exception's (English) message. */
+    data class Failed(val detail: String, val analysis: Boolean) : WalkNotice
+    data class Reconstruction(val message: ReconstructionMessage) : WalkNotice
+}
 
 enum class WalkPhase {
     /** Between captures: the strip shows the statuses, the preview is analysed. */
@@ -158,8 +174,10 @@ data class WalkState(
     val hintText: String = "",
     /** [WalkHint.FIRST_VIEW]: the auto-capture will take it once the phone is held still. */
     val firstViewAuto: Boolean = false,
-    /** Messages of the last reconstruction update or capture. */
+    /** Messages of the last reconstruction update or capture (English; the UI words [notices]). */
     val message: String? = null,
+    /** [message] for the UI, in the app's language. */
+    val notices: List<WalkNotice> = emptyList(),
     /** Where to go next (null before the first view). */
     val guidance: GuidanceDirective? = null,
     /** The strip overlaps itself a lot: suggest the 2D map. */
@@ -173,8 +191,9 @@ data class WalkState(
     val holdStill: Boolean = false,
     /** During a capture: the strip stopped following the stream, waiting for it. */
     val stripLost: Boolean = false,
-    /** The last capture was stopped (motion) or found too few LEDs. */
+    /** The last capture was stopped (motion) or found too few LEDs (English; the UI words [errorNotice]). */
     val error: String? = null,
+    val errorNotice: WalkNotice? = null,
     val details: String? = null,
     val flatness: Double = Double.NaN,
     val meanReprojectionErrorPx: Double = Double.NaN,
@@ -268,8 +287,14 @@ class WalkSession(
         if (located < config.refineAfterLocated * ledCount) return null
         val only = st.indices.filter { st[it].needsWork }.toSet()
         if (only.isEmpty()) return null
-        return config.decoder.refine.copy(
+        val refine = config.decoder.refine
+        return refine.copy(
             maxLeds = config.refineMaxLeds,
+            // one LED at a time: in a view of a 3D setup LEDs of different parts of the strip
+            // overlap; the gaps as for the coded look (longer ones are most likely behind it)
+            singleMaxLeds = config.refineMaxLeds,
+            singleMaxGap = refine.maxGap,
+            singleBeyondEnds = refine.beyondEnds,
             only = only,
             preferred = only.filter { st[it] == LedStatus.UNSEEN }.toSet(),
         )
@@ -379,7 +404,8 @@ class WalkSession(
             autoCapture.reset()
             _state.update {
                 it.copy(
-                    phase = WalkPhase.WALK, error = null, message = "Capture cancelled.", holdStill = false, stripLost = false,
+                    phase = WalkPhase.WALK, error = null, errorNotice = null, message = "Capture cancelled.", notices = listOf(WalkNotice.CaptureCancelled),
+                    holdStill = false, stripLost = false,
                     captureQueued = false, captureFrame = 0, captureTotal = 0,
                 )
             }
@@ -432,7 +458,7 @@ class WalkSession(
         } else {
             // no views left: back to the start
             guide = null
-            _state.update { it.copy(statuses = null, counts = null, views = emptyList(), guidance = null, heavyOverlap = false, issueSummary = emptyList(), message = null) }
+            _state.update { it.copy(statuses = null, counts = null, views = emptyList(), guidance = null, heavyOverlap = false, issueSummary = emptyList(), message = null, notices = emptyList()) }
         }
         movedSinceCapture = true
         resetCounter = true
@@ -598,7 +624,7 @@ class WalkSession(
 
     private suspend fun captureOnce() {
         if (_state.value.busy) return
-        _state.update { it.copy(phase = WalkPhase.CAPTURING, error = null, message = null, holdStill = false, captureFrame = 0, captureQueued = false) }
+        _state.update { it.copy(phase = WalkPhase.CAPTURING, error = null, errorNotice = null, message = null, notices = emptyList(), holdStill = false, captureFrame = 0, captureQueued = false) }
         capturing = true
         // a new attempt at this spot: the auto-capture waits for the phone to move (also if it fails)
         movedSinceCapture = false
@@ -642,7 +668,11 @@ class WalkSession(
                 throw e
             } catch (e: Exception) {
                 release()
-                finishCapture(error = e.message ?: e.toString(), details = details(runner, null, null))
+                finishCapture(
+                    error = e.message ?: e.toString(),
+                    details = details(runner, null, null),
+                    notice = if (e is NoCameraFramesException) WalkNotice.NoCameraFrames else WalkNotice.Failed(e.message ?: e.toString(), analysis = false),
+                )
                 return
             }
             if (outcome is CaptureOutcome.Completed && refineConfig != null) {
@@ -662,7 +692,7 @@ class WalkSession(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}")
+                    RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}", issue = RefineIssue.FAILED)
                 }
                 release()
                 analyse(runner, outcome, orientation, start, clock(), refine?.result ?: decoded, refine)
@@ -674,11 +704,11 @@ class WalkSession(
                     // shaking is not a reason to give up on this spot: wait for a steady moment, go again
                     if (outcome.reason == CaptureAbort.SHAKING && attempt < config.shakeRetries) {
                         attempt++
-                        _state.update { it.copy(holdStill = true, captureFrame = 0, message = "Too shaky – starting this view again. Hold still.") }
+                        _state.update { it.copy(holdStill = true, captureFrame = 0, message = "Too shaky – starting this view again. Hold still.", notices = listOf(WalkNotice.TooShaky)) }
                         waitUntilSteady(5_000)
                         continue
                     }
-                    finishCapture(error = outcome.message, details = details(runner, null, null))
+                    finishCapture(error = outcome.message, details = details(runner, null, null), notice = WalkNotice.Aborted(outcome.reason))
                     return
                 }
                 is CaptureOutcome.Completed -> analyse(runner, outcome, orientation, start, clock(), refineNote = refineNote)
@@ -734,6 +764,7 @@ class WalkSession(
                     error = if (result.stats.found == 0) "No LEDs found in this view. Point the phone at the strip and try again."
                     else "Only ${result.stats.found} LEDs found in this view – too few to use. Point the phone at the strip and try again.",
                     details = details(runner, decodeMs, null) + refineLine,
+                    notice = if (result.stats.found == 0) WalkNotice.NoLeds else WalkNotice.TooFewLeds(result.stats.found),
                 )
                 return
             }
@@ -759,15 +790,17 @@ class WalkSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            finishCapture(error = "Analysis failed: ${e.message ?: e}", details = details(runner, null, null))
+            finishCapture(error = "Analysis failed: ${e.message ?: e}", details = details(runner, null, null), notice = WalkNotice.Failed(e.message ?: e.toString(), analysis = true))
         }
     }
 
-    private fun finishCapture(error: String?, details: String?) {
+    private fun finishCapture(error: String?, details: String?, notice: WalkNotice? = null) {
         capturing = false
         resetCounter = true
         autoCapture.reset()
-        _state.update { it.copy(phase = WalkPhase.WALK, error = error, details = details, holdStill = false, stripLost = false, captureQueued = false) }
+        _state.update {
+            it.copy(phase = WalkPhase.WALK, error = error, errorNotice = if (error == null) null else notice, details = details, holdStill = false, stripLost = false, captureQueued = false)
+        }
         startStatusStream()
     }
 
@@ -779,6 +812,7 @@ class WalkSession(
                 counts = u.counts,
                 views = u.views,
                 message = if (showMessages) u.messages.filter { m -> m !is ReconstructionMessage.ViewPending }.joinToString(" ") { m -> m.text }.ifBlank { null } else it.message,
+                notices = if (showMessages) u.messages.filter { m -> m !is ReconstructionMessage.ViewPending }.map { m -> WalkNotice.Reconstruction(m) } else it.notices,
                 flatness = u.flatness,
                 meanReprojectionErrorPx = u.meanReprojectionErrorPx,
                 heavyOverlap = u.heavyOverlap,

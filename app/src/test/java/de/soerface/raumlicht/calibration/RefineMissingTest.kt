@@ -17,8 +17,10 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.time.Duration.Companion.minutes
 
-/** The experimental "refine missing LEDs" step ([RefineMissing]). */
+/** The coded "refine missing LEDs" step ([RefineMissing], [RefineMode.CODED]); the default single-LED look: [SingleLedLookTest]. */
 class RefineMissingTest {
+    private val CODED = RefineConfig(mode = RefineMode.CODED)
+
     /** A straight strip of [n] LEDs 10 px apart; [missed] estimated. */
     private fun leds(n: Int, missed: Set<Int>) = (0 until n).map { DetectedLed(it, 20f + 10f * it, 100f, if (it in missed) 0f else 1f, it in missed) }
 
@@ -54,7 +56,7 @@ class RefineMissingTest {
     fun planRestrictedToLedsThatNeedWork() {
         val missed = (0..2).toSet() + setOf(10, 11) + (40..59).toSet() + (95..99).toSet()
         // 10, 11 are located from other views; 97 has never been seen; 0, 1, 2, 98 were seen once
-        val config = RefineConfig(maxLeds = 3, only = setOf(0, 1, 2, 97, 98), preferred = setOf(97))
+        val config = RefineConfig(mode = RefineMode.CODED, maxLeds = 3, only = setOf(0, 1, 2, 97, 98), preferred = setOf(97))
         val plan = RefinePlan.of(leds(100, missed), 10f, emptyList(), config)!!
         // 97 first, then the (shorter) end gap before the first found LED: 0..2 (3 LEDs) beats 95..98 (4)
         assertEquals(listOf(0, 1, 97), plan.leds.toList())
@@ -92,7 +94,7 @@ class RefineMissingTest {
     fun findsPartlyHiddenLeds() = runTest(timeout = 10.minutes) {
         val cam = VirtualCameraConfig(noise = 4f, dimmed = dim, occluded = hidden)
         val base = simulate(Sim(LayoutShape.ZIGZAG, cam, CalibrationConfig()), visible)
-        val run = simulate(Sim(LayoutShape.ZIGZAG, cam, CalibrationConfig(refineMissing = true)), visible)
+        val run = simulate(Sim(LayoutShape.ZIGZAG, cam, CalibrationConfig(refineMissing = true, refine = CODED)), visible)
         val before = run.beforeAccuracy!!
         val after = run.accuracy!!
         // the default is unchanged by the switch, and misses most dim LEDs
@@ -121,7 +123,7 @@ class RefineMissingTest {
             val u = ((t - 3.1) / 0.4).coerceIn(0.0, 1.0)
             tremor(t) + CameraPose((6.0 * u).toFloat(), (-3.5 * u).toFloat())
         }
-        val run = simulate(Sim(LayoutShape.SPIRAL, cam, CalibrationConfig(refineMissing = true), trace = trace, refineDelayMillis = 1_000), visible)
+        val run = simulate(Sim(LayoutShape.SPIRAL, cam, CalibrationConfig(refineMissing = true, refine = CODED), trace = trace, refineDelayMillis = 1_000), visible)
         val r = run.refine!!
         assertNotNull(r.summary(), r.shift)
         assertTrue(r.summary(), hypot(r.shift!!.dx - 6f, r.shift!!.dy + 3.5f) < 1f)
@@ -137,7 +139,7 @@ class RefineMissingTest {
             val u = ((t - 3.1) / 0.4).coerceIn(0.0, 1.0)
             CameraPose(0f, 0f, (Math.toRadians(4.0) * u).toFloat())
         }
-        val run = simulate(Sim(LayoutShape.SPIRAL, cam, CalibrationConfig(refineMissing = true), trace = trace, refineDelayMillis = 1_000), visible)
+        val run = simulate(Sim(LayoutShape.SPIRAL, cam, CalibrationConfig(refineMissing = true, refine = CODED), trace = trace, refineDelayMillis = 1_000), visible)
         val r = run.refine!!
         assertEquals(r.summary(), 0, r.recovered)
         assertTrue(r.summary(), r.message!!.contains("moved or turned"))
@@ -149,7 +151,7 @@ class RefineMissingTest {
     /** Nothing missed: the refine step shows nothing and costs nothing. */
     @Test
     fun nothingMissedNothingShown() = runTest(timeout = 10.minutes) {
-        val run = simulate(Sim(LayoutShape.ZIGZAG, VirtualCameraConfig(noise = 3f), CalibrationConfig(refineMissing = true)))
+        val run = simulate(Sim(LayoutShape.ZIGZAG, VirtualCameraConfig(noise = 3f), CalibrationConfig(refineMissing = true, refine = CODED)))
         val r = run.refine!!
         assertEquals(0, r.tried)
         assertEquals(0, r.frames)
@@ -161,7 +163,7 @@ class RefineMissingTest {
     @Test
     fun worksAfterAColourCapture() = runTest(timeout = 10.minutes) {
         val cam = VirtualCameraConfig(noise = 4f, dimmed = dim, occluded = hidden, color = de.soerface.raumlicht.calibration.sim.ColorCameraConfig())
-        val run = simulate(Sim(LayoutShape.FREEFORM, cam, CalibrationConfig(colorPatterns = true, refineMissing = true)), visible)
+        val run = simulate(Sim(LayoutShape.FREEFORM, cam, CalibrationConfig(colorPatterns = true, refineMissing = true, refine = CODED)), visible)
         assertTrue(run.refine!!.summary(), run.refine!!.recovered >= 8)
         assertTrue(run.accuracy!!.foundFraction >= min(1f, run.beforeAccuracy!!.foundFraction + 0.05f))
         assertEquals(0, run.accuracy!!.wrongFound)

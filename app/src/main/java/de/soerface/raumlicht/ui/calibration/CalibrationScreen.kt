@@ -30,9 +30,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -180,7 +183,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
             },
             onRetry = vm::retry,
             onSave = save,
-            onLookAgain = { vm.lookAgain() }.takeIf { state.detection.enabled && vm.canLookAgain },
+            onLookAgain = { vm.lookAgain() }.takeIf { vm.canLookAgain },
             targets = vm.targets,
             onOnly = vm::setOnly,
             onShake = demo::shake,
@@ -288,7 +291,7 @@ fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
                             capture.colorFrames = false
                         },
                     )
-                }.takeIf { state.detection.enabled && vm.canLookAgain },
+                }.takeIf { vm.canLookAgain },
                 targets = vm.targets,
                 onOnly = vm::setOnly,
                 onDetection = vm::setDetection,
@@ -383,32 +386,61 @@ fun CalibrationScreen(
             StepIndicator(state.step)
             val result = state.result
             val refAspect = result?.reference?.let { it.width.toFloat() / it.height } ?: 3f / 4f
-            Box(
-                Modifier
-                    .weight(1f, fill = false)
-                    .aspectRatio(refAspect, matchHeightConstraintsFirst = true)
-                    .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black),
+            FixedPreviewLayout(
+                aspect = refAspect,
+                preview = {
+                    val reference = state.reference
+                    if (state.step == CalibrationStep.CHECK && result != null) {
+                        CheckView(result)
+                    } else if (state.captured && reference != null) {
+                        AnalysingView(reference)
+                    } else {
+                        camera()
+                        CornerGuides(active = state.step == CalibrationStep.CAPTURE)
+                    }
+                },
             ) {
-                val reference = state.reference
-                if (state.step == CalibrationStep.CHECK && result != null) {
-                    CheckView(result)
-                } else if (state.captured && reference != null) {
-                    AnalysingView(reference)
-                } else {
-                    camera()
-                    CornerGuides(active = state.step == CalibrationStep.CAPTURE)
+                when (state.step) {
+                    CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onDetection, targets, onOnly)
+                    CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
+                    CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave, onLookAgain)
                 }
-            }
-            when (state.step) {
-                CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onDetection, targets, onOnly)
-                CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
-                CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave, onLookAgain)
             }
         }
     }
 }
+
+/**
+ * The camera preview (or the photo, or the result) at one size through the whole flow (issue #7:
+ * it used to take whatever height the text and buttons below left, so it changed size with every
+ * step and status line): [PREVIEW_HEIGHT_FRACTION] of the height (less if the width does not
+ * allow it), [aspect] width / height; [content] below it scrolls if it does not fit.
+ */
+@Composable
+fun ColumnScope.FixedPreviewLayout(
+    aspect: Float,
+    preview: @Composable BoxScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val height = minOf(maxHeight * PREVIEW_HEIGHT_FRACTION, maxWidth / aspect)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                Modifier
+                    .height(height)
+                    .width(height * aspect)
+                    .align(Alignment.CenterHorizontally)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black),
+                content = preview,
+            )
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        }
+    }
+}
+
+/** The preview's share of the height below the title (the rest: status, help, buttons; they scroll). */
+const val PREVIEW_HEIGHT_FRACTION = 0.5f
 
 @Composable
 private fun StepIndicator(step: CalibrationStep) {
@@ -615,7 +647,16 @@ private fun CheckPanel(
                 )
             } else {
                 Text(stringResource(R.string.calib_merge_failed), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-                Text(merge.failure ?: "", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    when (merge.failureKind) {
+                        de.soerface.raumlicht.calibration.MapMerge.Failure.STRIP_NOT_SEEN -> stringResource(R.string.calib_merge_not_seen)
+                        de.soerface.raumlicht.calibration.MapMerge.Failure.TOO_FEW_ANCHORS ->
+                            stringResource(R.string.calib_merge_few_anchors, merge.anchors, de.soerface.raumlicht.calibration.MapMerge.MIN_ANCHORS_SIMILARITY)
+                        de.soerface.raumlicht.calibration.MapMerge.Failure.MOVED -> stringResource(R.string.calib_merge_moved)
+                        null -> merge.failure ?: ""
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
             LookAgainButton(onLookAgain)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -641,7 +682,7 @@ private fun CheckPanel(
                     stringResource(R.string.calib_filled),
                     if (result.stats.saturation > 0.4f) stringResource(R.string.calib_overexposed) else null,
                     result.stats.refineTried?.let { tried -> stringResource(R.string.calib_second_look, result.stats.recovered, tried) },
-                    state.refine?.takeIf { it.recovered == 0 && it.message != null }?.let { r -> stringResource(R.string.calib_second_look_failed, r.message ?: "") },
+                    state.refine?.issueShown?.let { issue -> lookIssueText(issue) }?.let { stringResource(R.string.calib_second_look_failed, it) },
                 ).joinToString(" "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -666,13 +707,26 @@ private fun CheckPanel(
     }
 }
 
+/** Why "Look again for missed LEDs" added nothing, in the app's language; null if not worth saying. */
+@Composable
+private fun lookIssueText(issue: de.soerface.raumlicht.calibration.RefineIssue): String? = when (issue) {
+    de.soerface.raumlicht.calibration.RefineIssue.NOTHING_MISSED -> null
+    de.soerface.raumlicht.calibration.RefineIssue.CAPTURE_FAILED -> stringResource(R.string.calib_look_capture_failed)
+    de.soerface.raumlicht.calibration.RefineIssue.NOTHING_TO_LOOK_FOR -> stringResource(R.string.calib_look_nothing_to_do)
+    de.soerface.raumlicht.calibration.RefineIssue.STRIP_DID_NOT_SWITCH -> stringResource(R.string.calib_look_no_switch)
+    de.soerface.raumlicht.calibration.RefineIssue.MOVED -> stringResource(R.string.calib_look_moved)
+    de.soerface.raumlicht.calibration.RefineIssue.NONE_SEEN -> stringResource(R.string.calib_look_none_seen)
+    de.soerface.raumlicht.calibration.RefineIssue.FAILED -> stringResource(R.string.calib_look_failed)
+}
+
 /** How long the camera runs again before "Look again" locks its exposure. */
 private const val LOOK_AGAIN_SETTLE_MILLIS = 800L
 
 /**
- * "Look again for missed LEDs" by hand (the experimental second look, which otherwise runs only
- * right after the capture when switched on): the camera starts again, so the phone should still
- * point at the strip from where it took the capture.
+ * "Look again for missed LEDs" by hand (the single-LED look, [de.soerface.raumlicht.calibration.SingleLedLook],
+ * which otherwise runs right after the capture when the experimental option is on; offered
+ * whenever LEDs were missed): the camera starts again, so the phone should still point at the
+ * strip from where it took the capture.
  */
 @Composable
 private fun LookAgainButton(onLookAgain: (() -> Unit)?) {

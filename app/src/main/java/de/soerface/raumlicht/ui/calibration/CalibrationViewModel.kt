@@ -12,6 +12,9 @@ import de.soerface.raumlicht.calibration.FrameSource
 import de.soerface.raumlicht.calibration.CaptureOutcome
 import de.soerface.raumlicht.calibration.ExperimentalDetection
 import de.soerface.raumlicht.calibration.RefineOutcome
+import de.soerface.raumlicht.calibration.RefineIssue
+import de.soerface.raumlicht.calibration.NoCameraFramesException
+import de.soerface.raumlicht.R
 import de.soerface.raumlicht.data.SettingsRepository
 import de.soerface.raumlicht.calibration.GrayImage
 import de.soerface.raumlicht.calibration.MotionConfig
@@ -234,7 +237,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}")
+                                RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}", issue = RefineIssue.FAILED)
                             }
                             result = refine.result
                             details += "\n" + refine.summary()
@@ -259,7 +262,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Exception) {
                 if (deviceInfo.isEmpty()) deviceInfo = withContext(Dispatchers.Default) { describeDevice() }
                 _state.update {
-                    it.copy(step = CalibrationStep.FRAME, error = e.message ?: e.toString(), analysing = false, captured = false, refining = false, details = details(runner, diagnostics))
+                    it.copy(step = CalibrationStep.FRAME, error = errorText(e), analysing = false, captured = false, refining = false, details = details(runner, diagnostics))
                 }
             } finally {
                 linkJob?.cancel()
@@ -318,7 +321,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    RefineOutcome(before, 0, 0, message = "failed: ${e.message ?: e}")
+                    RefineOutcome(before, 0, 0, message = "failed: ${e.message ?: e}", issue = RefineIssue.FAILED)
                 }
                 _state.update { it.copy(captured = true, refining = false, analysing = true, refine = refine) }
                 onCaptured()
@@ -334,6 +337,13 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                 finish()
             }
         }
+    }
+
+    /** An exception for the Frame step, in the app's language. */
+    private fun errorText(e: Exception): String {
+        val app = getApplication<Application>()
+        return if (e is NoCameraFramesException) app.getString(R.string.calib_no_camera_frames)
+        else app.getString(R.string.calib_something_failed, e.message ?: e.toString())
     }
 
     /** Build, device and CPU benchmark line, measured after each capture. */

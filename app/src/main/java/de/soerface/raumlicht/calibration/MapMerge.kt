@@ -19,6 +19,9 @@ import kotlin.math.sqrt
 object MapMerge {
     enum class Model { HOMOGRAPHY, SIMILARITY }
 
+    /** Why a strip could not be placed (the UI words it; [Result.failure] is the English text). */
+    enum class Failure { STRIP_NOT_SEEN, TOO_FEW_ANCHORS, MOVED }
+
     class Result(
         /** The merged map, or null if the strip could not be placed (see [failure]). */
         val map: LedMap?,
@@ -30,6 +33,7 @@ object MapMerge {
         val rmsPx: Double,
         /** Target LEDs found in the new capture. */
         val targetFound: Int,
+        val failureKind: Failure? = null,
     )
 
     const val MIN_ANCHORS_HOMOGRAPHY = 10
@@ -53,12 +57,13 @@ object MapMerge {
             i !in target && covered[i] && !old.leds[i].estimated && !new.leds[i].estimated
         }
         val targetFound = target.count { !new.leds[it].estimated }
-        fun fail(msg: String) = Result(null, msg, anchors.size, 0, null, Double.NaN, targetFound)
-        if (targetFound == 0) return fail("The strip itself was not in the picture.")
+        fun fail(msg: String, kind: Failure = Failure.MOVED) = Result(null, msg, anchors.size, 0, null, Double.NaN, targetFound, kind)
+        if (targetFound == 0) return fail("The strip itself was not in the picture.", Failure.STRIP_NOT_SEEN)
         if (anchors.size < MIN_ANCHORS_SIMILARITY) {
             return fail(
                 "Only ${anchors.size} LEDs of the other strips were in the picture; at least $MIN_ANCHORS_SIMILARITY " +
                     "are needed to place this strip in the room's map. Keep part of another strip in view, or calibrate the whole room.",
+                Failure.TOO_FEW_ANCHORS,
             )
         }
         val src = anchors.map { doubleArrayOf(new.leds[it].x * nw, new.leds[it].y * nh) }
