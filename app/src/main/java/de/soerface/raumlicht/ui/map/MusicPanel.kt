@@ -30,6 +30,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -135,14 +137,18 @@ fun MusicSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { settingsOpen = !settingsOpen }) { Text(stringResource(if (settingsOpen) R.string.action_hide else R.string.action_show)) }
+                TextButton(onClick = {
+                    settingsOpen = !settingsOpen
+                    if (beatTestOffOnFold(settingsOpen, music.flashTest)) actions.flashTest(false)
+                }) { Text(stringResource(if (settingsOpen) R.string.action_hide else R.string.action_show)) }
             }
             if (settingsOpen) {
-                Text(
-                    stringResource(R.string.music_sync_help),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // the beat test is on only while it can be seen: also when "Advanced" goes away
+                // otherwise (music off, another tab, the screen closed)
+                val flashing by rememberUpdatedState(music.flashTest)
+                DisposableEffect(Unit) {
+                    onDispose { if (beatTestOffOnFold(nowOpen = false, flashTest = flashing)) actions.flashTest(false) }
+                }
                 LabeledSlider(stringResource(R.string.music_latency), music.latencyMs.toFloat(), { actions.latency((it / 5).roundToInt() * 5) }, 0f..300f, "${music.latencyMs} ms")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -196,10 +202,10 @@ private fun MusicStatus(music: MusicUiState) {
             fontWeight = if (music.locked) FontWeight.SemiBold else FontWeight.Normal,
             color = if (music.locked) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
             // one line, whatever the state: a line break coming and going with the beat would
-            // change the height of the scrolling column (and used to shake the settings sheet)
+            // change the height of the scrolling column (and used to shake the settings sheet).
+            // Measured first (no weight): the tempo stays readable, "fairly sure" gives way.
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
         )
         if (music.listening && music.locked && !music.silent) {
             // how sure the beat clock is: a row of five dots
@@ -258,17 +264,16 @@ private fun Reactions(kind: EffectKind, params: EffectParams, onParams: ((Effect
             }
         }, 0f..1f, r.describeText(m.amount))
     }
-    if (kind == EffectKind.SPECTRUM) {
-        Text(
-            stringResource(R.string.music_spectrum_help),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
     if (params.reactionsSet) {
         TextButton(onClick = { onParams { it.copy(modulations = emptyList(), reactionsSet = false) } }) { Text(stringResource(R.string.music_default_reactions, stringResource(kind.labelRes()))) }
     }
 }
+
+/**
+ * Whether "Advanced" being folded ([nowOpen] false) must switch the beat test off: the white
+ * flashes replace the effect, so they only run while their switch can be seen.
+ */
+internal fun beatTestOffOnFold(nowOpen: Boolean, flashTest: Boolean): Boolean = !nowOpen && flashTest
 
 /** A new reaction's amount: the kind's default if it has this one, else a middle value (every beat for Beat). */
 private fun defaultAmount(kind: EffectKind, r: MusicReaction): Float =
