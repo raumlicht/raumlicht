@@ -739,6 +739,8 @@
     <string name="calib_look_capture_failed">the capture itself failed.</string>
     <string name="calib_look_no_switch">the strip did not respond. Check that it is powered and on the same Wi-Fi.</string>
     <string name="calib_look_no_switch_usb">the strip did not respond. Check the USB cable and that the ESP has power.</string>
+    <string name="calib_look_too_far">the phone seems much farther from the strip than during the capture, so the LEDs could not be matched and nothing was added. Go closer, about as near as when you captured, and try again.</string>
+    <string name="calib_look_too_near">the phone seems much nearer to the strip than during the capture, so the LEDs could not be matched and nothing was added. Step back, about as far as when you captured, and try again.</string>
     <string name="calib_look_moved">the picture could not be matched to the capture (the phone points too far elsewhere, or is turned too much), so nothing was added. Point it at the strip from about where you captured and try again.</string>
     <string name="calib_look_none_seen">none of the missed LEDs lit up in the picture (hidden, or outside the picture).</string>
     <string name="calib_look_failed">something went wrong (see Details).</string>

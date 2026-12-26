@@ -723,6 +723,8 @@ private fun lookIssueText(issue: de.soerface.raumlicht.calibration.RefineIssue):
     de.soerface.raumlicht.calibration.RefineIssue.NOTHING_TO_LOOK_FOR -> stringResource(R.string.calib_look_nothing_to_do)
     de.soerface.raumlicht.calibration.RefineIssue.STRIP_DID_NOT_SWITCH -> de.soerface.raumlicht.ui.common.stripText(R.string.calib_look_no_switch, R.string.calib_look_no_switch_usb)
     de.soerface.raumlicht.calibration.RefineIssue.MOVED -> stringResource(R.string.calib_look_moved)
+    de.soerface.raumlicht.calibration.RefineIssue.TOO_FAR -> stringResource(R.string.calib_look_too_far)
+    de.soerface.raumlicht.calibration.RefineIssue.TOO_NEAR -> stringResource(R.string.calib_look_too_near)
     de.soerface.raumlicht.calibration.RefineIssue.NONE_SEEN -> stringResource(R.string.calib_look_none_seen)
     de.soerface.raumlicht.calibration.RefineIssue.FAILED -> stringResource(R.string.calib_look_failed)
 }

@@ -127,16 +127,16 @@ class VirtualCamera(
      * by that amount, and rolled by [roll] radians around the image center; null picks a random
      * jitter per [VirtualCameraConfig.jitterPx].
      */
-    fun render(leds: LedFrame, dx: Float? = null, dy: Float? = null, roll: Float = 0f): Rendered {
+    fun render(leds: LedFrame, dx: Float? = null, dy: Float? = null, roll: Float = 0f, scale: Float = 1f): Rendered {
         val c = config
         val jx = dx ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
         val jy = dy ?: if (c.jitterPx > 0f) (random.nextGaussian() * c.jitterPx).toFloat() else 0f
         if (c.color != null) {
-            val (luma, color) = renderColorMix(listOf(Triple(leds, CameraPose(jx, jy, roll), 1f)))
+            val (luma, color) = renderColorMix(listOf(Triple(leds, CameraPose(jx, jy, roll, scale), 1f)))
             return Rendered(luma, jx, jy, color)
         }
         val img = GrayImage(c.width, c.height)
-        draw(leds, CameraPose(jx, jy, roll), img.data, 1f, flickerGains())
+        draw(leds, CameraPose(jx, jy, roll, scale), img.data, 1f, flickerGains())
         finish(img.data)
         return Rendered(img, jx, jy)
     }
@@ -231,18 +231,21 @@ class VirtualCamera(
         val cy0 = h / 2f
         val cr = cos(pose.roll)
         val sr = sin(pose.roll)
+        val sc = pose.scale
         val bg = if (channel >= 0) colorBackgrounds[channel] else backgroundImage
         for (y in 0 until h) for (x in 0 until w) {
-            // image (x, y) back to scene coordinates: undo the shift, then the roll
-            val ux = x - pose.dx - cx0
-            val uy = y - pose.dy - cy0
+            // image (x, y) back to scene coordinates: undo the shift, the scale, then the roll
+            val ux = (x - pose.dx - cx0) / sc
+            val uy = (y - pose.dy - cy0) / sc
             d[y * w + x] += weight * sample(bg, cr * ux + sr * uy + cx0, -sr * ux + cr * uy + cy0)
         }
 
-        val haloSigma = if (channel >= 0 && cc != null) c.haloSigma * cc.haloScale[channel] else c.haloSigma
-        val core2 = 2f * c.ledSigma * c.ledSigma
+        // nearer or farther: the spots grow or shrink with the scene
+        val haloSigma = sc * if (channel >= 0 && cc != null) c.haloSigma * cc.haloScale[channel] else c.haloSigma
+        val ledSigma = sc * c.ledSigma
+        val core2 = 2f * ledSigma * ledSigma
         val halo2 = 2f * haloSigma * haloSigma
-        val r = ceil(3f * max(haloSigma, c.ledSigma)).toInt()
+        val r = ceil(3f * max(haloSigma, ledSigma)).toInt()
         val resp = if (channel >= 0) colorResponse else null
         for (i in 0 until min(leds.size, positions.size)) {
             if (i in c.occluded) continue
@@ -257,8 +260,8 @@ class VirtualCamera(
             if (luma <= 0f) continue
             val peak = weight * luma * c.ledBrightness * (ledGains?.getOrNull(i) ?: 1f) * (flicker?.get(i) ?: 1f) * (c.dimmed[i] ?: 1f)
             val (px0, py0) = positions[i]
-            val px = cr * (px0 - cx0) - sr * (py0 - cy0) + cx0 + pose.dx
-            val py = sr * (px0 - cx0) + cr * (py0 - cy0) + cy0 + pose.dy
+            val px = sc * (cr * (px0 - cx0) - sr * (py0 - cy0)) + cx0 + pose.dx
+            val py = sc * (sr * (px0 - cx0) + cr * (py0 - cy0)) + cy0 + pose.dy
             val cx = px.roundToInt()
             val cy = py.roundToInt()
             for (y in max(0, cy - r)..min(h - 1, cy + r)) for (x in max(0, cx - r)..min(w - 1, cx + r)) {

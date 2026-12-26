@@ -552,6 +552,14 @@ class SingleLedLook(
         const val GYRO_WINDOW_NANOS = 14_000_000_000L
         /** Camera frames of the first clock reference looked at before more clock LEDs are lit. */
         const val CLOCK_LOOKS = 3
+        /** Nearer or farther than during the capture: the scales the coarse search tries (0.5 to 2, about 12 % apart). */
+        val SCALES = FloatArray(13) { Math.pow(2.0, (it - 6) / 6.0).toFloat() }
+        /** In the view, LEDs closer together than this (px) cannot be told apart: nearer. */
+        const val MIN_VIEW_SPACING_PX = 3f
+        /** The look failed, and the candidates' pattern fit best at this scale or less: farther than during the capture ... */
+        const val FAR_SCALE = 0.75f
+        /** ... or at this or more: nearer. */
+        const val NEAR_SCALE = 1.4f
         /** The gyroscope calls the phone steady since the capture below this roll ... */
         const val STEADY_ROLL_DEGREES = 1f
         /** ... and this image shift (px; or 2 spacings). */
@@ -786,6 +794,10 @@ class SingleLedLook(
         progress()
         var latency = latencyNanos
         var f: CameraFrame
+        // the found LEDs' places did not go dark: the strip did not switch off, or the view
+        // changed so much (aimed again, nearer or farther) that those places show something else;
+        // the candidates lighting up below tell
+        var notDark = false
         if (bright.size >= 3) {
             delay(calibration.settleMillis)
             f = frameAfter(shownAt + settle)
@@ -795,7 +807,7 @@ class SingleLedLook(
                 f = frameAfter(f.timestampNanos + 1)
                 stamps += f.timestampNanos
             }
-            if (!dark(f.image)) return Triple(null, "the strip did not switch off", RefineIssue.STRIP_DID_NOT_SWITCH)
+            notDark = !dark(f.image)
             latency = max(latency, f.timestampNanos - shownAt)
         } else {
             val wait = max(settle, latency * 5 / 4 + WAIT_MARGIN_NANOS)
@@ -820,10 +832,10 @@ class SingleLedLook(
         val riseR = max(3, ceil(spacing).toInt() + 1)
         fun risen(img: GrayImage): Boolean {
             if (candidates.count { i -> level(img, darkFrame, leds[i].x + lastShift.dx, leds[i].y + lastShift.dy, riseR) > rise } >= 0.6f * candidates.size) return true
-            // aimed again: they lit up, just elsewhere (a few pixels each, anywhere)
+            // aimed again: they lit up, just elsewhere (a few pixels each, anywhere; from far away just one)
             var n = 0
             for (k in img.data.indices) if (img.data[k] - darkFrame.data[k] > 2f * rise) n++
-            return n >= 3 * candidates.size
+            return n >= candidates.size
         }
         // lights [candidates], waits for them: the first camera frame after they are on
         suspend fun lightUp(): CameraFrame {
@@ -840,40 +852,70 @@ class SingleLedLook(
             return frameAfter(f.timestampNanos + 1)
         }
         var maFrame = lightUp()
+        if (notDark && !risen(f.image)) return Triple(null, "the strip did not switch off", RefineIssue.STRIP_DID_NOT_SWITCH)
         val radius = max(2f, 0.6f * spacing)
         val sigma = (0.3f * spacing).coerceIn(1f, 3f)
         // where each candidate is now: (index, x, y, peak) in the current view; the view that most agree on
         class Look(val d: GrayImage, val seen: List<FloatArray>, val view: ViewFit?, val agree: List<FloatArray>, val spread: Float)
         val tolerance = (CLOCK_SPREAD_SPACINGS * spacing).coerceIn(MAX_CLOCK_SPREAD_PX, MAX_CLOCK_TOLERANCE_PX)
         val searchShift = max(config.maxShiftPx, (REAIM_FRACTION * max(darkFrame.width, darkFrame.height)).roundToInt())
+        // the scale found by the coarse search (1: as during the capture), for the issue if it fails
+        var coarseScale = 1f
         fun look(frame: CameraFrame): Look {
             val d = frame.image - darkFrame
             val threshold0 = max(6f * CalibrationDecoder.robustSigma(d.data), 4f)
+            // the candidates' centre: nearer or farther scales the picture around it
+            val cx = candidates.map { leds[it].x }.average().toFloat()
+            val cy = candidates.map { leds[it].y }.average().toFloat()
             // coarse: a synthetic image of the candidates against the difference (the phone may
-            // have been aimed again for "Look again": a larger shift than during a capture)
-            val synthetic = GrayImage(d.width, d.height)
-            for (i in candidates) splat(synthetic, leds[i].x, leds[i].y, sigma)
-            val coarse = Registration.estimate(synthetic, d, searchShift, lastShift)
-            val guess = if (coarse.score >= 0.2f) coarse else lastShift
+            // have been aimed again for "Look again": a larger shift than during a capture, and
+            // nearer or farther)
+            fun coarse(scale: Float): Pair<ViewFit, Float> {
+                val synthetic = GrayImage(d.width, d.height)
+                for (i in candidates) splat(synthetic, cx + scale * (leds[i].x - cx), cy + scale * (leds[i].y - cy), sigma * scale)
+                val prior = Shift(lastShift.dx, lastShift.dy, lastShift.score)
+                val c = Registration.estimate(synthetic, d, searchShift, prior)
+                val sh = if (c.score >= 0.2f) c else lastShift
+                return ViewFit(scale, 0f, cx * (1 - scale) + sh.dx, cy * (1 - scale) + sh.dy) to c.score
+            }
             // each one's brightest spot near where it should be (the capture may have placed it
             // a spacing off), then its glow
-            fun measure(at: (Int) -> Pair<Float, Float>): List<FloatArray> = candidates.mapNotNull { i ->
-                val (ex, ey) = at(i)
-                val reach = min(CLOCK_SEARCH_SPACINGS * spacing, 0.5f * (candidates.filter { it != i }.minOfOrNull { hypot(leds[it].x - leds[i].x, leds[it].y - leds[i].y) } ?: Float.MAX_VALUE)).coerceAtLeast(radius)
+            fun measure(g: ViewFit): List<FloatArray> = candidates.mapNotNull { i ->
+                val ex = g.x(leds[i].x, leds[i].y)
+                val ey = g.y(leds[i].x, leds[i].y)
+                val r = radius * g.scale
+                val reach = g.scale * min(CLOCK_SEARCH_SPACINGS * spacing, 0.5f * (candidates.filter { it != i }.minOfOrNull { hypot(leds[it].x - leds[i].x, leds[it].y - leds[i].y) } ?: Float.MAX_VALUE)).coerceAtLeast(radius)
                 val (px, py) = brightest(d, ex, ey, reach) ?: return@mapNotNull null
-                val c = CalibrationDecoder.glowCentroid(d, px, py, radius, threshold0) ?: return@mapNotNull null
+                val c = CalibrationDecoder.glowCentroid(d, px, py, max(1.5f, r), threshold0) ?: return@mapNotNull null
                 floatArrayOf(i.toFloat(), c[0], c[1], c[2])
             }
-            fun fitOf(seen: List<FloatArray>) = ViewFit.robust(seen.map { leds[it[0].toInt()].x to leds[it[0].toInt()].y }, seen.map { it[1] to it[2] }, tolerance)
-            var seen = measure { i -> (leds[i].x + guess.dx) to (leds[i].y + guess.dy) }
-            var fit = fitOf(seen)
-            // turned or scaled: the far ones are off the shift alone; look for all again where the fit puts them
-            if (fit != null && fit.first.turned) {
-                val f = fit.first
-                val again = measure { i -> f.x(leds[i].x, leds[i].y) to f.y(leds[i].x, leds[i].y) }
-                val fit2 = fitOf(again)
-                if (fit2 != null && fit2.second.size >= fit.second.size) {
-                    seen = again
+            // the fit starts from the guess [g]: capture positions through it, then what is left
+            fun fitOf(seen: List<FloatArray>, g: ViewFit): Pair<ViewFit, List<Int>>? =
+                ViewFit.robust(seen.map { g.x(leds[it[0].toInt()].x, leds[it[0].toInt()].y) to g.y(leds[it[0].toInt()].x, leds[it[0].toInt()].y) }, seen.map { it[1] to it[2] }, tolerance * max(1f, g.scale))
+                    ?.let { (f, agree) -> f.after(g) to agree }
+            fun attempt(g: ViewFit): Triple<List<FloatArray>, Pair<ViewFit, List<Int>>?, ViewFit> {
+                var seen = measure(g)
+                var fit = fitOf(seen, g)
+                // turned or scaled: the far ones are off the guess; look for all again where the fit puts them
+                if (fit != null && fit.first.turned) {
+                    val f = fit.first
+                    val again = measure(f)
+                    val fit2 = fitOf(again, f)
+                    if (fit2 != null && fit2.second.size >= fit.second.size) {
+                        seen = again
+                        fit = fit2
+                    }
+                }
+                return Triple(seen, fit, g)
+            }
+            var (seen, fit, _) = attempt(coarse(1f).first)
+            if (fit == null) {
+                // nearer or farther than during the capture: the scale that the candidates' pattern fits best
+                val best = SCALES.filter { it != 1f }.map { coarse(it) }.maxBy { it.second }
+                coarseScale = best.first.scale
+                val (seen2, fit2, _) = attempt(best.first)
+                if (fit2 != null || seen2.size > seen.size) {
+                    seen = seen2
                     fit = fit2
                 }
             }
@@ -945,14 +987,31 @@ class SingleLedLook(
             // again); the others were placed wrongly by the capture (a neighbour's glow in a coil, #6)
             trusted = agree
             view = lk.view
-        } else if (gyroSteady) {
-            // they disagree, but the phone did not move: which of them to believe cannot be told,
-            // so no new compensation (where the capture ended)
+        } else if (gyroSteady && coarseScale > FAR_SCALE && coarseScale < NEAR_SCALE) {
+            // they disagree, but the phone did not move (nor, as far as the picture tells, nearer
+            // or farther, which the gyroscope cannot see): which of them to believe cannot be
+            // told, so no new compensation (where the capture ended)
             trusted = seen
             view = ViewFit.translation(lastShift.dx, lastShift.dy)
         } else {
-            return Triple(null, "the view could not be matched to the capture: no 3 of the ${seen.size} clock LEDs seen agree ($clockNote)", RefineIssue.MOVED)
+            val issue = when {
+                coarseScale <= FAR_SCALE -> RefineIssue.TOO_FAR
+                coarseScale >= NEAR_SCALE -> RefineIssue.TOO_NEAR
+                else -> RefineIssue.MOVED
+            }
+            val why = when (issue) {
+                RefineIssue.TOO_FAR -> " (much farther than during the capture? best scale %.2f)".format(coarseScale)
+                RefineIssue.TOO_NEAR -> " (much nearer than during the capture? best scale %.2f)".format(coarseScale)
+                else -> ""
+            }
+            return Triple(null, "the view could not be matched to the capture$why: no 3 of the ${seen.size} clock LEDs seen agree ($clockNote)", issue)
         }
+        // so far away that the LEDs run together
+        if (spacing * view.scale < MIN_VIEW_SPACING_PX) {
+            return Triple(null, "too far: the LEDs are %.1f px apart now (scale %.2f, $clockNote)".format(spacing * view.scale, view.scale), RefineIssue.TOO_FAR)
+        }
+        // from here on in the current view's pixels
+        val viewSpacing = spacing * view.scale
         // three of them, spread out (the candidates come best first; the trusted ones first, bright ones before faint)
         val brightest = seen.maxOf { it[3] }
         val order = trusted.filter { it[3] >= 0.3f * brightest } + trusted.filter { it[3] < 0.3f * brightest } + seen.filter { it !in trusted }
@@ -969,12 +1028,12 @@ class SingleLedLook(
         }
         if (chosen.size < 3) return Triple(null, "the clock LEDs are too close together ($clockNote)", RefineIssue.NOTHING_TO_LOOK_FOR)
         clockNote = note(chosen.map { it.first }, seen.size - trusted.size, view)
-        val glowR = max(3f, 2.5f * spacing)
+        val glowR = max(3f, 2.5f * viewSpacing)
         // other lit candidates near a chosen one would be part of its glow and its brightness:
         // the three alone, once more (a clean clock reference frame)
         val chosenIds = chosen.map { it.first }.toSet()
         val near = chosen.any { (_, cx, cy) ->
-            candidates.any { o -> o !in chosenIds && hypot(view.x(leds[o].x, leds[o].y) - cx, view.y(leds[o].x, leds[o].y) - cy) < glowR + 2f * spacing }
+            candidates.any { o -> o !in chosenIds && hypot(view.x(leds[o].x, leds[o].y) - cx, view.y(leds[o].x, leds[o].y) - cy) < glowR + 2f * viewSpacing }
         }
         if (near) {
             candidates = chosen.map { it.first }
@@ -984,8 +1043,9 @@ class SingleLedLook(
             val moved = ArrayList<Pair<Float, Float>>()
             for (c in chosen.indices) {
                 val (i, cx, cy) = chosen[c]
-                val (px, py) = brightest(d2, cx, cy, radius) ?: continue
-                val g = CalibrationDecoder.glowCentroid(d2, px, py, radius, threshold2) ?: continue
+                val r2 = max(1.5f, radius * view.scale)
+                val (px, py) = brightest(d2, cx, cy, r2) ?: continue
+                val g = CalibrationDecoder.glowCentroid(d2, px, py, r2, threshold2) ?: continue
                 chosen[c] = Triple(i, g[0], g[1])
                 moved += (g[0] - cx) to (g[1] - cy)
             }
@@ -1012,7 +1072,7 @@ class SingleLedLook(
         val threshold = max(6f * CalibrationDecoder.robustSigma(boxed.data), 4f)
         val hold = max(MIN_HOLD_NANOS, HOLD_CAMERA_FRAMES * interval) + if (deviceSpreadNanos > 0) deviceSpreadNanos + interval else 0
         val targetLevel = (level * config.levelFactor).roundToInt().coerceIn(1, 255)
-        return Triple(Setup(plan, darkFrame, clk, view, threshold, spacing, hold, latency, targetLevel, markerLevel, glowR), null, null)
+        return Triple(Setup(plan, darkFrame, clk, view, threshold, viewSpacing, hold, latency, targetLevel, markerLevel, glowR), null, null)
     }
 
     /**
@@ -1121,8 +1181,9 @@ class SingleLedLook(
             return
         }
         for (t in group) {
-            val region = s.plan.regions[t] ?: result.leds[t].let { SinglePlan.Region(it.x, it.y, 3f * s.spacing) }
-            val b = SingleLedDetector.near(diff, s.view.x(region.x, region.y) + driftX, s.view.y(region.x, region.y) + driftY, (region.r + s.spacing) * s.view.scale, s.threshold, s.spacing) ?: continue
+            // regions in capture pixels, [Setup.spacing] in the view's
+            val region = s.plan.regions[t] ?: result.leds[t].let { SinglePlan.Region(it.x, it.y, 3f * s.spacing / s.view.scale) }
+            val b = SingleLedDetector.near(diff, s.view.x(region.x, region.y) + driftX, s.view.y(region.x, region.y) + driftY, region.r * s.view.scale + s.spacing, s.threshold, s.spacing) ?: continue
             val (x, y) = back(b.x, b.y)
             found[t] = floatArrayOf(x, y, b.peak, b.halo)
         }
@@ -1178,6 +1239,9 @@ class ViewFit(val a: Float, val b: Float, val tx: Float, val ty: Float) {
         return (a * dx + b * dy) / n to (-b * dx + a * dy) / n
     }
 
+    /** This view after [g]: p -> this(g(p)). */
+    fun after(g: ViewFit): ViewFit = ViewFit(a * g.a - b * g.b, a * g.b + b * g.a, x(g.tx, g.ty), y(g.tx, g.ty))
+
     /** Where the view moved at ([x], [y]) (capture pixels): as a [Shift]. */
     fun shiftAt(x: Float, y: Float, score: Float = 1f): Shift = Shift(x(x, y) - x, y(x, y) - y, score)
 
@@ -1189,8 +1253,8 @@ class ViewFit(val a: Float, val b: Float, val tx: Float, val ty: Float) {
     companion object {
         /** A view turned by more than this, or scaled beyond [MIN_SCALE]..[MAX_SCALE], is not the same view. */
         const val MAX_DEGREES = 15f
-        const val MIN_SCALE = 0.8f
-        const val MAX_SCALE = 1.25f
+        const val MIN_SCALE = 0.45f
+        const val MAX_SCALE = 2.2f
 
         fun translation(dx: Float, dy: Float) = ViewFit(1f, 0f, dx, dy)
 

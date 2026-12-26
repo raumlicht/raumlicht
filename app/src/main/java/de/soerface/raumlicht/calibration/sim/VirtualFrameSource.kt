@@ -155,7 +155,7 @@ class VirtualFrameSource(
         val begin = m.pose(start)
         val travel = hypot(end.dx - begin.dx, end.dy - begin.dy) + abs(end.roll - begin.roll) * camera.config.height / 2
         val n = ceil(travel / 1.5f).toInt().coerceIn(1, 8)
-        if (n == 1) return camera.render(leds, end.dx, end.dy, end.roll).image
+        if (n == 1) return camera.render(leds, end.dx, end.dy, end.roll, end.scale).image
         val poses = (0 until n).map { m.pose(exposed - exposureMillis * 1_000_000 * (n - 1 - it) / (n - 1)) }
         return camera.renderMoving(leds, poses)
     }

@@ -91,6 +91,10 @@ enum class RefineIssue {
     STRIP_DID_NOT_SWITCH,
     /** The phone moved or turned too much since the capture. */
     MOVED,
+    /** The picture could not be matched, and the phone seems much farther away than during the capture (or the LEDs run together). */
+    TOO_FAR,
+    /** The picture could not be matched, and the phone seems much nearer than during the capture. */
+    TOO_NEAR,
     /** It ran, but none of the missed LEDs showed up (hidden, or out of the picture). */
     NONE_SEEN,
     /** Something went wrong (an exception; see the details). */

@@ -283,7 +283,13 @@ class SingleLedLookTest {
         assertEquals(6, all.size)
         assertEquals(0f, shift.degrees, 0.01f)
         assertEquals(5f, shift.tx, 0.01f)
-        // no three agree: no view
+        // composed views: first g, then f
+        val g = ViewFit(0.6f, 0f, 40f, -10f)
+        val f = ViewFit(cos(0.1).toFloat(), sin(0.1).toFloat(), 5f, 7f)
+        val h = f.after(g)
+        assertEquals(f.x(g.x(120f, 80f), g.y(120f, 80f)), h.x(120f, 80f), 0.01f)
+        assertEquals(f.y(g.x(120f, 80f), g.y(120f, 80f)), h.y(120f, 80f), 0.01f)
+                // no three agree: no view
         assertNull(ViewFit.robust(p.take(4), listOf(0f to 0f, 50f to 0f, 0f to 70f, 33f to 33f), 3f))
     }
 
@@ -483,6 +489,38 @@ class SingleLedLookTest {
             assertEquals(r.summary(), 0, run.accuracy!!.wrongFound)
             assertTrue("${run.accuracy}", run.accuracy!!.maxError < 2f)
         }
+    }
+
+    /** "Look again" from farther away or nearer than the capture (with a shift and a small turn): the scale is found too. */
+    @Test
+    fun nearerOrFartherIsFitted() = runTest(timeout = 10.minutes) {
+        val cam = VirtualCameraConfig(noise = 4f, dimmed = dim, occluded = hidden)
+        for (scale in floatArrayOf(0.6f, 1.7f)) {
+            val trace = { t: Double ->
+                val u = ((t - 3.1) / 0.4).coerceIn(0.0, 1.0).toFloat()
+                CameraPose(10f * u, -6f * u, (Math.toRadians(2.0) * u).toFloat(), 1f + (scale - 1f) * u)
+            }
+            val run = simulate(Sim(LayoutShape.ZIGZAG, cam, CalibrationConfig(refineMissing = true), trace = trace, refineDelayMillis = 1_000), visible)
+            val r = run.refine!!
+            println("scale $scale: ${r.summary()}; ${run.accuracy}")
+            assertNull(r.summary(), r.issue)
+            assertTrue(r.summary(), r.recovered >= 0.6f * r.tried)
+            assertTrue(r.summary(), Regex("scale ([0-9.]+)").find(r.summary())!!.groupValues[1].toFloat().let { abs(it - scale) < 0.03f })
+            assertEquals(r.summary(), 0, run.accuracy!!.wrongFound)
+            assertTrue("${run.accuracy}", run.accuracy!!.maxError < 2f)
+        }
+    }
+
+    /** Far too far away: nothing merged, and the Check step says to go nearer. */
+    @Test
+    fun farTooFarSaysGoNearer() = runTest(timeout = 10.minutes) {
+        val cam = VirtualCameraConfig(noise = 4f, dimmed = dim, occluded = hidden)
+        val trace = { t: Double -> CameraPose(0f, 0f, 0f, 1f - 0.75f * ((t - 3.1) / 0.4).coerceIn(0.0, 1.0).toFloat()) }
+        val run = simulate(Sim(LayoutShape.ZIGZAG, cam, CalibrationConfig(refineMissing = true), trace = trace, refineDelayMillis = 1_000), visible)
+        val r = run.refine!!
+        println("far: ${r.summary()}")
+        assertEquals(r.summary(), RefineIssue.TOO_FAR, r.issue)
+        assertEquals(run.before!!.leds, run.result!!.leds)
     }
 
     /** Pointed elsewhere: the clock LEDs are not where they could be; nothing is merged, and the Check step says so. */

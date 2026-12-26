@@ -738,6 +738,8 @@
     <string name="calib_look_capture_failed">die Aufnahme selbst ist fehlgeschlagen.</string>
     <string name="calib_look_no_switch">der Streifen hat nicht reagiert. Prüf, ob er Strom hat und im selben WLAN ist.</string>
     <string name="calib_look_no_switch_usb">der Streifen hat nicht reagiert. Prüf das USB-Kabel und ob der ESP Strom hat.</string>
+    <string name="calib_look_too_far">das Handy ist anscheinend viel weiter vom Streifen weg als bei der Aufnahme, daher ließen sich die LEDs nicht zuordnen und es wurde nichts übernommen. Geh näher heran, etwa so nah wie bei der Aufnahme, und versuch es noch einmal.</string>
+    <string name="calib_look_too_near">das Handy ist anscheinend viel näher am Streifen als bei der Aufnahme, daher ließen sich die LEDs nicht zuordnen und es wurde nichts übernommen. Geh weiter weg, etwa so weit wie bei der Aufnahme, und versuch es noch einmal.</string>
     <string name="calib_look_moved">das Bild ließ sich nicht mit der Aufnahme zur Deckung bringen (das Handy zeigt zu weit woandershin oder ist zu stark gedreht), daher wurde nichts übernommen. Richte es ungefähr von dort auf den Streifen, wo du aufgenommen hast, und versuch es noch einmal.</string>
     <string name="calib_look_none_seen">keine der übersehenen LEDs hat im Bild geleuchtet (verdeckt oder außerhalb des Bildes).</string>
     <string name="calib_look_failed">etwas ist schiefgegangen (siehe Details).</string>

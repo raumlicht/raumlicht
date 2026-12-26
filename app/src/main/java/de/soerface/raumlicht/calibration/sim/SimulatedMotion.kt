@@ -8,9 +8,12 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** Where a (virtual) camera points: image shift in px and roll around the image center in radians. */
-data class CameraPose(val dx: Float, val dy: Float, val roll: Float = 0f) {
-    operator fun plus(o: CameraPose) = CameraPose(dx + o.dx, dy + o.dy, roll + o.roll)
+/**
+ * Where a (virtual) camera points: image shift in px, roll around the image center in radians,
+ * and [scale] (nearer than 1: the scene appears larger, around the image center).
+ */
+data class CameraPose(val dx: Float, val dy: Float, val roll: Float = 0f, val scale: Float = 1f) {
+    operator fun plus(o: CameraPose) = CameraPose(dx + o.dx, dy + o.dy, roll + o.roll, scale * o.scale)
 
     companion object {
         val ZERO = CameraPose(0f, 0f, 0f)

@@ -361,13 +361,21 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   Each is looked for within 1.5 spacings of where the capture put it (after a coarse registration
   of all of them, up to a fifth of the picture away: "Look again" after aiming the phone again,
   anselm #6). The view is what most of them agree on within 3-5 px (a quarter spacing): a shift,
-  or with at least 4 agreeing a shift, turn (up to 15°) and scale (0.8-1.25) (`ViewFit`); what
+  or with at least 4 agreeing a shift, turn (up to 15°) and scale (`ViewFit`); what
   is found is mapped back into the capture's picture through it; the others are dropped as
-  misplaced. If no 3 agree, the next two camera frames are looked at, then up to 16 candidates
+  misplaced. Nearer or farther than during the capture: if nothing fits at the capture's scale,
+  the coarse registration is tried at 13 scales from 0.5 to 2 (about the candidates' centre), and
+  the candidates are looked for again from the best one; from there on the search radii and the
+  detector's spacing are those of the view. LEDs less than 3 px apart in the view cannot be told
+  apart: the Check step says to go nearer; if nothing fits and the best scale was 0.75 or less (1.4
+  or more), it says to go nearer (step back). Found LEDs that are not dark after "all off" do not
+  end the look at once (the view may have changed): only if the candidates then do not light up
+  anywhere does the strip count as not switching. If no 3 agree, the next two camera frames are looked at, then up to 16 candidates
   are lit at once (filled up closer together) and looked at twice; when lit candidates sit close
   to the chosen clock LEDs, these three are lit once more alone, for a clean clock reference
   frame. If still no 3 agree, the gyroscope decides
-  (only if it ran all the time since the capture): steady (under 1°, 12 px) means misplaced clock
+  (only if it ran all the time since the capture, and the picture did not fit far better nearer
+  or farther, which the gyroscope cannot see): steady (under 1°, 12 px) means misplaced clock
   LEDs, the look goes on without a new shift; otherwise nothing is merged and the Check step says
   the picture could not be matched to the capture. The details name the clock LEDs, their
   disagreement in px and the gyroscope. Then one frame per LED (group) without waiting
