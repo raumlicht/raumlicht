@@ -89,7 +89,6 @@
     <string name="fx_size_drops">Drop spread</string>
     <string name="fx_size_flames">Flame height</string>
     <string name="fx_size_smoothing">Smoothing</string>
-    <string name="fx_settings">Settings</string>
     <string name="fx_more_with_3d">With a 3D map (Setup › 3D) the effects run through the room, and Spin, Rain and Fire join them.</string>
     <string name="fx_section_look">Look</string>
     <string name="fx_section_motion">Motion</string>

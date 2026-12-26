@@ -380,6 +380,9 @@ private fun roomTitle(session: Session?): String =
         ?: (if (session != null && (session.devices.size > 1 || session.soloDeviceId != null)) session.label else null)
         ?: session?.info?.name?.ifEmpty { null } ?: stringResource(R.string.room_default_title)
 
+/** Share of the height the pinned map gets in the Effects tab; the scrolling effects column takes the rest. */
+private const val EFFECTS_MAP_WEIGHT = 0.42f
+
 /** The map (2D or 3D) and, under it, the paint tools or the effects. */
 @Composable
 private fun MapAndControls(
@@ -445,10 +448,12 @@ private fun MapAndControls(
         remember(paths, addressing, space) { PathOverlay.of(paths.current, addressing, paths.selectedPoint, paths.editing, space) }
     } else null
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Effects: the map is pinned at a fixed share of the height (it never changes with the
+        // settings or the scrolling under it); Paint: it takes what the tools leave
         Box(
             Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .weight(if (effectsMode) EFFECTS_MAP_WEIGHT else 1f)
                 .padding(horizontal = 12.dp),
         ) {
             if (show3D) {
@@ -545,7 +550,7 @@ private fun MapAndControls(
                 colors = savedColors,
                 colorActions = colorActions,
                 onScenes = onScenes,
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier.weight(1f - EFFECTS_MAP_WEIGHT).padding(horizontal = 12.dp),
             )
         } else {
             PaintControls(

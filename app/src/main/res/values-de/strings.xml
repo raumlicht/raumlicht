@@ -88,7 +88,6 @@
     <string name="fx_size_drops">Tropfendichte</string>
     <string name="fx_size_flames">Flammenhöhe</string>
     <string name="fx_size_smoothing">Glättung</string>
-    <string name="fx_settings">Einstellungen</string>
     <string name="fx_more_with_3d">Mit einer 3D-Karte (Einrichtung › 3D) laufen die Effekte durch den Raum, dazu kommen Leuchtturm, Regen und Feuer.</string>
     <string name="fx_section_look">Aussehen</string>
     <string name="fx_section_motion">Bewegung</string>

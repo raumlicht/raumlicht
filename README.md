@@ -514,7 +514,12 @@ touch picking; the Compose view and the JVM test renderer share them).
 
 ## Effects in space
 
-The map screen has a **Paint | Effects** switch. Effects use where the LEDs physically are, not
+The room screen has the tabs **Paint | Effects | Scenes | Setup**. In **Effects** the map stays
+pinned at the top (a fixed share of the height), and one scrolling column under it holds the
+effect carousel, Speed and Size (Path: its path tools), "Save scene", and then all of the
+effect's settings (Look, Motion, Music; the music's "Advanced" folded), so every change shows on
+the map right away. There is no settings sheet and no nested scrolling (a sheet around its own
+scrolling column bounced on flings, issue #7). Effects use where the LEDs physically are, not
 the wiring order: each LED's position is normalized to the strip's bounding box (aspect ratio
 kept, longer side 0..1), so an effect spans the strip whatever its shape.
 

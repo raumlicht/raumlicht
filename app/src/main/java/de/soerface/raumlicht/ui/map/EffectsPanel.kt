@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,13 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.res.stringResource
 import de.soerface.raumlicht.R
 import de.soerface.raumlicht.ui.common.descRes
@@ -76,10 +70,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Effects under the map: what plays (playlist), the effect carousel, one line about the effect,
- * its two main sliders (Path: its path tools), and buttons for the settings sheet and "Save as scene".
+ * Effects under the pinned map, all in one scrolling column: what plays (playlist), the effect
+ * carousel, one line about the effect, its two main sliders (Path: its path tools), "Save as
+ * scene", and then all of the effect's settings (Look, Motion, Music) inline, so every change
+ * shows on the map above at once.
+ *
+ * The column is the only vertical scroller here (no nested scrolling, no bottom sheet): a fling
+ * ends in the column and never hands velocity to a sheet (see [EffectSettings]).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EffectsQuickPanel(
     effects: EffectsUiState,
@@ -103,9 +101,11 @@ fun EffectsQuickPanel(
 ) {
     val kind = effects.kind
     val p = effects.current
-    var settings by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth().padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         if (presets != null && presetActions != null && presets.playing) PlayingRow(presets, presetActions)
         val kinds = EffectKind.entries.filter { has3D || !it.needs3D }
         val listState = rememberLazyListState(initialFirstVisibleItemIndex = kinds.indexOf(kind).coerceAtLeast(0))
@@ -121,9 +121,7 @@ fun EffectsQuickPanel(
             maxLines = 2,
         )
         if (kind == EffectKind.PATH && paths != null && pathActions != null) {
-            Column(Modifier.heightIn(max = 230.dp).verticalScroll(rememberScrollState())) {
-                PathPanel(paths, p, pathActions, onParams, colors.recent, colorActions) { c -> colorActions?.picked(c) }
-            }
+            PathPanel(paths, p, pathActions, onParams, colors.recent, colorActions) { c -> colorActions?.picked(c) }
         } else {
             LabeledSlider(stringResource(R.string.fx_speed), p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
             LabeledSlider(
@@ -131,28 +129,17 @@ fun EffectsQuickPanel(
                 "${(p.size * 100).roundToInt()} %",
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = { settings = true }, modifier = Modifier.weight(1f)) {
-                Icon(RlIcons.Tune, null, Modifier.size(18.dp))
-                Text(stringResource(R.string.fx_settings), Modifier.padding(start = 8.dp), maxLines = 1)
-            }
-            if (presetActions != null) {
-                FilledTonalButton(onClick = { saving = true }, modifier = Modifier.weight(1f)) {
-                    Icon(RlIcons.Bookmark, null, Modifier.size(18.dp))
-                    Text(stringResource(R.string.scene_save), Modifier.padding(start = 8.dp), maxLines = 1)
-                }
+        if (presetActions != null) {
+            FilledTonalButton(onClick = { saving = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(RlIcons.Bookmark, null, Modifier.size(18.dp))
+                Text(stringResource(R.string.scene_save), Modifier.padding(start = 8.dp), maxLines = 1)
             }
         }
-    }
-    if (settings) {
-        ModalBottomSheet(onDismissRequest = { settings = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
-                EffectSettings(
-                    effects = effects, brightness = brightness, onParams = onParams, onReset = onReset, onBrightness = onBrightness,
-                    has3D = has3D, onCentre = onCentre, music = music, musicActions = musicActions, colors = colors, colorActions = colorActions,
-                )
-            }
-        }
+        EffectSettings(
+            effects = effects, brightness = brightness, onParams = onParams, onReset = onReset, onBrightness = onBrightness,
+            has3D = has3D, onCentre = onCentre, music = music, musicActions = musicActions, colors = colors, colorActions = colorActions,
+            coreAbove = coreSlidersShown(kind, paths != null && pathActions != null),
+        )
     }
     if (saving && presetActions != null) {
         PresetNameDialog(
@@ -165,12 +152,28 @@ fun EffectsQuickPanel(
     }
 }
 
+/**
+ * Whether the panel shows the core sliders (Speed, Size) above the settings, so that the settings
+ * leave them out: every effect but Path, whose place there holds its path tools (when it has them).
+ */
+internal fun coreSlidersShown(kind: EffectKind, pathTools: Boolean): Boolean = !(kind == EffectKind.PATH && pathTools)
+
 @Composable
 private fun SectionLabel(text: String) {
     Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, color = Amber, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
 }
 
-/** The effect settings sheet: Look, Motion, Music, in this order; the effect's long description first. */
+/**
+ * The effect's settings, inline under the main sliders: Look, Motion, Music, in this order; the
+ * effect's long description first. With [coreAbove], Speed and Size are left out (they are the
+ * main sliders right above).
+ *
+ * They used to be a bottom sheet (ModalBottomSheet, half and full height) with its own scrolling
+ * column. A fling that reached the column's top handed its leftover velocity to the sheet, which
+ * then moved towards its half-height anchor and snapped back, and the music status line (one or
+ * two lines, by beat confidence) changed the sheet's height and so its anchors while it moved:
+ * the sheet and the column bounced up and down (issue #7).
+ */
 @Composable
 fun EffectSettings(
     effects: EffectsUiState,
@@ -184,6 +187,7 @@ fun EffectSettings(
     musicActions: MusicActions? = null,
     colors: de.soerface.raumlicht.effects.SavedColors = de.soerface.raumlicht.effects.SavedColors(),
     colorActions: ColorActions? = null,
+    coreAbove: Boolean = false,
 ) {
     val kind = effects.kind
     val p = effects.current
@@ -210,7 +214,7 @@ fun EffectSettings(
         if ((!kind.usesColor || kind.colorOrPalette) && kind != EffectKind.PATH) {
             PaletteChoice(p, kind, colors, colorActions, onParams)
         }
-        LabeledSlider(
+        if (!coreAbove) LabeledSlider(
             stringResource(kind.sizeRes()), p.size, { v -> onParams { it.copy(size = v) } }, 0f..1f,
             if (kind == EffectKind.PATH) "%.0f cm".format(de.soerface.raumlicht.effects.PathEffect.headRadiusM(p.size) * 100) else "${(p.size * 100).roundToInt()} %",
         )
@@ -233,7 +237,7 @@ fun EffectSettings(
         BrightnessRow(brightness, onBrightness)
 
         SectionLabel(stringResource(R.string.fx_section_motion))
-        LabeledSlider(stringResource(R.string.fx_speed), p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
+        if (!coreAbove) LabeledSlider(stringResource(R.string.fx_speed), p.speed, { v -> onParams { it.copy(speed = v) } }, 0f..1f, "%.2g×".format(p.speedFactor))
         if (kind == EffectKind.SPECTRUM) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 FilterChip(selected = !p.alongStrip, onClick = { onParams { it.copy(alongStrip = false) } }, label = { Text(stringResource(R.string.fx_along_direction)) })
