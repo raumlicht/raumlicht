@@ -352,17 +352,21 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   each other and at least 8 LEDs apart along the strip share a frame (up to 4); a strip that lies
   over itself (at least 10 % of the found LEDs have a found LED within a spacing that is not
   their neighbour) always goes one at a time. Sequence: all off (waits for the found LEDs to go
-  dark: the dark frame), up to 6 found LEDs far from the missed ones on (the clock reference:
+  dark: the dark frame), up to 8 found LEDs far from the missed ones on (the clock reference:
   where they are now against the capture gives the shift since). The clock candidates are
   isolated found LEDs first (no other found LED but their neighbours within 2 spacings, found
-  with confidence): in a coil the capture may have placed a LED where its neighbour's glow is,
+  with confidence, not loose: not farther than 2.5 spacings per LED from their found neighbours
+  by index, which is where the strip runs loose or the capture placed LEDs on a reflection): in a coil the capture may have placed a LED where its neighbour's glow is,
   and then the clock LEDs disagree although the phone did not move (anselm's first run, #6).
   Each is looked for within 1.5 spacings of where the capture put it (after a coarse registration
   of all of them, up to a fifth of the picture away: "Look again" after aiming the phone again,
   anselm #6). The view is what most of them agree on within 3-5 px (a quarter spacing): a shift,
   or with at least 4 agreeing a shift, turn (up to 15°) and scale (0.8-1.25) (`ViewFit`); what
   is found is mapped back into the capture's picture through it; the others are dropped as
-  misplaced. If no 3 agree, the clock frame is looked at once more; then the gyroscope decides
+  misplaced. If no 3 agree, the next two camera frames are looked at, then up to 16 candidates
+  are lit at once (filled up closer together) and looked at twice; when lit candidates sit close
+  to the chosen clock LEDs, these three are lit once more alone, for a clean clock reference
+  frame. If still no 3 agree, the gyroscope decides
   (only if it ran all the time since the capture): steady (under 1°, 12 px) means misplaced clock
   LEDs, the look goes on without a new shift; otherwise nothing is merged and the Check step says
   the picture could not be matched to the capture. The details name the clock LEDs, their
@@ -392,7 +396,8 @@ How it works (`calibration/`, plain Kotlin, unit-tested on the JVM):
   LEDs that jumps away from the strip at both ends (more than 2.5 spacings per LED plus 2) while
   the found LEDs before and after it fit together. Seen alone, they move to where they are ("k
   LEDs that did not fit the strip were looked at again and moved"); not seen alone, they become
-  estimated. Frames the camera never showed cleanly get one second chance (within the
+  estimated. Loose found LEDs are looked at alone too (on a reflection, the LED itself shows up
+  elsewhere; really loose, it stays), but not seen alone they keep their place. Frames the camera never showed cleanly get one second chance (within the
   announced count: dark, clock, one per LED, the end, plus a quarter). In 2D it looks into every
   gap, at most 60 LEDs. It runs right after the capture when "Look again for missed LEDs" is on
   in the experimental detection (the camera is still running and locked, the phone still where

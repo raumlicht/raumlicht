@@ -52,11 +52,34 @@ class SinglePlan(
         fun crowding(leds: List<DetectedLed>, found: BooleanArray, pool: List<Int>, spacing: Float): Map<Int, Int> = pool.associateWith { i ->
             val r = ISOLATION * spacing
             leds.indices.count { j -> found[j] && abs(j - i) > 1 && hypot(leds[j].x - leds[i].x, leds[j].y - leds[i].y) < r } +
-                if (leds[i].confidence < 0.5f) 1 else 0
+                (if (leds[i].confidence < 0.5f) 1 else 0) +
+                (if (loose(leds, found, i, spacing)) LOOSE_PENALTY else 0)
+        }
+
+        /** [crowding]: a loose LED counts as this crowded. */
+        const val LOOSE_PENALTY = 3
+        /** [loose]: farther than this many spacings per LED from its found neighbours. */
+        const val LOOSE_FACTOR = 2.5f
+
+        /**
+         * Whether found LED [i] lies far from its found neighbours by index (more than
+         * [LOOSE_FACTOR] spacings per LED on every side that has one within 3 LEDs): the strip
+         * runs loose there (its end lying around a reel), or the capture placed a run of LEDs on
+         * a reflection (the glow around a reel on the table, anselm #6). Either way a poor clock
+         * LED, and worth seeing alone.
+         */
+        fun loose(leds: List<DetectedLed>, found: BooleanArray, i: Int, spacing: Float): Boolean {
+            var sides = 0
+            for (dir in intArrayOf(-1, 1)) {
+                val j = (1..3).map { i + dir * it }.firstOrNull { it in leds.indices && found[it] } ?: continue
+                sides++
+                if (hypot(leds[j].x - leds[i].x, leds[j].y - leds[i].y) <= LOOSE_FACTOR * spacing * abs(j - i)) return false
+            }
+            return sides > 0
         }
 
         /** Clock LEDs: up to this many candidates are lit in the clock reference frame. */
-        const val MARKER_CANDIDATES = 6
+        const val MARKER_CANDIDATES = 8
 
         /**
          * Null if there is nothing to look for (nothing missed, or fewer than 3 found LEDs for
@@ -123,6 +146,13 @@ class SinglePlan(
                 out += run
             }
             return out
+        }
+
+        /** Found LEDs that are [loose]: seen alone, one the capture placed on a reflection moves to the LED itself, a really loose one stays. */
+        fun looseLeds(leds: List<DetectedLed>, spacing: Float): Set<Int> {
+            if (spacing <= 0f) return emptySet()
+            val found = BooleanArray(leds.size) { !leds[it].estimated }
+            return leds.indices.filter { found[it] && loose(leds, found, it, spacing) }.toSet()
         }
 
         /**
@@ -193,19 +223,25 @@ class SinglePlan(
             } ?: Float.MAX_VALUE
             val score = pool.associateWith { clearance(it) }
             val crowd = crowding(leds, found, pool, spacing)
+            // spread out first (4 spacings apart), then filled up closer together: the first ones
+            // are lit first, the rest only if those do not agree on the view
+            val out = ArrayList<Int>()
+            val least = pool.minOf { crowd.getValue(it) }
+            out += pool.filter { crowd.getValue(it) == least }.maxBy { score.getValue(it) }
             for (apart in floatArrayOf(4f, 2.5f, 1.5f)) {
-                val out = ArrayList<Int>()
-                val least = pool.minOf { crowd.getValue(it) }
-                out += pool.filter { crowd.getValue(it) == least }.maxBy { score.getValue(it) }
-                while (out.size < MARKER_CANDIDATES) {
+                while (out.size < 2 * MARKER_CANDIDATES) {
                     val fits = pool.filter { i -> i !in out && out.all { o -> hypot(leds[i].x - leds[o].x, leds[i].y - leds[o].y) >= apart * spacing } }
                     if (fits.isEmpty()) break
                     val l = fits.minOf { crowd.getValue(it) }
                     out += fits.filter { crowd.getValue(it) == l }
                         .maxBy { i -> min(score.getValue(i), out.minOf { o -> hypot(leds[i].x - leds[o].x, leds[i].y - leds[o].y) }) }
                 }
-                if (out.size >= 3) return out.toIntArray()
             }
+            if (out.size < 3) return IntArray(0)
+            // the first ones lit: the least crowded among them first, so are the rest
+            val first = out.take(MARKER_CANDIDATES).sortedBy { crowd.getValue(it) }
+            val rest = out.drop(MARKER_CANDIDATES).sortedBy { crowd.getValue(it) }
+            return (first + rest).toIntArray()
             return IntArray(0)
         }
 
@@ -514,6 +550,8 @@ class SingleLedLook(
         const val CLOCK_SEARCH_SPACINGS = 1.5f
         /** The gyroscope is asked about this long before the clock frame at most (it remembers 15 s). */
         const val GYRO_WINDOW_NANOS = 14_000_000_000L
+        /** Camera frames of the first clock reference looked at before more clock LEDs are lit. */
+        const val CLOCK_LOOKS = 3
         /** The gyroscope calls the phone steady since the capture below this roll ... */
         const val STEADY_ROLL_DEGREES = 1f
         /** ... and this image shift (px; or 2 spacings). */
@@ -594,7 +632,9 @@ class SingleLedLook(
     ): RefineOutcome {
         val spacing = input.stats.medianSpacingPx
         // found LEDs that do not fit the strip (in a coil: placed at a neighbour's spot) are looked for again, as if missed
-        val suspects = if (config.relookSuspects) SinglePlan.suspects(input.leds, spacing, calibration.stripBreaks) else emptySet()
+        // (runs that jump away: not seen alone, they are not trusted any more; loose ones keep their place then)
+        val jumping = if (config.relookSuspects) SinglePlan.suspects(input.leds, spacing, calibration.stripBreaks) else emptySet()
+        val suspects = if (config.relookSuspects) jumping + SinglePlan.looseLeds(input.leds, spacing) else emptySet()
         val result = if (suspects.isEmpty()) input else CalibrationResult(
             input.map, input.failure, input.stats, input.leds.map { if (it.index in suspects) it.copy(estimated = true) else it }, input.reference, input.shifts,
         )
@@ -667,7 +707,7 @@ class SingleLedLook(
         val recovered = out.filterKeys { it !in suspects }
         val relocated = corrected.count { (i, c) -> hypot(c[0] - input.leds[i].x, c[1] - input.leds[i].y) > spacing }
         // looked at and not seen alone where they fit: not trusted any more, estimated from their neighbours
-        val unconfirmed = suspects.filter { it in plan.targets && it !in corrected }.toSet()
+        val unconfirmed = jumping.filter { it in plan.targets && it !in corrected }.toSet()
         val merged = if (out.isEmpty() && unconfirmed.isEmpty()) input else RefineMissing.merge(input, recovered, tried - suspects.count { it in plan.targets }, calibration, corrected, unconfirmed)
         return RefineOutcome(merged, tried - suspects.count { it in plan.targets }, recovered.size, outOfOrder, shown, millis, plan.targets.let { t -> s.view.shiftAt(t.map { result.leds[it].x }.average().toFloat(), t.map { result.leds[it].y }.average().toFloat()) }, 0, unseenFrames = unseenLeds, single = true, ambiguous = ambiguous.size, haloFlagged = haloFlagged, clocks = clockNote, suspects = suspects.count { it in plan.targets }, relocated = relocated)
     }
@@ -772,13 +812,9 @@ class SingleLedLook(
         val interval = stamps.zipWithNext { a, b -> b - a }.sorted().let { it[it.size / 2] }.coerceIn(5_000_000L, 200_000_000L)
 
         // 2. the clock candidates on: where they are now
-        val candidates = plan.markers.take(SinglePlan.MARKER_CANDIDATES)
+        var candidates = plan.markers.take(SinglePlan.MARKER_CANDIDATES)
         val markerLevel = level.coerceIn(1, 255)
         val white = rgb(markerLevel, markerLevel, markerLevel)
-        val candidateSet = candidates.toSet()
-        shownAt = clock()
-        output.show(LedFrame(output.ledCount) { if (it in candidateSet) white else 0 })
-        progress()
         val rise = max(10f, 6f * noise)
         // within a spacing: the capture may have placed a candidate a spacing off (a neighbour's glow in a coil)
         val riseR = max(3, ceil(spacing).toInt() + 1)
@@ -789,13 +825,21 @@ class SingleLedLook(
             for (k in img.data.indices) if (img.data[k] - darkFrame.data[k] > 2f * rise) n++
             return n >= 3 * candidates.size
         }
-        val timed = shownAt + max(settle, latency * 5 / 4 + WAIT_MARGIN_NANOS)
-        delay(calibration.settleMillis)
-        f = frameAfter(shownAt + settle)
-        val deadline = shownAt + calibration.settleExtensionMillis * 1_000_000
-        while (!risen(f.image) && f.timestampNanos < max(timed, if (bright.size >= 3) deadline else timed)) f = frameAfter(f.timestampNanos + 1)
-        if (risen(f.image)) latency = max(latency, f.timestampNanos - shownAt)
-        var maFrame = frameAfter(f.timestampNanos + 1)
+        // lights [candidates], waits for them: the first camera frame after they are on
+        suspend fun lightUp(): CameraFrame {
+            val candidateSet = candidates.toSet()
+            shownAt = clock()
+            output.show(LedFrame(output.ledCount) { if (it in candidateSet) white else 0 })
+            progress()
+            val timed = shownAt + max(settle, latency * 5 / 4 + WAIT_MARGIN_NANOS)
+            delay(calibration.settleMillis)
+            f = frameAfter(shownAt + settle)
+            val deadline = shownAt + calibration.settleExtensionMillis * 1_000_000
+            while (!risen(f.image) && f.timestampNanos < max(timed, if (bright.size >= 3) deadline else timed)) f = frameAfter(f.timestampNanos + 1)
+            if (risen(f.image)) latency = max(latency, f.timestampNanos - shownAt)
+            return frameAfter(f.timestampNanos + 1)
+        }
+        var maFrame = lightUp()
         val radius = max(2f, 0.6f * spacing)
         val sigma = (0.3f * spacing).coerceIn(1f, 3f)
         // where each candidate is now: (index, x, y, peak) in the current view; the view that most agree on
@@ -838,19 +882,38 @@ class SingleLedLook(
             return Look(d, seen, fit?.first, fit?.second?.map { seen[it] } ?: emptyList(), spread)
         }
         var lk = look(maFrame)
-        var retried = false
-        if (lk.view == null) {
-            // once more, on the next camera frame (the first may have caught the clock still switching)
-            retried = true
+        var looks = 1
+        fun better(a: Look, b: Look) = (a.view != null && b.view == null) || (a.view != null) == (b.view != null) && (a.agree.size > b.agree.size || (a.agree.size == b.agree.size && a.seen.size > b.seen.size))
+        // no view yet: the next camera frames (the first may have caught the clock still switching)
+        while (lk.view == null && looks < CLOCK_LOOKS) {
             val next = frameAfter(maFrame.timestampNanos + 1)
+            looks++
             val again = look(next)
-            if (again.agree.size > lk.agree.size || (again.view != null && lk.view == null) || (again.agree.size == lk.agree.size && again.seen.size > lk.seen.size)) {
+            if (better(again, lk)) {
                 lk = again
                 maFrame = next
             }
         }
-        val ma = maFrame.image
-        val d = lk.d
+        // still none: more clock LEDs at once (the first ones may be where the capture placed
+        // LEDs wrongly, e.g. on the glow around a reel), looked at twice
+        if (lk.view == null && plan.markers.size > candidates.size) {
+            candidates = plan.markers.take(2 * SinglePlan.MARKER_CANDIDATES)
+            var frame = lightUp()
+            for (k in 0 until 2) {
+                if (k > 0) frame = frameAfter(frame.timestampNanos + 1)
+                looks++
+                val again = look(frame)
+                // the more LEDs are lit, the more agree: take it if it has a view, or the first one had none either
+                if (again.view != null || lk.view == null) {
+                    lk = again
+                    maFrame = frame
+                }
+                if (lk.view != null) break
+            }
+        }
+        val retried = looks > 1
+        var ma = maFrame.image
+        var d = lk.d
         val seen = lk.seen
         val agree = lk.agree
         // the gyroscope, independent of the picture: since the capture ended (as far as it remembers)
@@ -866,7 +929,7 @@ class SingleLedLook(
             append((used ?: seen.map { it[0].toInt() }).joinToString(", "))
             append(" (${seen.size} of ${candidates.size} seen")
             if (dropped > 0) append(", $dropped off by more than %.1f px dropped".format(tolerance))
-            if (retried) append(", looked twice")
+            if (retried) append(", looked $looks times")
             append("), disagreement %.1f px".format(lk.spread))
             if (view != null && view.turned) append(", view $view")
             gyro?.let { append(", gyro %.1f° %.0f px in %.1f s".format(it.rollDegrees, it.shiftPx, it.seconds) + if (it.sinceCapture) "" else " (not all since the capture)") }
@@ -876,7 +939,7 @@ class SingleLedLook(
             return Triple(null, "only ${seen.size} of ${candidates.size} clock LEDs seen (the phone points elsewhere, or the strip did not switch; $clockNote)", if (gyroSteady) RefineIssue.STRIP_DID_NOT_SWITCH else RefineIssue.MOVED)
         }
         val trusted: List<FloatArray>
-        val view: ViewFit
+        var view: ViewFit
         if (lk.view != null) {
             // most of them agree on how the view moved (shifted, a little turned or scaled: aimed
             // again); the others were placed wrongly by the capture (a neighbour's glow in a coil, #6)
@@ -907,6 +970,30 @@ class SingleLedLook(
         if (chosen.size < 3) return Triple(null, "the clock LEDs are too close together ($clockNote)", RefineIssue.NOTHING_TO_LOOK_FOR)
         clockNote = note(chosen.map { it.first }, seen.size - trusted.size, view)
         val glowR = max(3f, 2.5f * spacing)
+        // other lit candidates near a chosen one would be part of its glow and its brightness:
+        // the three alone, once more (a clean clock reference frame)
+        val chosenIds = chosen.map { it.first }.toSet()
+        val near = chosen.any { (_, cx, cy) ->
+            candidates.any { o -> o !in chosenIds && hypot(view.x(leds[o].x, leds[o].y) - cx, view.y(leds[o].x, leds[o].y) - cy) < glowR + 2f * spacing }
+        }
+        if (near) {
+            candidates = chosen.map { it.first }
+            val frame = lightUp()
+            val d2 = frame.image - darkFrame
+            val threshold2 = max(6f * CalibrationDecoder.robustSigma(d2.data), 4f)
+            val moved = ArrayList<Pair<Float, Float>>()
+            for (c in chosen.indices) {
+                val (i, cx, cy) = chosen[c]
+                val (px, py) = brightest(d2, cx, cy, radius) ?: continue
+                val g = CalibrationDecoder.glowCentroid(d2, px, py, radius, threshold2) ?: continue
+                chosen[c] = Triple(i, g[0], g[1])
+                moved += (g[0] - cx) to (g[1] - cy)
+            }
+            // the view drifted a little since (the hand): it goes with the clock LEDs
+            if (moved.isNotEmpty()) view = ViewFit(view.a, view.b, view.tx + moved.map { it.first }.average().toFloat(), view.ty + moved.map { it.second }.average().toFloat())
+            ma = frame.image
+            d = d2
+        }
         val clockOn = FloatArray(3) { level(ma, darkFrame, chosen[it].second, chosen[it].third, 1) }
         val glow = Array(3) { c ->
             val (_, cx, cy) = chosen[c]

@@ -259,9 +259,10 @@ class SingleLedLookTest {
         assertEquals(1, SinglePlan.crowding(unsure, found, listOf(15), 10f).getValue(15))
         val m = SinglePlan.markers(leds, found, listOf(5, 6), emptyMap(), 10f)
         assertTrue(m.joinToString(), m.size >= 3)
-        // the isolated ones come first
-        val firstCrowded = m.indexOfFirst { crowd.getValue(it) > 0 }
-        assertTrue(m.joinToString(), firstCrowded == -1 || m.drop(firstCrowded).all { crowd.getValue(it) > 0 })
+        // the isolated ones come first (among those lit first)
+        val lit = m.take(SinglePlan.MARKER_CANDIDATES)
+        val firstCrowded = lit.indexOfFirst { crowd.getValue(it) > 0 }
+        assertTrue(m.joinToString(), firstCrowded == -1 || lit.drop(firstCrowded).all { crowd.getValue(it) > 0 })
     }
 
     @Test
@@ -299,6 +300,29 @@ class SingleLedLookTest {
         assertTrue(SinglePlan.suspects(long, 10f, emptyList()).isEmpty())
         // across a strip break: not compared
         assertTrue(SinglePlan.suspects(leds, 10f, listOf(20)).isEmpty())
+    }
+
+    /**
+     * Found LEDs much farther from their found neighbours than the strip's spacing (the strip
+     * runs loose there, or the capture placed them on a reflection): poor clock LEDs, and
+     * looked at alone again (#6).
+     */
+    @Test
+    fun ledsFarFromTheirNeighboursAreLoose() {
+        // LEDs 0..9 on a wide ring (8 spacings apart), the rest a tight line
+        val leds = (0 until 40).map { i ->
+            if (i < 10) DetectedLed(i, 200f + 160f * cos(i * 0.5).toFloat(), 200f + 160f * sin(i * 0.5).toFloat(), 1f, false)
+            else DetectedLed(i, 100f + 10f * i, 380f, 1f, false)
+        }
+        val loose = SinglePlan.looseLeds(leds, 10f)
+        assertEquals((0 until 10).toSet(), loose)
+        val found = BooleanArray(leds.size) { true }
+        val crowd = SinglePlan.crowding(leds, found, leds.indices.toList(), 10f)
+        assertTrue(crowd.getValue(3) >= SinglePlan.LOOSE_PENALTY)
+        assertEquals(0, crowd.getValue(25))
+        // the clock candidates come from the tight part first
+        val m = SinglePlan.markers(leds, found, listOf(30), emptyMap(), 10f)
+        assertTrue(m.joinToString(), m.first() >= 10)
     }
 
     // --- merging ---
@@ -354,7 +378,8 @@ class SingleLedLookTest {
         assertTrue("before $before", before.foundFraction < 0.95f)
         assertTrue(r.summary(), r.recovered >= 0.85f * r.tried)
         assertTrue("after $after", after.foundFraction >= before.foundFraction + 0.8f * r.tried / 139f - 0.001f)
-        assertEquals(before.wrongFound, after.wrongFound)
+        // (a found LED that did not fit the strip may even be put right)
+        assertTrue("before $before, after $after", after.wrongFound <= before.wrongFound)
         // about 0.1 s per missed LED (30 fps, 3 camera frames each), plus the dark and clock frames
         assertTrue(r.summary(), r.millis < 1_000 + 130.0 * r.tried)
     }
@@ -503,6 +528,45 @@ class SingleLedLookTest {
             assertTrue("$i at ${l.x}, ${l.y} (estimated ${l.estimated}), truth ${truth[i]}", hypot(l.x - truth[i].first, l.y - truth[i].second) < 4f)
         }
         assertEquals(r.relocated, run.result!!.stats.relocated)
+    }
+
+    /**
+     * "Look again" (#6, reported twice as "does nothing"): all clock LEDs seen, yet no 3 agree,
+     * because the capture placed the first candidates a spacing and a half off, each its own
+     * way; the phone was aimed again (no steady gyroscope to fall back on). It looks at more
+     * frames and more clock LEDs before giving up.
+     */
+    @Test
+    fun cleanClockLedsAreFoundAmongWrongOnes() = runTest(timeout = 10.minutes) {
+        fun cam() = coilCamera(VirtualCameraConfig(noise = 3f, dimmed = coilDim))
+        val bad = ArrayList<Int>()
+        val contaminate = { r: CalibrationResult ->
+            val spacing = r.stats.medianSpacingPx
+            // until every first candidate is one of them: each a spacing and a half off, its own way
+            var leds = r.leds
+            repeat(8) {
+                val plan = SinglePlan.of(leds, spacing, emptyList(), RefineConfig())!!
+                val fresh = plan.markers.take(SinglePlan.MARKER_CANDIDATES).filter { it !in bad }
+                if (fresh.isEmpty()) return@repeat
+                for (i in fresh) bad += i
+                leds = leds.map { l ->
+                    val k = bad.indexOf(l.index)
+                    if (l.index !in fresh) l else DetectedLed(l.index, l.x + 1.5f * spacing * cos(k * 1.3).toFloat(), l.y + 1.5f * spacing * sin(k * 1.3).toFloat(), l.confidence, false)
+                }
+            }
+            CalibrationResult(r.map, r.failure, r.stats, leds, r.reference, r.shifts)
+        }
+        val trace = { t: Double ->
+            val u = ((t - 3.1) / 0.4).coerceIn(0.0, 1.0)
+            CameraPose((12.0 * u).toFloat(), (6.0 * u).toFloat())
+        }
+        val run = simulate(Sim(virtual = cam(), config = CalibrationConfig(refineMissing = true), trace = trace, gyro = false, refineDelayMillis = 1_000, beforeRefine = contaminate))
+        val r = run.refine!!
+        println("wrong clocks $bad: ${r.summary()}; ${run.accuracy}")
+        // the first clock LEDs were all wrong: it took more of them
+        assertTrue(r.summary(), r.summary().contains("looked"))
+        assertNull(r.summary(), r.issue)
+        assertTrue(r.summary(), r.recovered >= 0.8f * r.tried)
     }
 
     /** Nothing missed: the look shows nothing and costs nothing. */

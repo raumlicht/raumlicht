@@ -321,7 +321,8 @@ class RefineMissing(
         onProgress: (frame: Int, total: Int) -> Unit = { _, _ -> },
     ): RefineOutcome {
         if (!result.success) return RefineOutcome(result, 0, 0, message = "the capture failed", issue = RefineIssue.CAPTURE_FAILED)
-        val suspects = config.mode == RefineMode.SINGLE && config.relookSuspects && SinglePlan.suspects(result.leds, result.stats.medianSpacingPx, calibration.stripBreaks).isNotEmpty()
+        val suspects = config.mode == RefineMode.SINGLE && config.relookSuspects &&
+            (SinglePlan.suspects(result.leds, result.stats.medianSpacingPx, calibration.stripBreaks).isNotEmpty() || SinglePlan.looseLeds(result.leds, result.stats.medianSpacingPx).isNotEmpty())
         if (result.leds.none { it.estimated } && !suspects) return RefineOutcome(result, 0, 0, message = "every LED was found", issue = RefineIssue.NOTHING_MISSED)
         if (config.mode == RefineMode.SINGLE) {
             return SingleLedLook(output, source, calibration, clock, deviceSpreadNanos, motion, motionConfig, outcome.endNanos).run(outcome, result, level, latencyNanos, onProgress)
