@@ -31,22 +31,6 @@ fun EffectKind.labelRes(): Int = when (this) {
     EffectKind.SPECTRUM -> R.string.fx_spectrum
 }
 
-/** One line: what the effect does. */
-@StringRes
-fun EffectKind.shortRes(): Int = when (this) {
-    EffectKind.SWEEP -> R.string.fx_sweep_short
-    EffectKind.RIPPLE -> R.string.fx_ripple_short
-    EffectKind.RAINBOW -> R.string.fx_rainbow_short
-    EffectKind.PULSE -> R.string.fx_breathe_short
-    EffectKind.PLASMA -> R.string.fx_plasma_short
-    EffectKind.CHASE -> R.string.fx_chase_short
-    EffectKind.PATH -> R.string.fx_path_short
-    EffectKind.SPIN -> R.string.fx_spin_short
-    EffectKind.RAIN -> R.string.fx_rain_short
-    EffectKind.FIRE -> R.string.fx_fire_short
-    EffectKind.SPECTRUM -> R.string.fx_spectrum_short
-}
-
 /** The longer explanation (in the effect settings). */
 @StringRes
 fun EffectKind.descRes(): Int = when (this) {
