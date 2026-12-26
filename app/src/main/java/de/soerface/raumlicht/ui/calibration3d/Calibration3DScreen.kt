@@ -99,6 +99,13 @@ private val Panel = Color(0xFF1A1B1F)
 /** The 3D calibration: walk around and capture views, then check and save the 3D map. */
 @Composable
 fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, redoDevice: String? = null, fresh: Boolean = false) {
+    androidx.compose.runtime.CompositionLocalProvider(de.soerface.raumlicht.ui.common.LocalUsbStrips provides deviceViewModel.usesUsb()) {
+        Calibration3DRouteContent(deviceViewModel, onDone, redoDevice, fresh)
+    }
+}
+
+@Composable
+private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: () -> Unit, redoDevice: String?, fresh: Boolean) {
     val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
     val session = deviceState.session
     if (session == null) {
@@ -336,7 +343,7 @@ private fun PreviewOverlay(state: WalkState, onCancel: () -> Unit) {
                     }
                     Text(
                         when {
-                            state.stripLost -> stringResource(R.string.calib_strip_lost)
+                            state.stripLost -> de.soerface.raumlicht.ui.common.stripText(R.string.calib_strip_lost, R.string.calib_strip_lost_usb)
                             state.holdStill -> stringResource(R.string.identify_hold_still)
                             else -> stringResource(R.string.walk_capturing, state.captureFrame, state.captureTotal)
                         },
@@ -490,7 +497,7 @@ private fun noticeText(n: de.soerface.raumlicht.calibration3d.WalkNotice): Strin
     is de.soerface.raumlicht.calibration3d.WalkNotice.Aborted -> when (n.reason) {
         de.soerface.raumlicht.calibration.CaptureAbort.SHAKING -> stringResource(R.string.calib_abort_shaking)
         de.soerface.raumlicht.calibration.CaptureAbort.DRIFT, de.soerface.raumlicht.calibration.CaptureAbort.ROTATION -> stringResource(R.string.calib_abort_drift)
-        de.soerface.raumlicht.calibration.CaptureAbort.STRIP_NOT_RESPONDING -> stringResource(R.string.calib_abort_strip)
+        de.soerface.raumlicht.calibration.CaptureAbort.STRIP_NOT_RESPONDING -> de.soerface.raumlicht.ui.common.stripText(R.string.calib_abort_strip, R.string.calib_abort_strip_usb)
     }
     de.soerface.raumlicht.calibration3d.WalkNotice.NoCameraFrames -> stringResource(R.string.calib_no_camera_frames)
     is de.soerface.raumlicht.calibration3d.WalkNotice.Failed ->

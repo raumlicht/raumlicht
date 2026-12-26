@@ -590,6 +590,7 @@
     <string name="calib_abort_shaking">Das Handy hat zu sehr gewackelt. Stell es ab oder halte es ruhiger und versuch es noch einmal.</string>
     <string name="calib_abort_drift">Das Handy hat sich von seiner Startposition wegbewegt. Halte es in dieselbe Richtung (oder stell es ab) und versuch es noch einmal.</string>
     <string name="calib_abort_strip">Der Streifen reagiert nicht mehr. Prüf, ob er Strom hat und im selben WLAN ist, und versuch es noch einmal.</string>
+    <string name="calib_abort_strip_usb">Der Streifen reagiert nicht mehr. Prüf das USB-Kabel und ob der ESP Strom hat, und versuch es noch einmal.</string>
     <string name="calib_all_taken">Alle Bilder aufgenommen – du kannst das Handy weglegen.</string>
     <string name="calib_working">Ermittle, wo jede LED ist. Das dauert ein paar Sekunden.</string>
     <string name="calib_refine_checking">Suche nach übersehenen LEDs…</string>
@@ -602,6 +603,7 @@
         <item quantity="other">%d Wiederholungen</item>
     </plurals>
     <string name="calib_strip_lost">Verbindung zum Streifen verloren – verbinde neu…</string>
+    <string name="calib_strip_lost_usb">USB-Verbindung zum Streifen unterbrochen – verbinde neu…</string>
     <string name="calib_strip_lost_help">Der Streifen zeigt die Muster nicht mehr. Lass das Handy, wo es ist; die betroffenen Bilder werden erneut aufgenommen, sobald er wieder reagiert.</string>
     <string name="calib_moved_help">Die Kamera hat sich bei einer Aufnahme bewegt. Das Bild wird erneut aufgenommen, sobald das Handy ruhig ist.</string>
     <string name="calib_keep_still">Halte die Kamera still, während der Streifen blinkt.</string>
@@ -730,6 +732,7 @@
     <string name="calib_look_nothing_to_do">zu wenige LEDs gefunden, um zu vergleichen. Versuch es noch einmal mit mehr vom Streifen im Bild.</string>
     <string name="calib_look_capture_failed">die Aufnahme selbst ist fehlgeschlagen.</string>
     <string name="calib_look_no_switch">der Streifen hat nicht reagiert. Prüf, ob er Strom hat und im selben WLAN ist.</string>
+    <string name="calib_look_no_switch_usb">der Streifen hat nicht reagiert. Prüf das USB-Kabel und ob der ESP Strom hat.</string>
     <string name="calib_look_moved">das Bild ließ sich nicht mit der Aufnahme zur Deckung bringen (das Handy zeigt zu weit woandershin oder ist zu stark gedreht), daher wurde nichts übernommen. Richte es ungefähr von dort auf den Streifen, wo du aufgenommen hast, und versuch es noch einmal.</string>
     <string name="calib_look_none_seen">keine der übersehenen LEDs hat im Bild geleuchtet (verdeckt oder außerhalb des Bildes).</string>
     <string name="calib_look_failed">etwas ist schiefgegangen (siehe Details).</string>

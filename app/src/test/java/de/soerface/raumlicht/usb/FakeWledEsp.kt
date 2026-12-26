@@ -33,7 +33,52 @@ class FakeWledEsp(
     var takePerMs: Int = Int.MAX_VALUE,
     /** WLED takes nothing until then (ms): busy with something else. */
     var stallUntil: Long = 0,
+    /**
+     * Native USB as the ESP32-C3 has it (Arduino core 2.0.x HWCDC): bytes go into a queue of
+     * this size; what arrives while it is full is lost (no flow control). WLED empties it
+     * whenever its loop is not busy ([busyUntil]).
+     */
+    var rxQueue: Int = Int.MAX_VALUE,
+    /** After showing a frame, WLED's loop is busy this long (ms) before it reads again. */
+    var showMillis: Long = 0,
+    /** Called with every frame WLED shows (as its parser read it: misaligned bytes give wrong pixels). */
+    val onFrame: ((LedFrame) -> Unit)? = null,
 ) : SerialPort {
+    /** WLED's loop does something else until then (ms): bytes wait in the queue. */
+    var busyUntil = 0L
+    /** WLED's loop is busy for [busyFor] ms every [busyEvery] ms (Wi-Fi, the web server). */
+    var busyEvery = 0L
+    var busyFor = 0L
+    /** Outside time (ms) the fake's clock never falls behind (a simulation's virtual time). */
+    var timeSource: (() -> Long)? = null
+
+    private fun sync() {
+        timeSource?.let { now = maxOf(now, it()) }
+        if (busyEvery > 0 && now % busyEvery < busyFor) busyUntil = maxOf(busyUntil, now - now % busyEvery + busyFor)
+    }
+    /** Bytes lost because the queue was full. */
+    var lost = 0
+    /** When bytes were lost (ms of [now]). */
+    val lostAt = mutableListOf<Long>()
+    private val queue = ArrayDeque<Byte>()
+
+    /** WLED's loop reads what is queued, if it is not busy. */
+    fun drain() {
+        sync()
+        while (queue.isNotEmpty() && now >= busyUntil) byte(queue.removeFirst().toInt() and 0xFF)
+    }
+
+    private fun arrive(b: Byte) {
+        received += b
+        if (queue.isEmpty() && now >= busyUntil) {
+            byte(b.toInt() and 0xFF)
+        } else if (queue.size < rxQueue) {
+            queue.addLast(b)
+        } else {
+            if (lostAt.lastOrNull() != now) lostAt += now
+            lost++
+        }
+    }
     var now = 0L
     var espBaud = WledSerial.DEFAULT_BAUD
     var hostBaud = WledSerial.DEFAULT_BAUD
@@ -79,6 +124,7 @@ class FakeWledEsp(
 
     override fun write(bytes: ByteArray, timeoutMillis: Int): Int {
         if (unplugged) throw IOException("USB device gone")
+        sync()
         if (now < bootUntil || !matched()) return bytes.size
         val end = now + timeoutMillis
         if (now < stallUntil) {
@@ -92,10 +138,8 @@ class FakeWledEsp(
         val room = if (takePerMs == Int.MAX_VALUE) Long.MAX_VALUE else (end - now) * takePerMs
         val n = minOf(bytes.size.toLong(), room).toInt()
         if (takePerMs != Int.MAX_VALUE) now += (n + takePerMs - 1) / takePerMs
-        for (i in 0 until n) {
-            received += bytes[i]
-            byte(bytes[i].toInt() and 0xFF)
-        }
+        drain()
+        for (i in 0 until n) arrive(bytes[i])
         if (n < bytes.size) {
             now = end
             partialWrites++
@@ -104,10 +148,16 @@ class FakeWledEsp(
     }
 
     /** Whether WLED's Adalight parser waits for a frame header (not inside a frame or command). */
-    val idle: Boolean get() = st == St.A
+    val idle: Boolean get() = st == St.A && queue.isEmpty()
 
     override fun read(buffer: ByteArray, timeoutMillis: Int): Int {
         if (unplugged) throw IOException("USB device gone")
+        drain()
+        if (out.isEmpty() && queue.isNotEmpty()) {
+            // WLED gets to the queue when its loop is free
+            now = maxOf(now, busyUntil)
+            drain()
+        }
         if (out.isEmpty()) {
             now += timeoutMillis
             return 0
@@ -153,9 +203,12 @@ class FakeWledEsp(
             St.B -> {
                 pixels += (r shl 16) or (g shl 8) or b
                 if (--count > 0) st = St.R else {
-                    frames += LedFrame.fromColors(pixels.toIntArray())
+                    val f = LedFrame.fromColors(pixels.toIntArray())
+                    frames += f
+                    onFrame?.invoke(f)
                     live = true
                     st = St.A
+                    if (showMillis > 0) busyUntil = now + showMillis
                 }
             }
             St.JSON -> {

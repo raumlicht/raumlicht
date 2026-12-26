@@ -730,6 +730,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         return if (links.isEmpty()) null else RoomLinkMonitor(links)
     }
 
+    /** Whether a strip of the open view hangs on a USB cable (texts name the cable instead of the Wi-Fi). */
+    fun usesUsb(): Boolean = _state.value.session?.devices?.any { it.host == de.soerface.raumlicht.rooms.RoomDevice.USB_HOST } == true
+
     /** DDP send statistics of the current output (for the calibration details), null if none. */
     fun streamInfo(): String? {
         val out = output ?: return null

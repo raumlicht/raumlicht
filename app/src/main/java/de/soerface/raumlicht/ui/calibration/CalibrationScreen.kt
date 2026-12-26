@@ -99,6 +99,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(de.soerface.raumlicht.ui.common.LocalUsbStrips provides deviceViewModel.usesUsb()) {
+        CalibrationRouteContent(deviceViewModel, onDone)
+    }
+}
+
+@Composable
+private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
     val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
     val session = deviceState.session
     if (session == null) {
@@ -531,7 +538,7 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
                 when (state.abortReason) {
                     de.soerface.raumlicht.calibration.CaptureAbort.SHAKING -> stringResource(R.string.calib_abort_shaking)
                     de.soerface.raumlicht.calibration.CaptureAbort.DRIFT, de.soerface.raumlicht.calibration.CaptureAbort.ROTATION -> stringResource(R.string.calib_abort_drift)
-                    de.soerface.raumlicht.calibration.CaptureAbort.STRIP_NOT_RESPONDING -> stringResource(R.string.calib_abort_strip)
+                    de.soerface.raumlicht.calibration.CaptureAbort.STRIP_NOT_RESPONDING -> de.soerface.raumlicht.ui.common.stripText(R.string.calib_abort_strip, R.string.calib_abort_strip_usb)
                     null -> aborted
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -588,7 +595,7 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
             color = Amber,
         )
         if (state.stripLost) {
-            Text(stringResource(R.string.calib_strip_lost), style = MaterialTheme.typography.titleMedium, color = MovingRed)
+            Text(de.soerface.raumlicht.ui.common.stripText(R.string.calib_strip_lost, R.string.calib_strip_lost_usb), style = MaterialTheme.typography.titleMedium, color = MovingRed)
             Text(
                 stringResource(R.string.calib_strip_lost_help),
                 style = MaterialTheme.typography.bodyMedium,
@@ -714,7 +721,7 @@ private fun lookIssueText(issue: de.soerface.raumlicht.calibration.RefineIssue):
     de.soerface.raumlicht.calibration.RefineIssue.NOTHING_MISSED -> null
     de.soerface.raumlicht.calibration.RefineIssue.CAPTURE_FAILED -> stringResource(R.string.calib_look_capture_failed)
     de.soerface.raumlicht.calibration.RefineIssue.NOTHING_TO_LOOK_FOR -> stringResource(R.string.calib_look_nothing_to_do)
-    de.soerface.raumlicht.calibration.RefineIssue.STRIP_DID_NOT_SWITCH -> stringResource(R.string.calib_look_no_switch)
+    de.soerface.raumlicht.calibration.RefineIssue.STRIP_DID_NOT_SWITCH -> de.soerface.raumlicht.ui.common.stripText(R.string.calib_look_no_switch, R.string.calib_look_no_switch_usb)
     de.soerface.raumlicht.calibration.RefineIssue.MOVED -> stringResource(R.string.calib_look_moved)
     de.soerface.raumlicht.calibration.RefineIssue.NONE_SEEN -> stringResource(R.string.calib_look_none_seen)
     de.soerface.raumlicht.calibration.RefineIssue.FAILED -> stringResource(R.string.calib_look_failed)

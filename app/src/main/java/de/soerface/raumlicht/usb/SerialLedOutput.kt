@@ -24,6 +24,9 @@ interface FrameSink {
 
     /** Time [bytes] take on the wire now (0 if unknown). */
     fun wireMillis(bytes: Int): Long
+
+    /** The link's own statistics, for the details ("" if none). */
+    fun describe(): String = ""
 }
 
 /**
@@ -73,7 +76,8 @@ class SerialLedOutput(
         private set
 
     fun describe(): String =
-        "USB frames sent $framesSent, send errors $sendErrors" + (lastSendError?.let { " (last: $it)" } ?: "")
+        "USB frames sent $framesSent, send errors $sendErrors" + (lastSendError?.let { " (last: $it)" } ?: "") +
+            sink.describe().let { if (it.isEmpty()) "" else " [$it]" }
 
     private val job: Job = scope.launch {
         while (isActive) {

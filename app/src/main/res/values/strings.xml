@@ -591,6 +591,7 @@
     <string name="calib_abort_shaking">The phone kept shaking. Prop it up or hold it steadier, then try again.</string>
     <string name="calib_abort_drift">The phone moved away from where it started. Keep it pointed the same way (or prop it up), then try again.</string>
     <string name="calib_abort_strip">The strip stopped responding. Check that it is powered and on the same Wi-Fi, then try again.</string>
+    <string name="calib_abort_strip_usb">The strip stopped responding. Check the USB cable and that the ESP has power, then try again.</string>
     <string name="calib_all_taken">All pictures taken – you can put the phone down.</string>
     <string name="calib_working">Working out where each LED is. This takes a few seconds.</string>
     <string name="calib_refine_checking">Checking for missed LEDs…</string>
@@ -603,6 +604,7 @@
         <item quantity="other">%d re-takes</item>
     </plurals>
     <string name="calib_strip_lost">Lost connection to the strip – reconnecting…</string>
+    <string name="calib_strip_lost_usb">USB connection to the strip interrupted – reconnecting…</string>
     <string name="calib_strip_lost_help">The strip stopped showing the patterns. Keep the phone where it is; the affected pictures are taken again once it responds.</string>
     <string name="calib_moved_help">The camera moved while taking a picture. It is taken again once the phone is steady.</string>
     <string name="calib_keep_still">Keep the camera still while the strip blinks.</string>
@@ -731,6 +733,7 @@
     <string name="calib_look_nothing_to_do">too few LEDs were found to compare with. Try again with more of the strip in the picture.</string>
     <string name="calib_look_capture_failed">the capture itself failed.</string>
     <string name="calib_look_no_switch">the strip did not respond. Check that it is powered and on the same Wi-Fi.</string>
+    <string name="calib_look_no_switch_usb">the strip did not respond. Check the USB cable and that the ESP has power.</string>
     <string name="calib_look_moved">the picture could not be matched to the capture (the phone points too far elsewhere, or is turned too much), so nothing was added. Point it at the strip from about where you captured and try again.</string>
     <string name="calib_look_none_seen">none of the missed LEDs lit up in the picture (hidden, or outside the picture).</string>
     <string name="calib_look_failed">something went wrong (see Details).</string>

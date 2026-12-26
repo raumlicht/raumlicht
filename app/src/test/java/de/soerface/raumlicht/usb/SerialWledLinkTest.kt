@@ -188,7 +188,9 @@ class SerialWledLinkTest {
         val esp = FakeWledEsp(leds = 300, native = true)
         val l = link(esp)
         l.connect()
-        esp.takePerMs = 1 // 906 bytes: 906 ms, longer than one write's 500 ms
+        // busy for 450 ms, then 2 bytes a ms: the first write gets only part of a chunk
+        esp.stallUntil = esp.now + 450
+        esp.takePerMs = 2
         l.writeFrame(WledSerial.adalight(LedFrame.solid(300, 0x102030)))
         assertTrue(esp.partialWrites >= 1)
         assertEquals(listOf(LedFrame.solid(300, 0x102030)), esp.frames)
@@ -253,9 +255,9 @@ class SerialWledLinkTest {
         val esp = FakeWledEsp(leds = 139, native = true)
         val l = link(esp)
         l.connect()
+        l.writeFrame(WledSerial.adalight(LedFrame.black(139)))
         val asked = esp.versionRequests
         val json = esp.jsonRequests
-        l.writeFrame(WledSerial.adalight(LedFrame.black(139)))
         val info = l.info(maxAgeMillis = 0)
         assertTrue(info.live)
         assertEquals("USB Adalight/TPM2", info.lm)
@@ -281,5 +283,88 @@ class SerialWledLinkTest {
         l.connect(bootMillis = 1_000)
         assertEquals(SerialWledLink.Phase.READY, l.phase)
         assertEquals(1, esp.frames.size)
+    }
+
+    @Test
+    fun everyFrameIsConfirmedWithV() {
+        val esp = FakeWledEsp(leds = 139, native = true)
+        val l = link(esp)
+        l.connect()
+        val asked = esp.versionRequests
+        repeat(3) { l.writeFrame(WledSerial.adalight(LedFrame.solid(139, it))) }
+        assertEquals(asked + 3, esp.versionRequests)
+        assertEquals(3L, l.framesSent)
+        assertEquals(0L, l.unconfirmed)
+        assertTrue(l.describe(), "native USB" in l.describe())
+    }
+
+    @Test
+    fun nativeUsbSendsAFrameInChunksWledCanQueue() {
+        // WLED shows a frame, then its loop is busy for 5 ms; its queue holds 256 bytes
+        val esp = FakeWledEsp(leds = 300, native = true, rxQueue = 256, showMillis = 5)
+        val l = link(esp)
+        l.connect()
+        repeat(5) { l.writeFrame(WledSerial.adalight(LedFrame.solid(300, 0x101010 * (it + 1)))) }
+        assertEquals(0, esp.lost)
+        assertEquals((1..5).map { LedFrame.solid(300, 0x101010 * it) }, esp.frames)
+        assertEquals(0L, l.unconfirmed)
+    }
+
+    @Test
+    fun bytesLostInAFullQueueAreFoundAndWledIsBroughtBackInStep() {
+        // WLED's loop is busy (Wi-Fi) while a frame arrives: its queue overflows, bytes are
+        // lost, the parser is out of step and takes our next bytes as pixels
+        val shown = mutableListOf<LedFrame>()
+        val esp = FakeWledEsp(leds = 139, native = true, rxQueue = 256, showMillis = 5, onFrame = { shown += it })
+        val l = link(esp)
+        l.connect()
+        l.writeFrame(WledSerial.adalight(LedFrame.solid(139, 0x404040)))
+        esp.busyUntil = esp.now + 20
+        val frame = LedFrame.solid(139, 0x808080)
+        l.writeFrame(WledSerial.adalight(frame))
+        assertTrue(esp.lost > 0)
+        // the `v` after the frame went unanswered: zeros brought the parser back to a header,
+        // and the frame went again, whole
+        assertEquals(1L, l.unconfirmed)
+        assertEquals(1L, l.resyncs)
+        assertTrue(esp.idle)
+        assertEquals(frame, shown.last())
+        // in step: the next frames arrive exactly as sent
+        val next = LedFrame(139) { if (it % 2 == 0) 0xff0000 else 0x00ff00 }
+        l.writeFrame(WledSerial.adalight(next))
+        assertEquals(next, shown.last())
+        assertEquals(1L, l.unconfirmed)
+    }
+
+    @Test
+    fun withoutConfirmationLostBytesWouldShiftEveryLaterFrame() {
+        // what the confirmation guards against: the fake's parser really goes out of step
+        val esp = FakeWledEsp(leds = 139, native = true, rxQueue = 256)
+        esp.busyUntil = 10
+        esp.write(WledSerial.adalight(LedFrame.solid(139, 0x808080)), 100)
+        assertTrue(esp.lost > 0)
+        esp.now = 20
+        esp.drain()
+        assertFalse(esp.idle)
+        val next = LedFrame(139) { if (it % 2 == 0) 0xff0000 else 0x00ff00 }
+        esp.write(WledSerial.adalight(next), 100)
+        // the next frame's header and pixels completed the broken one: wrong colours
+        assertTrue(esp.frames.isNotEmpty())
+        assertTrue(esp.frames.last() != next)
+    }
+
+    @Test
+    fun liveFollowsOurFramesNotAnOldReply() {
+        val esp = FakeWledEsp(leds = 139, native = true)
+        val l = link(esp)
+        l.connect() // its reply: not live
+        l.writeFrame(WledSerial.adalight(LedFrame.black(139)))
+        assertTrue(l.info().live)
+        // frames stopped for longer than streaming, but WLED is still in realtime mode
+        esp.now += SerialWledLink.STREAMING_MILLIS + 100
+        assertTrue(l.info().live)
+        // WLED's realtime timeout passed: no longer live
+        esp.now += SerialWledLink.REALTIME_TIMEOUT_MILLIS
+        assertFalse(l.info().live)
     }
 }

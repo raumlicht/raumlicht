@@ -7,11 +7,11 @@ import java.io.IOException
  * Keeps reading a port in the background, like a tty driver does, and keeps what arrives until
  * [read] takes it.
  *
- * Needed for the ESP32-C3/S3 USB-Serial/JTAG: its Arduino driver (HWCDC) reports "connected"
- * only while the host polls the IN endpoint, and WLED ignores serial input while it is not
- * connected (`handleSerial()`: `if (!Serial) return`). Without a read pending, WLED stops
- * taking our Adalight frames until the next request is read. [capacity]: older bytes are
- * dropped when nobody reads.
+ * WLED's answers (the `v` after every frame) are taken off the ESP as they come: on the
+ * ESP32-C3/S3 USB-Serial/JTAG a full send buffer makes WLED's `Serial.print` wait, which stalls
+ * its loop. Newer Arduino cores (3.x) also count the port as open only while the host polls it,
+ * and WLED ignores serial input while it is not (`if (!(serialCanRX && Serial)) return`).
+ * [capacity]: older bytes are dropped when nobody reads.
  */
 class InputPump(
     private val readRaw: (ByteArray, Int) -> Int,

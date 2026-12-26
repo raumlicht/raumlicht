@@ -918,13 +918,22 @@ MAC), and "Use over USB" / "Use over network" switch it.
   the rest of a frame cut off that way goes out before anything else, so a `v`, a JSON command or
   the next frame never lands inside a frame. `awaitSent()` returns once the last frame is
   written: the calibration takes a pattern's "shown" time after it, not when it handed it over.
+- **Every frame confirmed**: native USB has no flow control towards WLED. The ESP32-C3/S3
+  USB-Serial/JTAG driver (Arduino core 2.0.x, which WLED 16 builds with) puts every USB packet
+  into a 256-byte queue and drops what does not fit, and WLED empties it only when its loop
+  gets to `handleSerial()`. A lost byte puts WLED's Adalight parser out of step: pixels shifted,
+  and the next frame's header read as pixels (mixed patterns, a calibration that thinks the
+  strip stopped). So frames go in chunks of 192 bytes with 3 ms pauses, and a `v` follows every
+  frame: WLED answers it only at a frame header, so the answer says the frame arrived whole and
+  was shown. No answer: the frame's length in zeros (they finish a broken frame; at a header
+  WLED ignores them), `v` again, and the frame once more. The details count frames confirmed,
+  unconfirmed and resynced.
 - **Reading all the time**: the port is read in the background (`usb/InputPump`), like a
-  terminal does. The ESP32-C3/S3 USB-Serial/JTAG (Arduino's `HWCDC`) counts as connected only
-  while the host polls it, and WLED ignores serial input while it is not
-  (`if (!(serialCanRX && Serial)) return`): without a pending read it stopped taking frames until
-  the next status request.
+  terminal does, so WLED's answers never pile up on the ESP (newer Arduino cores also count the
+  port as open only while the host polls it).
 - **Status**: while frames go through (the last one within 2 s) nothing is asked: the last
-  reply, as live. Otherwise the JSON reply (2-4 KB, the stream pauses meanwhile) at most every
+  reply, with `live` from our own frames (WLED leaves realtime mode 2.5 s after the last one; a
+  remembered reply's `live` is from when it came). Otherwise the JSON reply (2-4 KB, the stream pauses meanwhile) at most every
   10 s, `v` in between. Unplugged (Android's detach broadcast) = offline at once (the room goes
   on, the stream backs off); plugged in again it is found again and the stream resumes. A failed
   transfer alone is not a loss; three in a row, or three unanswered requests (WLED restarted):

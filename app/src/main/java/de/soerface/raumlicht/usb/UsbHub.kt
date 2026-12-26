@@ -183,6 +183,8 @@ class UsbHub(
         }
 
         override fun wireMillis(bytes: Int): Long = link(mac)?.wireMillis(bytes) ?: 0
+
+        override fun describe(): String = link(mac)?.describe().orEmpty()
     }
 
     private fun lost(link: SerialWledLink) {

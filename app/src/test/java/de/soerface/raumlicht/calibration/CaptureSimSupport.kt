@@ -8,6 +8,10 @@ import de.soerface.raumlicht.calibration.sim.LedHistory
 import de.soerface.raumlicht.calibration.sim.SimulatedMotion
 import de.soerface.raumlicht.calibration.sim.VirtualCameraConfig
 import de.soerface.raumlicht.calibration.sim.VirtualFrameSource
+import de.soerface.raumlicht.usb.FakeWledEsp
+import de.soerface.raumlicht.usb.FrameSink
+import de.soerface.raumlicht.usb.SerialLedOutput
+import de.soerface.raumlicht.usb.SerialWledLink
 import de.soerface.raumlicht.wled.WledLinkMonitor
 import de.soerface.raumlicht.wled.sim.LayoutShape
 import de.soerface.raumlicht.wled.sim.SimulatedWledDevice
@@ -42,6 +46,17 @@ object CaptureSimSupport {
         val virtual: de.soerface.raumlicht.calibration.sim.VirtualCamera? = null,
         /** Changes the decoded result before the refine step (e.g. a position the capture got wrong). */
         val beforeRefine: ((CalibrationResult) -> CalibrationResult)? = null,
+        /** The strip on a USB cable (native USB, as an ESP32-C3) instead of the network; null: network. */
+        val usb: UsbSim? = null,
+    )
+
+    /** WLED on native USB: its 256-byte receive queue, busy now and then; [confirm]: the link's frame confirmation. */
+    class UsbSim(
+        val rxQueue: Int = 256,
+        val showMillis: Long = 5,
+        val busyEvery: Long = 100,
+        val busyFor: Long = 30,
+        val confirm: Boolean = true,
     )
 
     class Run(
@@ -57,6 +72,11 @@ object CaptureSimSupport {
         /** The decoded result before the refine step. */
         val before: CalibrationResult? = null,
         val beforeAccuracy: Accuracy? = null,
+        /** The simulated WLED on USB and its link ([Sim.usb]), else null. */
+        val esp: FakeWledEsp? = null,
+        val usbLink: SerialWledLink? = null,
+        /** Every frame written to the USB link. */
+        val usbSent: Set<de.soerface.raumlicht.wled.LedFrame> = emptySet(),
     ) {
         val completed get() = outcome as? CaptureOutcome.Completed
         /** Frames shown and taken, re-takes included (the refine step's too). */
@@ -86,8 +106,29 @@ object CaptureSimSupport {
             backgroundScope.launch { m.feed(monitor, clock) }
         }
         val source = VirtualFrameSource(cam, history, clock, fps = 30, latencyMillis = sim.cameraLagMillis, motion = motion, exposureMillis = sim.exposureMillis)
-        val link = if (sim.withLink) WledLinkMonitor({ device.info() }, clock).also { l -> backgroundScope.launch { l.run() } } else null
-        val direct = device.openOutput(cam.layout.size)
+        val usb = sim.usb?.let { u ->
+            val esp = FakeWledEsp(
+                leds = cam.layout.size, native = true, rxQueue = u.rxQueue, showMillis = u.showMillis,
+                onFrame = { device.receiveFrame(it) },
+            ).apply {
+                busyEvery = u.busyEvery
+                busyFor = u.busyFor
+                timeSource = { currentTime }
+            }
+            esp to SerialWledLink(esp, clock = { esp.now }, sleep = { esp.now += it }, confirmFrames = u.confirm).apply { connect() }
+        }
+        val usbLink = usb?.second
+        val usbSent = HashSet<de.soerface.raumlicht.wled.LedFrame>()
+        val link = if (!sim.withLink) null
+        else WledLinkMonitor({ usbLink?.info() ?: device.info() }, clock).also { l -> backgroundScope.launch { l.run() } }
+        val direct = if (usbLink == null) device.openOutput(cam.layout.size)
+        else SerialLedOutput(cam.layout.size, object : FrameSink {
+            override fun write(frame: ByteArray) {
+                usbSent += de.soerface.raumlicht.wled.LedFrame.fromRgbBytes(frame.copyOfRange(6, frame.size))
+                usbLink.writeFrame(frame)
+            }
+            override fun wireMillis(bytes: Int): Long = usbLink.wireMillis(bytes)
+        }, backgroundScope)
         val output = sim.ledLag?.let { LaggyLedOutput(direct, backgroundScope, clock, it.first, it.last, sim.seed) } ?: direct
         val runner = CalibrationRunner(output, source, sim.config, clock, if (sim.gyro) monitor else null, link = link)
         val progress = ArrayList<CaptureProgress>()
@@ -125,7 +166,7 @@ object CaptureSimSupport {
             val beforeAcc = if (refine == null) acc else decoded?.takeIf { it.success }?.let { r ->
                 accuracy(r, cam, if (sim.trace == null) 0f to 0f else medianOffset(r, cam.positions), onlyIndices)
             }
-            run = Run(outcome, result, acc, runner, end - start, progress, refine, decoded, beforeAcc)
+            run = Run(outcome, result, acc, runner, end - start, progress, refine, decoded, beforeAcc, usb?.first, usbLink, usbSent)
           } catch (e: Throwable) {
             error = e
           }
