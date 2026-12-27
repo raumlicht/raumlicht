@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import de.soerface.raumlicht.ui.common.keepInViewWithKeyboard
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -125,7 +128,10 @@ fun FinderRoute(
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            // the keyboard (IME) shrinks the scroll area, so a focused field can be scrolled into view;
+            // consumeWindowInsets: the navigation bar in [padding] is not counted again under the IME
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+                .verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -191,7 +197,7 @@ fun FinderRoute(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { add(host, null) }),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).keepInViewWithKeyboard(),
                 )
                 Button(onClick = { add(host, null) }, enabled = host.isNotBlank() && !busy) {
                     if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.action_add))
@@ -403,7 +409,7 @@ private fun SearchFurther(
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).keepInViewWithKeyboard(),
         )
         Button(onClick = submit, enabled = range.isNotBlank()) { Text(stringResource(R.string.finder_range_search)) }
     }

@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import de.soerface.raumlicht.ui.common.keepInViewWithKeyboard
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -118,7 +121,10 @@ fun RoomRoute(
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            // the keyboard (IME) shrinks the scroll area, so a focused field can be scrolled into view;
+            // consumeWindowInsets: the navigation bar in [padding] is not counted again under the IME
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+                .verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (room.devices.isEmpty()) {
@@ -216,7 +222,7 @@ fun RoomRoute(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { gate { roomsViewModel.addDevice(room.id, host) { host = "" } } }),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).keepInViewWithKeyboard(),
                     )
                     Button(onClick = { gate { roomsViewModel.addDevice(room.id, host) { host = "" } } }, enabled = host.isNotBlank() && !busy) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.action_add))
