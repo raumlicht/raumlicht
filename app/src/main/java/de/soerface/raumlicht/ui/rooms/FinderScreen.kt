@@ -3,7 +3,12 @@ package de.soerface.raumlicht.ui.rooms
 import de.soerface.raumlicht.ui.common.BannerKind
 import de.soerface.raumlicht.ui.common.StatusBanner
 import de.soerface.raumlicht.ui.common.friendlyError
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.core.net.toUri
+import android.widget.Toast
 import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Icon
 import de.soerface.raumlicht.ui.theme.RlIcons
 import de.soerface.raumlicht.R
@@ -258,6 +263,16 @@ private fun FoundRow(
             },
             enabled = !blinking && blinkingHost == null,
         ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, status.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
+        de.soerface.raumlicht.wled.WledWebUi.url(f.host)?.let { url ->
+            val context = LocalContext.current
+            IconButton(onClick = {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, R.string.finder_no_browser, Toast.LENGTH_SHORT).show()
+                }
+            }) { Icon(RlIcons.OpenInNew, contentDescription = stringResource(R.string.finder_open_web_ui, status.label)) }
+        }
         if (saved == null) {
             TextButton(onClick = { add(f.host, f.info) }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
         } else if (saved.second.usb) {
