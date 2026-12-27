@@ -208,8 +208,7 @@ class MdnsBrowser(context: Context, private val network: Network? = null) {
                     val addr = if (Build.VERSION.SDK_INT >= 34) {
                         serviceInfo.hostAddresses.firstOrNull { it is Inet4Address } ?: serviceInfo.hostAddresses.firstOrNull()
                     } else serviceInfo.host
-                    val port = serviceInfo.port
-                    val host = addr?.hostAddress?.let { if (port != 80 && port > 0) "$it:$port" else it }
+                    val host = addr?.hostAddress?.let { de.soerface.raumlicht.wled.WledClient.hostWithPort(it, serviceInfo.port) }
                     if (cont.isActive) cont.resume(host)
                 }
             })

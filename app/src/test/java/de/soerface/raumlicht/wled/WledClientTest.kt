@@ -50,6 +50,19 @@ class WledClientTest {
         assertEquals("http://10.0.0.2/", WledClient.parseHost("http://10.0.0.2/json/info").toString())
     }
 
+    @Test
+    fun ipv6HostWithPort() {
+        assertEquals("[fd00::5]:8080", WledClient.hostWithPort("fd00::5", 8080))
+        assertEquals("fd00::5", WledClient.hostWithPort("fd00::5", 80))
+        assertEquals("192.168.1.50:8080", WledClient.hostWithPort("192.168.1.50", 8080))
+        assertEquals("wled.local", WledClient.hostWithPort("wled.local", 0))
+        val url = WledClient.parseHost(WledClient.hostWithPort("fd00::5", 8080))
+        assertEquals("http://[fd00::5]:8080/", url.toString())
+        assertEquals("fd00::5", url.host)
+        assertEquals(8080, url.port)
+        assertEquals("http://[fd00::5]:8080/", WledWebUi.url(WledClient.hostWithPort("fd00::5", 8080)))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsEmptyHost() {
         WledClient.parseHost("  ")

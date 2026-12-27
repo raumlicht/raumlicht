@@ -4,9 +4,9 @@ package de.soerface.raumlicht.wled
 object WledWebUi {
     /**
      * `http://<host>/` for a host as the app keeps it: `192.168.1.50`, `wled.local`, with a port
-     * (`wled.local:8080`, `[fd00::5]:8080`), a bare IPv6 address (`fd00::5`, put in brackets; a
-     * zone `%wlan0` becomes `%25wlan0`) or a URL (`http://10.0.0.2/json`: its scheme and host,
-     * without the path). Null if there is no host.
+     * (`wled.local:8080`, `[fd00::5]:8080`), a bare IPv6 address (`fd00::5`, put in brackets) or
+     * a URL (`http://10.0.0.2/json`: its scheme and host, without the path). Null if there is no
+     * host, or for an IPv6 address with a zone (`fe80::1%wlan0`): browsers do not open those.
      */
     fun url(host: String): String? {
         var t = host.trim()
@@ -18,7 +18,8 @@ object WledWebUi {
         t = t.substringBefore('/').substringBefore('?').substringBefore('#')
         if (t.isEmpty()) return null
         // two or more colons without brackets: a bare IPv6 address (with a port it needs brackets already)
-        if (!t.startsWith("[") && t.count { it == ':' } >= 2) t = "[${t.replace("%25", "%").replace("%", "%25")}]"
+        if ('%' in t) return null
+        if (!t.startsWith("[") && t.count { it == ':' } >= 2) t = "[$t]"
         return "$scheme://$t/"
     }
 }

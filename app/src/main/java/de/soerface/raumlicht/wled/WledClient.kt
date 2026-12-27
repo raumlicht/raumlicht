@@ -95,7 +95,17 @@ class WledClient(
             throw WledException("Unexpected response from WLED: ${e.message}", e)
         }
 
-        /** Accepts `192.168.1.50`, `wled.local:8080`, `http://10.0.0.2/` and similar. */
+        /**
+         * [address] (IPv4, IPv6 or a name) with [port] if it is not 80: `10.0.0.2:8080`, and an
+         * IPv6 address in brackets, `[fd00::5]:8080` (without them the port would read as part of it).
+         */
+        fun hostWithPort(address: String, port: Int): String = when {
+            port == 80 || port <= 0 -> address
+            ':' in address && !address.startsWith("[") -> "[$address]:$port"
+            else -> "$address:$port"
+        }
+
+        /** Accepts `192.168.1.50`, `wled.local:8080`, `[fd00::5]:8080`, `http://10.0.0.2/` and similar. */
         fun parseHost(host: String): HttpUrl {
             val trimmed = host.trim().trimEnd('/')
             require(trimmed.isNotEmpty()) { "Host must not be empty" }
