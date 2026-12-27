@@ -341,6 +341,7 @@
     <string name="finder_which_help">Nicht sicher, welcher Streifen wo ist? Tippe auf Blinken und schau auf die Streifen, oder lass die Kamera sie unterscheiden.</string>
     <string name="finder_enter_address">Oder eine Adresse eingeben</string>
     <string name="finder_no_wifi">Nicht mit einem WLAN, Ethernet oder Hotspot verbunden: Suche nur per mDNS.</string>
+    <string name="finder_no_ipv4">Verbunden, aber dieses Netz gibt dem Handy keine IPv4-Adresse (nur IPv6?). WLED braucht IPv4 und ist über dieses Netz weder zu finden noch zu steuern. Schließ den ESP per USB an oder bring Handy und WLED in ein Netz mit IPv4: den Hotspot des Handys, ein anderes WLAN oder den Access Point des WLED (WLED-AP).</string>
     <string name="finder_net">%1$s %2$s</string>
     <string name="finder_net_count">%1$d/%2$d</string>
     <string name="finder_net_count_partial">%1$d/%2$d (von %3$d)</string>

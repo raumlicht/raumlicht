@@ -34,6 +34,41 @@ class ScanPlanTest {
         assertEquals(1022L, Cidr.of("10.0.5.200", 22)!!.hostCount)
     }
 
+    private fun withoutIpv4(seen: List<SeenNetwork>, interfaces: List<SeenInterface>) =
+        ScanPlan.localWithoutIpv4(seen, interfaces, ScanPlan.targets(seen, interfaces))
+
+    private val v6Wifi = SeenNetwork(NetKind.WIFI, cellular = false, interfaces = listOf("wlan0"), addresses = emptyList(), handle = 100, hasIpv6 = true)
+
+    @Test
+    fun anIpv6OnlyWifiOrEthernetIsNotReportedAsOffline() {
+        val ifaces = listOf(SeenInterface("wlan0", emptyList()), SeenInterface("v4-wlan0", listOf("192.0.0.4" to 32)))
+        assertTrue(ScanPlan.targets(listOf(v6Wifi), ifaces).isEmpty())
+        assertTrue(withoutIpv4(listOf(v6Wifi), ifaces))
+        assertTrue(withoutIpv4(listOf(v6Wifi), emptyList())) // the interfaces could not be listed
+        val eth = v6Wifi.copy(kind = NetKind.ETHERNET, interfaces = listOf("eth0"))
+        assertTrue(withoutIpv4(listOf(eth), listOf(SeenInterface("eth0", emptyList()))))
+    }
+
+    @Test
+    fun withoutAWorkingLocalNetworkItIsStillNotConnected() {
+        val up = listOf(SeenInterface("wlan0", emptyList()))
+        assertFalse(withoutIpv4(emptyList(), emptyList()))
+        // still connecting or DHCP failed: no IPv6 either
+        assertFalse(withoutIpv4(listOf(v6Wifi.copy(hasIpv6 = false)), up))
+        // a lingering agent whose interface is down
+        assertFalse(withoutIpv4(listOf(v6Wifi), listOf(SeenInterface("rmnet_data0", emptyList()))))
+        // mobile data only, a VPN over it, a VPN alone
+        val mobile = cellular.copy(hasIpv6 = true)
+        val vpn = SeenNetwork(NetKind.VPN, false, listOf("tun0"), listOf("10.8.0.6" to 32), handle = 200, hasIpv6 = true)
+        assertFalse(withoutIpv4(listOf(mobile), emptyList()))
+        assertFalse(withoutIpv4(listOf(mobile, vpn), emptyList()))
+        assertFalse(withoutIpv4(listOf(vpn), emptyList()))
+        // the own hotspot (Android 15+)
+        assertFalse(withoutIpv4(listOf(v6Wifi.copy(localOnly = true)), up))
+        // a network that can be swept
+        assertFalse(withoutIpv4(listOf(wifi("192.168.1.57", 24).copy(hasIpv6 = true)), emptyList()))
+    }
+
     @Test
     fun aPlainHomeWifiIsSweptAsBefore() {
         val t = ScanPlan.targets(listOf(wifi("192.168.1.57", 24)), emptyList()).single()

@@ -342,6 +342,7 @@
     <string name="finder_which_help">Not sure which is which? Tap Blink and watch the strips, or let the camera tell them apart.</string>
     <string name="finder_enter_address">Or enter an address</string>
     <string name="finder_no_wifi">Not connected to a Wi-Fi, Ethernet or hotspot: searching by mDNS only.</string>
+    <string name="finder_no_ipv4">Connected, but this network gives the phone no IPv4 address (IPv6 only?). WLED needs IPv4, so it cannot be found or controlled over this network. Plug the ESP in by USB, or put the phone and the WLED on a network with IPv4: the phone\'s hotspot, another Wi-Fi or the WLED\'s own access point (WLED-AP).</string>
     <string name="finder_net">%1$s %2$s</string>
     <string name="finder_net_count">%1$d/%2$d</string>
     <string name="finder_net_count_partial">%1$d/%2$d (of %3$d)</string>

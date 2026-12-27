@@ -21,6 +21,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.Socket
@@ -92,6 +93,8 @@ object LocalNetworkInfo {
                     handle = n.networkHandle,
                     localOnly = localOnly,
                     hasDefaultRoute = lp.routes.any { it.isDefaultRoute },
+                    hasIpv6 = lp.linkAddresses.any { a -> a.address.let { it is Inet6Address && !it.isLinkLocalAddress } },
+                    hasNat64 = Build.VERSION.SDK_INT >= 30 && lp.nat64Prefix != null,
                 )
             }
         }.orEmpty()

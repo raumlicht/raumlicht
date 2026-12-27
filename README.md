@@ -129,7 +129,11 @@ is, and shows the room it is already in. Sources, all at once:
   with its address and the hint to enter a range under "Search further", prefilled with its /24
   (`ScanPlan.vpnHints`). **Mobile data is never swept**: cellular networks and interfaces
   (`rmnet*`, `ccmni*`, clat's `v4-*` …) are left out, and a VPN only counts while a Wi-Fi or
-  Ethernet network is connected. Each network is swept with its real prefix, nearest addresses
+  Ethernet network is connected. A Wi-Fi or Ethernet without IPv4 (IPv6-only, or IPv6-mostly
+  per RFC 8925, where Android drops IPv4 and only has CLAT's 192.0.0.4 on `v4-*`) has nothing
+  to sweep, and WLED (IPv4 only) cannot be reached through NAT64. The finder then says so, with
+  USB, the phone's hotspot or another network as the way out, instead of "not connected"
+  (`ScanPlan.localWithoutIpv4`). Each network is swept with its real prefix, nearest addresses
   first; automatically at most 1022 addresses per network (a /22; larger networks around the
   own address). Each network's sweep is bound to it (`Network.socketFactory`; the default
   routing if Android does not allow it, e.g. a VPN without bypass). The networks share 48

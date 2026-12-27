@@ -67,6 +67,10 @@ data class SeenNetwork(
     val localOnly: Boolean = false,
     /** Has a default route (a Wi-Fi the phone is a client of has one; its own hotspot not). */
     val hasDefaultRoute: Boolean = true,
+    /** Has an IPv6 address that is not link-local: an IPv6-only network that works. */
+    val hasIpv6: Boolean = false,
+    /** Android found NAT64 on it (API 30+). Only logged. */
+    val hasNat64: Boolean = false,
 )
 
 /**
@@ -235,6 +239,32 @@ object ScanPlan {
     /** A Wi-Fi or Ethernet the phone is a client of is connected (not just its own hotspot). */
     private fun hasLocal(networks: List<SeenNetwork>): Boolean =
         networks.any { !it.cellular && kindOf(it, networks).let { k -> k == NetKind.WIFI || k == NetKind.ETHERNET } }
+
+    /**
+     * A Wi-Fi or Ethernet network works over IPv6 but there is nothing to sweep ([targets] is
+     * empty): IPv6-only or "IPv6-mostly", where Android turns IPv4 off. A network without IPv4
+     * alone is not enough: one that is still connecting, whose DHCP failed or that lingers
+     * after a disconnect has none either. It needs an IPv6 address beyond link-local and, if
+     * the interfaces could be listed, its interface up.
+     */
+    fun localWithoutIpv4(seen: List<SeenNetwork>, interfaces: List<SeenInterface>, targets: List<ScanTarget>): Boolean {
+        if (targets.isNotEmpty()) return false
+        val up = interfaces.map { it.name }.toSet()
+        val networks = live(seen, interfaces)
+        return networks.any { n ->
+            !n.cellular && n.hasIpv6 && (interfaces.isEmpty() || n.interfaces.any { it in up }) &&
+                kindOf(n, networks).let { it == NetKind.WIFI || it == NetKind.ETHERNET }
+        }
+    }
+
+    /** What the phone saw, without addresses: logged when there is nothing to sweep. */
+    fun describe(seen: List<SeenNetwork>, interfaces: List<SeenInterface>): String {
+        val networks = seen.joinToString { n ->
+            "${if (n.cellular) "cellular" else n.kind.toString()} ${n.interfaces} ipv4=${n.addresses.size} " +
+                "ipv6=${n.hasIpv6} nat64=${n.hasNat64} localOnly=${n.localOnly}"
+        }
+        return "networks: ${networks.ifEmpty { "none" }}; up: ${interfaces.map { it.name }}"
+    }
 
     /**
      * Connected VPNs that [targets] does not sweep (so they are not left out silently): from

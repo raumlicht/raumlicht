@@ -449,11 +449,15 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             scanning = true,
             networks = sweeps.map { it.progress },
             vpnHints = ScanPlan.vpnHints(snapshot.networks, snapshot.interfaces, targets),
-            error = if (targets.isEmpty()) app.getString(R.string.finder_no_wifi) else null,
+            error = when {
+                targets.isNotEmpty() -> null
+                ScanPlan.localWithoutIpv4(snapshot.networks, snapshot.interfaces, targets) -> app.getString(R.string.finder_no_ipv4)
+                else -> app.getString(R.string.finder_no_wifi)
+            },
         )
         de.soerface.raumlicht.diag.AppLog.i(
             "finder",
-            "search: " + targets.joinToString { "${it.kind} ${it.cidr}${if (it.partial) " (part)" else ""}" }.ifEmpty { "no network" } +
+            "search: " + targets.joinToString { "${it.kind} ${it.cidr}${if (it.partial) " (part)" else ""}" }.ifEmpty { "nothing to sweep (${ScanPlan.describe(snapshot.networks, snapshot.interfaces)})" } +
                 ScanPlan.vpnHints(snapshot.networks, snapshot.interfaces, targets).let { if (it.isEmpty()) "" else "; hints: $it" },
         )
         run(sweeps, mdnsOn = targets.mapNotNull { it.handle }.toSet())
