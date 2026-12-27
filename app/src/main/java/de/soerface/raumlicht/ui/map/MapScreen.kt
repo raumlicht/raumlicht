@@ -260,6 +260,7 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
         onBack = onBack,
         onBlink = viewModel::blink,
         onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
+        onRetryAp = viewModel::retryAp,
         linkLost = linkLost,
         canCalibrate = viewModel.canCalibrate,
         geometry3D = geometry3D,

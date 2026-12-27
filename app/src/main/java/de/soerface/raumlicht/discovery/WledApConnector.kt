@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import android.net.MacAddress
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -18,6 +19,7 @@ import androidx.annotation.RequiresApi
 import de.soerface.raumlicht.diag.AppLog
 import de.soerface.raumlicht.rooms.ApLink
 import de.soerface.raumlicht.wled.NetworkRoute
+import de.soerface.raumlicht.wled.RouteGeneration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,28 +71,40 @@ class WledApConnector private constructor(context: Context) {
 
     private val holders = HashSet<String>()
     @Volatile private var callback: ConnectivityManager.NetworkCallback? = null
-    private var requested: Pair<WledAp.SsidMatch, String?>? = null
+    private var requested: WledAp.Request? = null
     @Volatile private var network: Network? = null
     @Volatile private var ssid: String? = null
+
+    /** The BSSID of [network] if Android tells it (not redacted). */
+    @Volatile private var bssid: String? = null
     private val linger = Runnable { synchronized(this) { if (holders.isEmpty()) stop("no longer used") } }
 
+    /** [holder] wants the AP [match] (with [password]; null: an open AP); see the other [connect]. */
+    fun connect(holder: String, match: WledAp.SsidMatch, password: String?, again: Boolean = false) =
+        connect(holder, WledAp.Request(match, password), again)
+
     /**
-     * [holder] wants the AP [match] (with [password]; null: an open AP). Asks Android for it
-     * unless the same request is already running (then only the holder is added), or [again]:
-     * the one connected is the wrong one (another WLED answers there), so Android is asked anew
-     * (it shows its dialog again for a name prefix).
+     * [holder] wants the AP of [request] (with its BSSID if it has one: that AP, not any one with
+     * the name; if Android finds none, once more by name only, [WledAp.fallback]). Asks Android
+     * for it unless the same request is already running (then only the holder is added), or
+     * [again]: the one connected is the wrong one (another WLED answers there), so Android is
+     * asked anew (it shows its dialog again for a name prefix).
      */
     @Synchronized
-    fun connect(holder: String, match: WledAp.SsidMatch, password: String?, again: Boolean = false) {
+    fun connect(holder: String, request: WledAp.Request, again: Boolean = false) {
         holders += holder
         handler.removeCallbacks(linger)
         if (!supported) return
         val st = _state.value
         val running = st is State.Connecting || st is State.Connected || st is State.Lost
-        if (running && requested == match to password && !again) return
+        if (running && sameRequest(requested, request) && !again) return
         stop("new request")
-        request(match, password)
+        request(request)
     }
+
+    /** A request by name that fell back from [wanted]'s BSSID counts as the same one (it is not asked again). */
+    private fun sameRequest(current: WledAp.Request?, wanted: WledAp.Request): Boolean =
+        current == wanted || (current != null && current.bssid == null && current == WledAp.fallback(wanted))
 
     /** [holder] uses the AP that is there now (the request running, or one joined in the settings) without asking again. */
     @Synchronized
@@ -122,8 +136,10 @@ class WledApConnector private constructor(context: Context) {
         withTimeoutOrNull(timeoutMillis) { state.first { it is State.Connected || it is State.Unavailable || it is State.Idle } } is State.Connected
 
     @RequiresApi(29)
-    private fun request(match: WledAp.SsidMatch, password: String?) {
+    private fun request(r: WledAp.Request) {
         val c = cm ?: return
+        val match = r.match
+        val password = r.password
         val req = try {
             val spec = WifiNetworkSpecifier.Builder().apply {
                 when (match) {
@@ -131,6 +147,7 @@ class WledApConnector private constructor(context: Context) {
                     is WledAp.SsidMatch.Prefix -> setSsidPattern(PatternMatcher(match.text, PatternMatcher.PATTERN_PREFIX))
                 }
                 if (password != null) setWpa2Passphrase(password)
+                if (r.bssid != null) setBssid(MacAddress.fromString(r.bssid))
             }.build()
             NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -140,6 +157,8 @@ class WledApConnector private constructor(context: Context) {
         } catch (e: IllegalArgumentException) {
             // a saved password Android does not take (WPA2: 8-63 ASCII characters)
             AppLog.w("wled-ap", "cannot ask for ${match.text}: ${e.message}")
+            val next = WledAp.fallback(r)
+            if (next != null) return request(next)
             _state.value = State.Unavailable(match)
             return
         }
@@ -149,6 +168,9 @@ class WledApConnector private constructor(context: Context) {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this) return
+                // another network (Android may have joined another WLED's AP with the same name):
+                // its AP is not known until its capabilities come
+                if (network != n) bssid = null
                 network = n
                 ssid = exact ?: ssid
                 AppLog.i("wled-ap", "connected to ${ssid ?: match.text}")
@@ -156,36 +178,55 @@ class WledApConnector private constructor(context: Context) {
             }
 
             override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities): Unit = synchronized(this@WledApConnector) {
-                if (callback !== this) return
-                val s = WledAp.normalizeSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: return
+                if (callback !== this || network != n) return
+                val info = caps.transportInfo as? WifiInfo
+                // a roam to another AP of the same name keeps the network: ApRoute's generation
+                // has the BSSID, so the devices are verified again (if Android tells it)
+                val b = WledAp.normalizeBssid(info?.bssid)
+                if (b != null && b != bssid) {
+                    if (bssid != null) AppLog.w("wled-ap", "now on another access point of ${ssid ?: match.text}")
+                    bssid = b
+                }
+                val s = WledAp.normalizeSsid(info?.ssid) ?: return
                 if (s == ssid) return
                 ssid = s
-                if (network == n) _state.value = State.Connected(n.networkHandle, s, match)
+                _state.value = State.Connected(n.networkHandle, s, match)
             }
 
             override fun onLost(n: Network): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this) return
-                if (network == n) network = null
+                // an older network lost after the new one came: the request is still connected
+                if (network != n) return
+                network = null
+                bssid = null
                 AppLog.w("wled-ap", "lost ${ssid ?: match.text}")
                 _state.value = State.Lost(ssid, match)
             }
 
             override fun onUnavailable(): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this) return
-                AppLog.w("wled-ap", "unavailable: ${match.text} (not found or cancelled)")
                 // Android ended the request itself (nothing to unregister)
                 callback = null
                 requested = null
                 network = null
+                bssid = null
+                val next = WledAp.fallback(r)
+                if (next != null) {
+                    AppLog.w("wled-ap", "unavailable: ${match.text} at ${r.bssid}: asking by name only")
+                    request(next)
+                    return
+                }
+                AppLog.w("wled-ap", "unavailable: ${match.text} (not found or cancelled)")
                 _state.value = State.Unavailable(match)
             }
         }
         try {
             callback = cb
-            requested = match to password
+            requested = r
             ssid = exact
+            bssid = null
             _state.value = State.Connecting(match)
-            AppLog.i("wled-ap", "asking Android for ${if (exact != null) "\"$exact\"" else "an AP starting with \"${match.text}\""}${if (password == null) " (open)" else ""}")
+            AppLog.i("wled-ap", "asking Android for ${if (exact != null) "\"$exact\"" else "an AP starting with \"${match.text}\""}${r.bssid?.let { " at $it" } ?: ""}${if (password == null) " (open)" else ""}")
             c.requestNetwork(req, cb)
         } catch (e: Exception) {
             // e.g. SecurityException, or too many requests
@@ -205,6 +246,7 @@ class WledApConnector private constructor(context: Context) {
         requested = null
         network = null
         ssid = null
+        bssid = null
         runCatching { cm?.unregisterNetworkCallback(cb) }
         AppLog.i("wled-ap", "released ($why)")
         _state.value = State.Idle
@@ -212,6 +254,20 @@ class WledApConnector private constructor(context: Context) {
 
     /** The name of the AP the app's request is connected to, if known. */
     val connectedSsid: String? get() = ssid.takeIf { network != null }
+
+    /**
+     * The BSSID of the access point [n] is on, if Android tells it (without the location
+     * permission it is redacted on most versions: null).
+     */
+    fun bssidOf(n: Network): String? {
+        if (n == network) return bssid
+        if (Build.VERSION.SDK_INT < 29) return null
+        val caps = runCatching { cm?.getNetworkCapabilities(n) }.getOrNull() ?: return null
+        return WledAp.normalizeBssid((caps.transportInfo as? WifiInfo)?.bssid)
+    }
+
+    /** The BSSID of the AP the device on [link] is reached through now, if known. */
+    fun currentBssid(link: ApLink?): String? = network(link)?.let { bssidOf(it) }
 
     /**
      * The network to reach a device on the AP [link] through: the app's own request if it is
@@ -274,15 +330,23 @@ class WledApConnector private constructor(context: Context) {
  */
 class ApRoute(private val connector: WledApConnector?, private val link: ApLink?) : NetworkRoute {
     private var cached: Network? = null
+    private var cachedGeneration: RouteGeneration? = null
     private var cachedAt = Long.MIN_VALUE / 2
 
     @Synchronized
-    private fun current(): Network? {
+    private fun lookUp() {
         val now = System.nanoTime() / 1_000_000
         if (now - cachedAt > LOOKUP_MILLIS) {
-            cached = connector?.network(link)
+            val n = connector?.network(link)
+            cached = n
+            cachedGeneration = n?.let { RouteGeneration(it.networkHandle, connector?.bssidOf(it)) }
             cachedAt = now
         }
+    }
+
+    @Synchronized
+    private fun current(): Network? {
+        lookUp()
         return cached
     }
 
@@ -295,7 +359,12 @@ class ApRoute(private val connector: WledApConnector?, private val link: ApLink?
         n.bindSocket(socket)
     }
 
-    override fun generation(): Any? = current()?.networkHandle
+    /** The network and, if known, its AP ([RouteGeneration]): a new one of either must be verified again. */
+    @Synchronized
+    override fun generation(): Any? {
+        lookUp()
+        return cachedGeneration
+    }
 
     private companion object {
         const val LOOKUP_MILLIS = 1_000L

@@ -25,6 +25,14 @@ interface NetworkRoute {
 }
 
 /**
+ * A [NetworkRoute.generation] of a Wi-Fi: Android's network ([handle]) and, if known, the access
+ * point it is on ([bssid]). Several WLEDs can open an AP with the same name and password; Android
+ * may switch between them as a new network or (roaming) within the same one: either way the
+ * generation changes, so a device must be verified again ([DeviceIdentity]).
+ */
+data class RouteGeneration(val handle: Long, val bssid: String?)
+
+/**
  * A [SocketFactory] for OkHttp that makes each socket on the [route]'s network as it is then:
  * a client built once keeps working when the network is lost and comes back.
  */

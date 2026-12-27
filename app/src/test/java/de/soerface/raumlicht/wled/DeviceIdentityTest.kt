@@ -139,4 +139,53 @@ class DeviceIdentityTest {
             sender.close()
         }
     }
+
+    private class WifiRoute : NetworkRoute {
+        var generation: RouteGeneration? = RouteGeneration(1, null)
+        override fun socketFactory(): SocketFactory = SocketFactory.getDefault()
+        override fun bind(socket: DatagramSocket) {
+            generation ?: throw IOException("not connected to the WLED access point")
+        }
+        override fun generation(): Any? = generation
+    }
+
+    @Test
+    fun everyNewNetworkOrApIsVerifiedAgain() {
+        val route = WifiRoute()
+        val id = DeviceIdentity("a8032a000001", route = route)
+        id.verify(info("a8032a000001"))
+        assertTrue(id.verified)
+        assertNull(id.verifiedBssid) // Android did not tell the AP
+        // Android tells the AP of the same network: verified again before frames go out
+        route.generation = RouteGeneration(1, "aa:bb:cc:dd:ee:01")
+        assertFalse(id.verified)
+        id.verify(info("a8032a000001"))
+        assertEquals("aa:bb:cc:dd:ee:01", id.verifiedBssid)
+        // roamed to another AP with the same name (same network): not verified there
+        route.generation = RouteGeneration(1, "aa:bb:cc:dd:ee:02")
+        assertFalse(id.verified)
+        assertNull(id.verifiedBssid)
+        try {
+            id.check()
+            fail("sent unverified")
+        } catch (e: IOException) {
+        }
+        // another WLED answers there
+        try {
+            id.verify(info("a8032a000002"))
+            fail("another device taken")
+        } catch (e: OtherDeviceException) {
+        }
+        assertFalse(id.verified)
+        // lost, then a new network (onLost -> onAvailable): the right one answers there
+        route.generation = null
+        assertFalse(id.verified)
+        route.generation = RouteGeneration(2, "aa:bb:cc:dd:ee:01")
+        assertFalse(id.verified)
+        id.verify(info("a8032a000001"))
+        assertTrue(id.verified)
+        // back on the first network's handle: a new verification again
+        route.generation = RouteGeneration(1, "aa:bb:cc:dd:ee:01")
+        assertFalse(id.verified)
+    }
 }

@@ -125,10 +125,106 @@ object WledAp {
      */
     fun linkFor(config: ApConfig?, ssid: String?, password: String?, open: Boolean?, old: ApLink? = null): ApLink {
         val isOpen = config?.open ?: open ?: old?.open ?: false
+        val name = config?.ssid ?: ssid ?: old?.ssid
         return ApLink(
-            ssid = config?.ssid ?: ssid ?: old?.ssid,
+            ssid = name,
             password = if (isOpen) null else password ?: old?.password,
             open = isOpen,
+            // the AP where the device was confirmed, as long as its name stays the same
+            bssid = old?.bssid?.takeIf { name == old.ssid },
         )
+    }
+
+    /** Android's placeholder for a BSSID it does not show (no location permission). */
+    const val REDACTED_BSSID = "02:00:00:00:00:00"
+
+    private val BSSID_FORMAT = Regex("[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+
+    /**
+     * A BSSID as Android reports it ([android.net.wifi.WifiInfo.getBSSID]) in lowercase, or null
+     * if it is not known: missing, redacted ([REDACTED_BSSID]), all zeros or broadcast, malformed.
+     */
+    fun normalizeBssid(raw: String?): String? {
+        val b = raw?.trim()?.lowercase() ?: return null
+        if (!BSSID_FORMAT.matches(b)) return null
+        if (b == REDACTED_BSSID || b == "00:00:00:00:00:00" || b == "ff:ff:ff:ff:ff:ff") return null
+        return b
+    }
+
+    /**
+     * The device's MAC was confirmed on an AP with [bssid] (as Android reported it): its [link]
+     * with that BSSID, or null if there is nothing to store (BSSID unknown or redacted, or
+     * already stored).
+     */
+    fun withBssid(link: ApLink?, bssid: String?): ApLink? {
+        val b = normalizeBssid(bssid) ?: return null
+        if (link?.bssid == b) return null
+        return (link ?: ApLink()).copy(bssid = b)
+    }
+
+    /** What to ask Android for: the name ([match]), the password (null: open) and, if known, the AP ([bssid]). */
+    data class Request(val match: SsidMatch, val password: String?, val bssid: String? = null)
+
+    /**
+     * The request for the AP of [link]. [withBssid] false: by its name only (after another WLED
+     * answered on the AP with the saved BSSID, that one is not to be trusted).
+     */
+    fun requestFor(link: ApLink?, withBssid: Boolean = true): Request =
+        Request(ssidMatch(link), passwordFor(link), normalizeBssid(link?.bssid).takeIf { withBssid })
+
+    /**
+     * Android found no AP for [request] (or the dialog was cancelled): the request to try once
+     * more, by name only, if it asked for a BSSID (the WLED may now open its AP with another
+     * one); null if the request is over.
+     */
+    fun fallback(request: Request): Request? = if (request.bssid != null) request.copy(bssid = null) else null
+
+    /**
+     * The request for the AP of [link] after another WLED answered on the AP the phone is on
+     * ([currentBssid], if known), counted by [retries] ([WrongApRetries.next] called): its saved
+     * BSSID on the first one, unless the wrong device answered on exactly that AP; else by name.
+     */
+    fun requestAgain(link: ApLink?, currentBssid: String?, retries: WrongApRetries): Request {
+        val saved = normalizeBssid(link?.bssid)
+        return requestFor(link, withBssid = retries.count <= 1 && (saved == null || saved != normalizeBssid(currentBssid)))
+    }
+
+    /** How many times in a row the room asks for its AP again while another WLED answers there. */
+    const val MAX_WRONG_AP_TRIES = 3
+
+    /**
+     * Whether to ask Android for the AP again after the devices on it answered: only if one of
+     * them reported another MAC ([other]) and none answered as itself ([right]: the phone is on
+     * the AP of one of the room's devices; switching would only lose that one), and [retries]
+     * allows it.
+     */
+    fun shouldAskAgain(other: Boolean, right: Boolean, retries: WrongApRetries): Boolean = other && !right && !retries.exhausted
+
+    /**
+     * Counts the requests for an AP on which another WLED answered, so the room does not ask
+     * Android again and again: after [max] in a row it stops ([exhausted]) until the user tries
+     * again ([reset]) or the right device answers ([rightDevice]).
+     */
+    class WrongApRetries(val max: Int = MAX_WRONG_AP_TRIES) {
+        var count: Int = 0
+            private set
+
+        /** No more requests: the room shows that another device answers and waits for the user. */
+        val exhausted: Boolean get() = count >= max
+
+        /** Another WLED answered: counts the next request, false if there may be none. */
+        fun next(): Boolean {
+            if (exhausted) return false
+            count++
+            return true
+        }
+
+        fun rightDevice() {
+            count = 0
+        }
+
+        fun reset() {
+            count = 0
+        }
     }
 }

@@ -115,6 +115,8 @@ fun MapScreen(
     onRoom: () -> Unit = {},
     /** Whole room (null) or one strip of it. */
     onView: (String?) -> Unit = {},
+    /** "Try again" after the room stopped asking for its WLED access point ([Session.apGaveUp]). */
+    onRetryAp: () -> Unit = {},
     onBlink: (String) -> Unit = {},
     /** The strips stopped following our stream (why), null while they follow or nothing streams. */
     linkLost: String? = null,
@@ -211,6 +213,7 @@ fun MapScreen(
                 val linkBanner = rememberBannerState(if (linkLost != null) session.soloDeviceId ?: ALL_STRIPS else null)
                 if (offlineBanner.visible) {
                     val names = offline.joinToString { it.label }
+                    val otherOnAp = offline.any { de.soerface.raumlicht.wled.DeviceIdentity.otherName(it.error) != null }
                     StatusBanner(
                         kind = BannerKind.WARNING,
                         icon = RlIcons.Wifi,
@@ -219,12 +222,14 @@ fun MapScreen(
                             // another WLED answers on the access point of a strip (wled/DeviceIdentity): nothing is sent to it
                             offline.mapNotNull { de.soerface.raumlicht.wled.DeviceIdentity.otherName(it.error) }.distinct().takeIf { it.isNotEmpty() }
                                 ?.let { stringResource(R.string.err_ap_other_device, it.joinToString()) + "." },
+                            // the room asked for its AP several times and another WLED still answers: the user decides
+                            if (session.apGaveUp && otherOnAp) stringResource(R.string.room_ap_gave_up, de.soerface.raumlicht.discovery.WledAp.MAX_WRONG_AP_TRIES) else null,
                             // a strip on its own access point (WLED-AP) the phone is not connected to
                             if (offline.any { it.error?.contains(de.soerface.raumlicht.discovery.WledAp.NOT_CONNECTED) == true }) stringResource(R.string.room_ap_offline) else null,
                             if (offline.size < session.devices.size) stringResource(R.string.room_others_keep_playing) else null,
                         ).joinToString(" ").ifEmpty { null },
                         action = stringResource(R.string.action_try_again),
-                        onAction = { onView(session.soloDeviceId) },
+                        onAction = { if (session.apGaveUp && otherOnAp) onRetryAp() else onView(session.soloDeviceId) },
                         onDismiss = offlineBanner.dismiss,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )

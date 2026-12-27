@@ -56,6 +56,13 @@ class DeviceIdentity(savedMac: String?, private val taken: Set<String> = emptySe
     val verified: Boolean
         get() = verifiedOn !== UNVERIFIED && verifiedOn == (route?.generation() ?: NO_NETWORK)
 
+    /**
+     * The access point ([RouteGeneration.bssid]) the device is verified on now, null if that is
+     * not known (Android hides it without the location permission) or it is not verified.
+     */
+    val verifiedBssid: String?
+        get() = (verifiedOn as? RouteGeneration)?.bssid?.takeIf { verified }
+
     override fun check() {
         if (!verified) throw other ?: IOException(NOT_VERIFIED)
     }

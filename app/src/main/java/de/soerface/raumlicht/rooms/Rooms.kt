@@ -20,12 +20,17 @@ enum class Connection {
  * @property ssid the AP's name, null if not known (then any AP whose name starts with "WLED")
  * @property password the AP's password, null if not known (then WLED's default "wled1234")
  * @property open the AP has no password
+ * @property bssid the AP's BSSID (lowercase `aa:bb:…`) where this device's MAC was confirmed,
+ *   if Android told it (not without the location permission on most versions): requests for
+ *   this device ask for that AP, not just any one with its name. Not the device's MAC (on an
+ *   ESP32 they differ).
  */
 @Serializable
 data class ApLink(
     val ssid: String? = null,
     val password: String? = null,
     val open: Boolean = false,
+    val bssid: String? = null,
 )
 
 /**
@@ -320,6 +325,18 @@ object RoomsEditor {
     }
 
     /**
+     * Device [deviceId] confirmed its MAC on a WLED access point with [bssid] (as Android
+     * reported it): remembered in its [ApLink], so later requests ask for that AP. Returns [data]
+     * itself if there is nothing to store (BSSID unknown or redacted, already stored, not on an AP).
+     */
+    fun setApBssid(data: RoomsData, deviceId: String, bssid: String?): RoomsData {
+        val (_, d) = data.findDevice(deviceId) ?: return data
+        if (!d.viaAp) return data
+        val link = de.soerface.raumlicht.discovery.WledAp.withBssid(d.ap, bssid) ?: return data
+        return updateDevice(data, deviceId) { it.copy(ap = link) }
+    }
+
+    /**
      * The finder saw devices (MAC to host): saved devices with one of these MACs whose host
      * differs get the new address (a DHCP change). A device seen on a WLED access point
      * ([apByMac], its host 4.3.2.1) remembers that AP (what it knew is kept unless the AP says
@@ -334,7 +351,11 @@ object RoomsEditor {
                 val host = mac?.let { hostsByMac[it] }
                 if (host == null || d.simulated || d.usb) return@map d
                 val seen = apByMac[mac]
-                val ap = seen?.let { n -> ApLink(n.ssid ?: d.ap?.ssid, if (n.open) null else n.password ?: d.ap?.password, n.open) }
+                val ap = seen?.let { n ->
+                    val ssid = n.ssid ?: d.ap?.ssid
+                    // the AP where the device was confirmed stays known while its name does not change
+                    ApLink(ssid, if (n.open) null else n.password ?: d.ap?.password, n.open, d.ap?.bssid?.takeIf { ssid == d.ap.ssid })
+                }
                 val updated = d.copy(host = if (host.equals(d.host, ignoreCase = true)) d.host else host, ap = ap)
                 if (updated != d) changed = true
                 updated

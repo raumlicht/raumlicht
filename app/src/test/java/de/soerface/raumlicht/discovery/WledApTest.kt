@@ -117,4 +117,95 @@ class WledApTest {
         // joined in the settings, nothing known: any WLED AP with the default password
         assertEquals(ApLink(null, null, false), WledAp.linkFor(null, null, null, null))
     }
+
+    @Test
+    fun bssidIsStoredOnlyWhenAndroidTellsIt() {
+        assertEquals("aa:bb:cc:dd:ee:01", WledAp.normalizeBssid(" AA:BB:CC:DD:EE:01 "))
+        // redacted without the location permission, unknown, broadcast, malformed: nothing to store
+        assertNull(WledAp.normalizeBssid("02:00:00:00:00:00"))
+        assertNull(WledAp.normalizeBssid("00:00:00:00:00:00"))
+        assertNull(WledAp.normalizeBssid("ff:ff:ff:ff:ff:ff"))
+        assertNull(WledAp.normalizeBssid(null))
+        assertNull(WledAp.normalizeBssid(""))
+        assertNull(WledAp.normalizeBssid("aabbccddee01"))
+
+        val link = ApLink("WLED-AP", "wled1234")
+        assertEquals(link.copy(bssid = "aa:bb:cc:dd:ee:01"), WledAp.withBssid(link, "AA:BB:CC:DD:EE:01"))
+        assertNull(WledAp.withBssid(link, "02:00:00:00:00:00"))
+        assertNull(WledAp.withBssid(link, null))
+        // already stored: no change
+        assertNull(WledAp.withBssid(link.copy(bssid = "aa:bb:cc:dd:ee:01"), "aa:bb:cc:dd:ee:01"))
+        // another AP confirmed later replaces it
+        assertEquals("aa:bb:cc:dd:ee:02", WledAp.withBssid(link.copy(bssid = "aa:bb:cc:dd:ee:01"), "aa:bb:cc:dd:ee:02")?.bssid)
+        // a device on 4.3.2.1 saved without its AP gets one
+        assertEquals(ApLink(bssid = "aa:bb:cc:dd:ee:01"), WledAp.withBssid(null, "aa:bb:cc:dd:ee:01"))
+    }
+
+    @Test
+    fun bssidIsKeptWhileTheApKeepsItsName() {
+        val old = ApLink("WLED-AP", "secret12", bssid = "aa:bb:cc:dd:ee:01")
+        assertEquals("aa:bb:cc:dd:ee:01", WledAp.linkFor(WledAp.ApConfig("WLED-AP", false), null, null, null, old).bssid)
+        assertNull(WledAp.linkFor(WledAp.ApConfig("Kitchen", false), null, null, null, old).bssid)
+    }
+
+    @Test
+    fun requestAsksForTheSavedBssidAndFallsBackOnceToTheName() {
+        val link = ApLink("WLED-AP", "secret12", bssid = "aa:bb:cc:dd:ee:01")
+        val r = WledAp.requestFor(link)
+        assertEquals(WledAp.Request(WledAp.SsidMatch.Exact("WLED-AP"), "secret12", "aa:bb:cc:dd:ee:01"), r)
+        assertNull(WledAp.requestFor(link, withBssid = false).bssid)
+        // Android found no AP with that BSSID: once more by name only, then the request is over
+        val byName = WledAp.fallback(r)
+        assertEquals(r.copy(bssid = null), byName)
+        assertNull(WledAp.fallback(byName!!))
+        // a redacted BSSID saved by an older version is not asked for
+        assertNull(WledAp.requestFor(link.copy(bssid = "02:00:00:00:00:00")).bssid)
+        assertNull(WledAp.requestFor(ApLink("WLED-AP")).bssid)
+    }
+
+    @Test
+    fun askingAgainUsesTheBssidOnlyIfTheWrongDeviceWasOnAnotherAp() {
+        val link = ApLink("WLED-AP", bssid = "aa:bb:cc:dd:ee:01")
+        val retries = WledAp.WrongApRetries()
+        assertTrue(retries.next())
+        // the phone is on another AP (or Android does not say which): ask for the saved one
+        assertEquals("aa:bb:cc:dd:ee:01", WledAp.requestAgain(link, "aa:bb:cc:dd:ee:09", retries).bssid)
+        assertEquals("aa:bb:cc:dd:ee:01", WledAp.requestAgain(link, null, retries).bssid)
+        // another WLED answers on exactly the saved AP: it is not this device's any more, by name
+        assertNull(WledAp.requestAgain(link, "AA:BB:CC:DD:EE:01", retries).bssid)
+        // from the second request on: by name only
+        assertTrue(retries.next())
+        assertNull(WledAp.requestAgain(link, "aa:bb:cc:dd:ee:09", retries).bssid)
+    }
+
+    @Test
+    fun wrongDeviceRetriesStopAfterTheLimitUntilReset() {
+        val retries = WledAp.WrongApRetries(max = 3)
+        repeat(3) {
+            assertTrue(WledAp.shouldAskAgain(other = true, right = false, retries = retries))
+            assertTrue(retries.next())
+        }
+        assertEquals(3, retries.count)
+        assertTrue(retries.exhausted)
+        assertFalse(WledAp.shouldAskAgain(other = true, right = false, retries = retries))
+        assertFalse(retries.next())
+        assertEquals(3, retries.count)
+        // the user's "try again"
+        retries.reset()
+        assertFalse(retries.exhausted)
+        assertTrue(WledAp.shouldAskAgain(other = true, right = false, retries = retries))
+        // the right device answered: the streak is over
+        retries.next()
+        retries.next()
+        retries.rightDevice()
+        assertEquals(0, retries.count)
+    }
+
+    @Test
+    fun noNewRequestWhileADeviceOnTheApIsRightOrNoneIsWrong() {
+        val retries = WledAp.WrongApRetries()
+        // another of the room's strips answers as itself on this AP: switching would lose it
+        assertFalse(WledAp.shouldAskAgain(other = true, right = true, retries = retries))
+        assertFalse(WledAp.shouldAskAgain(other = false, right = false, retries = retries))
+    }
 }

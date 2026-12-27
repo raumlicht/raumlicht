@@ -145,4 +145,30 @@ class RoomsApTest {
         d = RoomsEditor.setConnection(data, "a8032a000001", Connection.NETWORK).room("r1")!!.devices.single()
         assertEquals(ApLink("WLED-AP", "secret99"), d.ap)
     }
+
+    @Test
+    fun confirmedApBssidIsRemembered() {
+        var data = RoomsEditor.addDevice(room(), "r1", "4.3.2.1", info("a8032a000001"), newId, ap = ApLink("WLED-AP", "wled1234"))
+        data = RoomsEditor.setApBssid(data, "a8032a000001", "AA:BB:CC:DD:EE:01")
+        assertEquals(ApLink("WLED-AP", "wled1234", bssid = "aa:bb:cc:dd:ee:01"), data.room("r1")!!.devices.single().ap)
+        // redacted, unknown or the same: nothing changes
+        assertSame(data, RoomsEditor.setApBssid(data, "a8032a000001", "02:00:00:00:00:00"))
+        assertSame(data, RoomsEditor.setApBssid(data, "a8032a000001", null))
+        assertSame(data, RoomsEditor.setApBssid(data, "a8032a000001", "aa:bb:cc:dd:ee:01"))
+        // saved and read back
+        val back = json.decodeFromString(RoomsData.serializer(), json.encodeToString(RoomsData.serializer(), data))
+        assertEquals("aa:bb:cc:dd:ee:01", back.room("r1")!!.devices.single().ap?.bssid)
+        // the finder sees it on its AP again with the same name: kept
+        val seen = RoomsEditor.applyDiscovered(data, mapOf("a8032a000001" to "4.3.2.1"), mapOf("a8032a000001" to ApLink("WLED-AP")))
+        assertEquals("aa:bb:cc:dd:ee:01", seen.room("r1")!!.devices.single().ap?.bssid)
+        // ... renamed: forgotten
+        val renamed = RoomsEditor.applyDiscovered(data, mapOf("a8032a000001" to "4.3.2.1"), mapOf("a8032a000001" to ApLink("Kitchen")))
+        assertNull(renamed.room("r1")!!.devices.single().ap?.bssid)
+    }
+
+    @Test
+    fun noBssidForADeviceOnANormalNetwork() {
+        val data = RoomsEditor.addDevice(room(), "r1", "192.168.1.30", info("a8032a000001"), newId)
+        assertSame(data, RoomsEditor.setApBssid(data, "a8032a000001", "aa:bb:cc:dd:ee:01"))
+    }
 }

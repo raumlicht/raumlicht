@@ -797,6 +797,7 @@
     <string name="err_wled_ap">Not connected to the WLED access point</string>
     <string name="err_wled_ap_hint">This strip is reached through its own access point (WLED-AP). Try again to let Android connect to it, or connect in the Wi-Fi settings. If the WLED is on your Wi-Fi now, search for it again.</string>
     <string name="room_ap_offline">Reached through its own access point (WLED-AP): \"Try again\" asks Android for it again.</string>
+    <string name="room_ap_gave_up">The app asked Android for this strip\'s access point %1$d times in a row and another WLED answered each time, so it stops asking. Connect to the right WLED-AP in the Wi-Fi settings, or tap \"Try again\".</string>
     <string name="err_wled_ap_other">Another device answers on the WLED access point</string>
     <string name="err_wled_ap_other_hint">The phone is on the access point of a different WLED, so nothing is sent to it. Connect to this strip\'s own access point (WLED-AP) in the Wi-Fi settings, or let the app ask for it, and try again.</string>
     <string name="err_ap_other_device">Another device answers on the WLED access point (%1$s)</string>

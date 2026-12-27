@@ -23,6 +23,9 @@ interface WledDevice {
     /** Opens a realtime stream to the device's LEDs ([rgbw]: 4 channels per LED). Close it when done. */
     fun openOutput(ledCount: Int, rgbw: Boolean = false): LedOutput
 
+    /** The WLED access point (its BSSID) on which the device last confirmed its MAC, if known; see [DeviceIdentity.verifiedBssid]. */
+    val verifiedApBssid: String? get() = null
+
     fun close() {}
 }
 
@@ -43,6 +46,8 @@ class RealWledDevice(
     private val client = WledClient(host, route?.let { http.routedThrough(it) } ?: http)
 
     override val label: String = client.baseUrl.host
+
+    override val verifiedApBssid: String? get() = identity?.verifiedBssid
 
     override suspend fun info(): WledInfo {
         val generation = route?.generation()

@@ -150,6 +150,11 @@ data class Session(
     val addressing: RoomAddressing = RoomAddressing(emptyList()),
     /** All devices of the room (for the single-strip views). */
     val roomDevices: List<RoomDevice> = emptyList(),
+    /**
+     * Another WLED kept answering on the access point after the room asked Android for its AP
+     * [WledAp.MAX_WRONG_AP_TRIES] times in a row: it no longer asks until the user tries again ([DeviceViewModel.retryAp]).
+     */
+    val apGaveUp: Boolean = false,
 ) {
     /** Devices that do not answer, for the hint on the map screen. */
     val offline: List<DeviceStatus> get() = devices.filter { it.online == false }
@@ -542,15 +547,24 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     created.map { dev -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { dev.info() } } } }.awaitAll()
                 }
                 // on a WLED access point another WLED answered: the phone is on another one's AP.
-                // Ask Android for this room's AP (holding the one there would keep it forever) and ask again
-                val otherAp = inView.indices.filter { inView[it].viaAp && answers[it].exceptionOrNull() is de.soerface.raumlicht.wled.OtherDeviceException }
-                if (otherAp.isNotEmpty() && askApAgain(inView[otherAp[0]].ap)) {
+                // Ask Android for this room's AP (holding the one there would keep it forever) and
+                // ask again, at most MAX_WRONG_AP_TRIES times in a row (then the user decides)
+                val retries = apRetries.getOrPut(roomId) { WledAp.WrongApRetries() }
+                val apIdx = inView.indices.filter { inView[it].viaAp }
+                fun otherOnAp() = apIdx.filter { answers[it].exceptionOrNull() is de.soerface.raumlicht.wled.OtherDeviceException }
+                fun rightOnAp() = apIdx.any { answers[it].isSuccess }
+                while (WledAp.shouldAskAgain(otherOnAp().isNotEmpty(), rightOnAp(), retries) && retries.next()) {
+                    val otherAp = otherOnAp()
+                    if (!askApAgain(inView[otherAp[0]].ap, retries)) break
                     val again = coroutineScope {
                         otherAp.associateWith { i -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { created[i].info() } } } }
                             .mapValues { it.value.await() }
                     }
                     answers = answers.mapIndexed { i, a -> again[i] ?: a }
                 }
+                if (rightOnAp()) retries.rightDevice()
+                val apGaveUp = otherOnAp().isNotEmpty() && !rightOnAp() && retries.exhausted
+                if (apGaveUp) de.soerface.raumlicht.diag.AppLog.w("room", "another WLED still answers on the access point after ${retries.count} requests: not asking again")
                 // none answers: the room still opens if its LEDs are known (it works offline and
                 // the stream reaches the strips once they answer); devices never seen cannot
                 if (!RoomOpening.canOpen(answers.map { it.isSuccess }, inView.map { it.ledCount })) {
@@ -560,10 +574,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                         else (str(R.string.err_none_answers, inView.size) + " " + (e?.message ?: "")).trim(),
                     )
                 }
-                // remember what the devices said (MAC, LED count, RGBW)
+                // remember what the devices said (MAC, LED count, RGBW) and the AP where they were confirmed
                 if (!r.demo) store.update { data ->
                     var d = data
                     inView.forEachIndexed { i, dev -> answers[i].getOrNull()?.let { d = RoomsEditor.updateFromInfo(d, dev.id, it) } }
+                    inView.forEachIndexed { i, dev -> if (answers[i].isSuccess) d = RoomsEditor.setApBssid(d, dev.id, created[i].verifiedApBssid) }
                     d
                 }
                 val fresh = (store.room(roomId) ?: r)
@@ -624,6 +639,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     devices = statuses,
                     addressing = addressing,
                     roomDevices = fresh.devices,
+                    apGaveUp = apGaveUp,
                 )
                 val maps2D = loadMaps(fresh, soloDeviceId, addressing)
                 val saved = paints.load(paintKey)
@@ -703,6 +719,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 if (_state.value.session?.id != session.id) break
                 logPolls(session, answers)
+                rememberApBssids(session, answers)
                 // the streams follow: an offline device's backs off, one that answers again resumes at once
                 output?.let { out ->
                     segmentDevices.forEachIndexed { seg, i -> answers.getOrNull(i)?.let { out.setReachable(seg, it.isSuccess) } }
@@ -725,8 +742,37 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Devices on a WLED access point that answered as themselves: the room may ask for its AP
+     * again ([apRetries]), and the AP (its BSSID, if Android tells it) is remembered for them.
+     */
+    private suspend fun rememberApBssids(session: Session, answers: List<Result<WledInfo>>) {
+        if (session.demo) return
+        val devs = devices
+        val onAp = session.devices.indices.filter { i ->
+            answers.getOrNull(i)?.isSuccess == true && session.roomDevices.firstOrNull { it.id == session.devices[i].deviceId }?.viaAp == true
+        }
+        if (onAp.isEmpty()) return
+        apRetries[session.roomId]?.rightDevice()
+        val found = onAp.mapNotNull { i -> devs.getOrNull(i)?.verifiedApBssid?.let { session.devices[i].deviceId to it } }
+        if (found.isEmpty()) return
+        val data = store.data()
+        if (found.all { (id, b) -> RoomsEditor.setApBssid(data, id, b) === data }) return
+        store.update { d -> found.fold(d) { acc, (id, b) -> RoomsEditor.setApBssid(acc, id, b) } }
+    }
+
     /** The room holds a WLED access point ([WledApConnector.ROOM]) while it is open. */
     private var apHeld = false
+
+    /** Per room: how often in a row it asked for its AP while another WLED answered there. */
+    private val apRetries = HashMap<String, WledAp.WrongApRetries>()
+
+    /** The user's "try again" after the room stopped asking for its AP ([Session.apGaveUp]): asks again (up to the limit). */
+    fun retryAp() {
+        val s = _state.value.session ?: return
+        apRetries[s.roomId]?.reset()
+        openRoom(s.roomId, s.soloDeviceId)
+    }
 
     /**
      * Makes sure the WLED access point [link] is connected while the room is open: holds the one
@@ -741,20 +787,25 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (!c.supported) return
-        c.connect(WledApConnector.ROOM, WledAp.ssidMatch(link), WledAp.passwordFor(link))
+        c.connect(WledApConnector.ROOM, WledAp.requestFor(link))
         if (c.awaitConnected(AP_WAIT_MILLIS)) delay(500) // the network's address may come a moment later
     }
 
     /**
      * Another WLED answered on the access point the phone is on: asks Android for the AP [link]
-     * anew (Android 10+; it may show its dialog) and waits for it. True if connected.
+     * anew (Android 10+; it may show its dialog; by its saved BSSID first, [WledAp.requestAgain])
+     * and waits for it. True if connected.
      */
-    private suspend fun askApAgain(link: de.soerface.raumlicht.rooms.ApLink?): Boolean {
+    private suspend fun askApAgain(link: de.soerface.raumlicht.rooms.ApLink?, retries: WledAp.WrongApRetries): Boolean {
         val c = WledApConnector.get(getApplication())
         if (!c.supported) return false
         apHeld = true
-        de.soerface.raumlicht.diag.AppLog.w("room", "another WLED answers on the access point: asking for ${link?.ssid ?: "a WLED AP"} again")
-        c.connect(WledApConnector.ROOM, WledAp.ssidMatch(link), WledAp.passwordFor(link), again = true)
+        val request = WledAp.requestAgain(link, c.currentBssid(link), retries)
+        de.soerface.raumlicht.diag.AppLog.w(
+            "room",
+            "another WLED answers on the access point: asking for ${link?.ssid ?: "a WLED AP"}${request.bssid?.let { " at $it" } ?: ""} again (${retries.count}/${retries.max})",
+        )
+        c.connect(WledApConnector.ROOM, request, again = true)
         if (!c.awaitConnected(AP_WAIT_MILLIS)) return false
         delay(AP_SETTLE_MILLIS) // its address may come a moment later; ApRoute looks the network up once a second
         return true

@@ -204,14 +204,29 @@ anything for 4.3.2.x through the default routing.
   background). After the last one lets go it stays 20 s (finder to room without a gap), then it
   is released. `onLost`: "connection lost", the strips go offline (the room's banner says they
   are on their own AP; "Try again" asks again), Android reconnects if the AP comes back while the
-  request is held. `onUnavailable` (not found, wrong password, dialog cancelled): said so.
-- **Remembered per device** (`RoomDevice.ap`: SSID, password, open): from WLED's `/json/cfg`
+  request is held (an `onLost` of an older network after the new one came is ignored).
+  `onUnavailable` (not found, wrong password, dialog cancelled): said so; a request with a BSSID
+  first falls back once to the name only (`WledAp.fallback`: the WLED may now open its AP with
+  another BSSID, or the dialog was cancelled, then it shows once more).
+- **Remembered per device** (`RoomDevice.ap`: SSID, password, open, BSSID): from WLED's `/json/cfg`
   (`ap.ssid`, `ap.pskl` = 0: open), else what Android tells, else unknown (any "WLED…" AP, password
-  "wled1234"). Opening a room with such a device asks Android for that AP (by its exact SSID if known,
-  so Android may connect without showing its dialog again) unless an AP is already
-  connected, and waits up to 60 s. If another WLED answers on the AP that is connected (see
-  below), it asks Android for the room's AP anew (`connect(again = true)`) and asks the strips
-  again. A device the finder later sees on a normal network gets its
+  "wled1234"). **BSSID**: several WLEDs may open "WLED-AP" with the same password, and Android
+  picks any of them. When a device confirmed its MAC on an AP whose BSSID Android tells
+  (`WifiInfo` in the network's `NetworkCapabilities.transportInfo`; without the location permission,
+  which the app does not have, it is redacted to `02:00:00:00:00:00` on most versions, and then
+  nothing is stored: `WledAp.normalizeBssid`, `RoomsEditor.setApBssid`), that BSSID is saved and
+  later requests for the device add `WifiNetworkSpecifier.Builder.setBssid` to the SSID. It is
+  never compared with the MAC from `/json/info` (on an ESP32 the AP's BSSID differs from it); it is
+  kept while the AP keeps its name. Opening a room with such a device asks Android for that AP (by
+  its exact SSID if known, so Android may connect without showing its dialog again) unless an AP
+  is already connected, and waits up to 60 s. If another WLED answers on the AP that is connected
+  (see below) and none of the room's strips there answered as itself, it asks Android for the
+  room's AP anew (`connect(again = true)`; the first time with the saved BSSID unless the wrong
+  WLED answered on exactly that one, then by name, `WledAp.requestAgain`) and asks the strips
+  again, at most 3 times in a row (`WledAp.WrongApRetries`, per room, reset when the right device
+  answers). After that it stops asking: the banner says that another device answers on the
+  WLED-AP and that the app gave up, and its "Try again" resets the count and opens the room again
+  (`DeviceViewModel.retryAp`). A device the finder later sees on a normal network gets its
   new address and forgets the AP; one seen on an AP gets 4.3.2.1 and the AP
   (`RoomsEditor.applyDiscovered`). One AP at a time: a room with strips on two different APs
   reaches only one of them, and a phone with a single Wi-Fi radio leaves the home Wi-Fi (and the
@@ -222,7 +237,11 @@ anything for 4.3.2.x through the default routing.
   the camera identify. If another WLED answers (the phone is on another WLED's AP) the strip counts
   as not reachable ("Another device answers on the WLED access point (Kitchen)"), no frames or
   power commands go out (the DDP sender's guard refuses) and its LED count / name are not saved
-  (`RoomsEditor.updateFromInfo`). Each new network is checked again. A device saved without a MAC
+  (`RoomsEditor.updateFromInfo`). Each new network is checked again: `ApRoute.generation()` is the
+  network's handle plus its BSSID if known (`RouteGeneration`), so after `onLost`/`onAvailable`
+  (a new `Network`) or a roam to another AP of the same name (same `Network`, new BSSID; only
+  seen if Android tells the BSSID) nothing is sent until the device answered again there; the
+  status poll (every 4 s) checks the MAC on every answer anyway. A device saved without a MAC
   takes the first one it reports, unless that MAC is another saved device's. In the finder the
   WLED at 4.3.2.1 is the saved device with its MAC (`RoomsData.savedAs`), not a new one.
 - **Permissions**: `CHANGE_NETWORK_STATE` (normal, already declared) for `requestNetwork`. A
