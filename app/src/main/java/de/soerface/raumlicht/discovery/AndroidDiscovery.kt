@@ -205,9 +205,11 @@ class MdnsBrowser(context: Context, private val network: Network? = null) {
                 }
 
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                    val addr = if (Build.VERSION.SDK_INT >= 34) {
-                        serviceInfo.hostAddresses.firstOrNull { it is Inet4Address } ?: serviceInfo.hostAddresses.firstOrNull()
-                    } else serviceInfo.host
+                    val all = if (Build.VERSION.SDK_INT >= 34) serviceInfo.hostAddresses else listOfNotNull(serviceInfo.host)
+                    val addr = MdnsAddress.pick(all)
+                    if (addr == null && all.isNotEmpty()) {
+                        de.soerface.raumlicht.diag.AppLog.w("finder", "mDNS ${serviceInfo.serviceName}: only link-local addresses (${all.joinToString { it.hostAddress.orEmpty() }}), skipped")
+                    }
                     val host = addr?.hostAddress?.let { de.soerface.raumlicht.wled.WledClient.hostWithPort(it, serviceInfo.port) }
                     if (cont.isActive) cont.resume(host)
                 }

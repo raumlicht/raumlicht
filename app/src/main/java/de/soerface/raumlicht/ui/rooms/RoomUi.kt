@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,15 +56,21 @@ fun StatusDot(online: Boolean?, modifier: Modifier = Modifier) {
 
 /** "139 LEDs · RGB · live · 192.168.1.50" */
 @Composable
-fun DeviceStatus.summary(): String = listOfNotNull(
-    if (ledCount > 0) stringResource(R.string.leds_count, ledCount) else stringResource(R.string.leds_unknown),
-    if (rgbw) "RGBW" else "RGB",
+fun DeviceStatus.summary(): String = summaryWith(
     when {
         simulated -> stringResource(R.string.simulated)
         online == false -> stringResource(R.string.status_not_reachable)
         live -> stringResource(R.string.status_live)
         else -> null
     },
+)
+
+/** The detail line with [state] ("live", "not reachable", …) in the middle. */
+@Composable
+private fun DeviceStatus.summaryWith(state: String?): String = listOfNotNull(
+    if (ledCount > 0) stringResource(R.string.leds_count, ledCount) else stringResource(R.string.leds_unknown),
+    if (rgbw) "RGBW" else "RGB",
+    state,
     host.takeIf { !simulated },
 ).joinToString(" · ")
 
@@ -71,7 +78,9 @@ fun DeviceStatus.summary(): String = listOfNotNull(
  * One device: status dot, name, details, and actions on the right ([actions]: Blink, menu ...).
  * If next to the actions the name or the detail line (with the address at its end) would be cut
  * off (narrow screen, large font, long name), the actions go on a line of their own below, at
- * the right, and name and details get the full width.
+ * the right, and name and details get the full width. The choice counts the detail line with
+ * each state it can switch to ("live", "not reachable"), so the buttons do not jump when a device
+ * starts streaming or goes offline.
  */
 @Composable
 fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Boolean = false, actions: @Composable () -> Unit = {}) {
@@ -97,13 +106,23 @@ fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Bo
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+            // never placed (not drawn): only its width counts, the detail line in its widest states
+            Row {
+                Spacer(Modifier.size(10.dp))
+                Column(Modifier.padding(start = 12.dp)) {
+                    if (!status.simulated) {
+                        Text(status.summaryWith(stringResource(R.string.status_live)), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        Text(status.summaryWith(stringResource(R.string.status_not_reachable)), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    }
+                }
+            }
         },
         modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
-    ) { (info, acts), c ->
+    ) { (info, acts, widest), c ->
         val width = c.maxWidth
         val actsWidth = acts.maxIntrinsicWidth(c.maxHeight)
         // the width name and detail line take on one line each, uncut (dot and spacing included)
-        val infoNeeds = info.maxIntrinsicWidth(c.maxHeight)
+        val infoNeeds = maxOf(info.maxIntrinsicWidth(c.maxHeight), widest.maxIntrinsicWidth(c.maxHeight))
         if (!DeviceRowLayout.actionsBelow(width, infoNeeds, actsWidth)) {
             val a = acts.measure(c.copy(minWidth = 0, minHeight = 0))
             val i = info.measure(c.copy(minWidth = width - a.width, maxWidth = width - a.width, minHeight = 0))
