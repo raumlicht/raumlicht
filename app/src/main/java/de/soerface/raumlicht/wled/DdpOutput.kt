@@ -49,10 +49,11 @@ class UdpPacketSender(
     private var boundTo: Any? = null
 
     override fun send(packet: ByteArray) {
-        guard?.check()
         val addr = address ?: InetAddress.getByName(host).also { address = it }
         if (route != null && socket != null && route.generation() != boundTo) close()
+        // the socket first: without the route's network its error says so
         val s = socket ?: newSocket().also { socket = it }
+        guard?.check()
         s.send(DatagramPacket(packet, packet.size, addr, port))
     }
 
