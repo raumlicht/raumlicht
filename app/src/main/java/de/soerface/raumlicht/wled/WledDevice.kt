@@ -29,24 +29,43 @@ interface WledDevice {
 /**
  * A real WLED device on the network: JSON API over HTTP, LEDs over DDP (UDP 4048). [streamLock]
  * is held while the output streams (a Wi-Fi lock, so phone-side power save causes no gaps).
- * With a [route] (a WLED's own access point) HTTP and DDP go through its network only.
+ * With a [route] (a WLED's own access point) HTTP and DDP go through its network only. With an
+ * [identity] every `/json/info` must come from that device (its MAC), and nothing else is sent
+ * (power, frames) until one did on the current network.
  */
 class RealWledDevice(
     host: String,
     private val streamLock: StreamLock? = null,
     http: okhttp3.OkHttpClient = WledClient.defaultHttpClient,
     private val route: NetworkRoute? = null,
+    private val identity: DeviceIdentity? = null,
 ) : WledDevice {
     private val client = WledClient(host, route?.let { http.routedThrough(it) } ?: http)
 
     override val label: String = client.baseUrl.host
 
-    override suspend fun info(): WledInfo = client.info()
-    override suspend fun state(): WledState = client.state()
-    override suspend fun setOn(on: Boolean): WledState = client.setOn(on)
+    override suspend fun info(): WledInfo {
+        val generation = route?.generation()
+        return client.info().also { identity?.verify(it, generation) }
+    }
+
+    override suspend fun state(): WledState {
+        checkIdentity()
+        return client.state()
+    }
+
+    override suspend fun setOn(on: Boolean): WledState {
+        checkIdentity()
+        return client.setOn(on)
+    }
+
+    /** Asks the device who it is first if that is not checked on the current network. */
+    private suspend fun checkIdentity() {
+        if (identity != null && !identity.verified) info()
+    }
 
     override fun openOutput(ledCount: Int, rgbw: Boolean): LedOutput =
-        DdpOutput.udp(client.baseUrl.host, ledCount, streamLock = streamLock, rgbw = rgbw, route = route)
+        DdpOutput.udp(client.baseUrl.host, ledCount, streamLock = streamLock, rgbw = rgbw, route = route, guard = identity)
 }
 
 /** This client with its connections made on [route]'s network (none pooled across networks). */

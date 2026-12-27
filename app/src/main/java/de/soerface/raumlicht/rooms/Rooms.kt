@@ -65,6 +65,12 @@ data class RoomDevice(
      */
     val viaAp: Boolean get() = !usb && !simulated && (ap != null || de.soerface.raumlicht.discovery.WledAp.isApHost(host))
 
+    /**
+     * Its MAC as far as known: the one it reported, or its id if that is a MAC (devices added with
+     * one have it as their id). The device's identity: see [Mac.match].
+     */
+    val knownMac: String? get() = mac ?: id.takeIf { Mac.normalize(it) == it }
+
     /** What to call the device in the UI. */
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: wledName?.takeIf { it.isNotBlank() } ?: address
 
@@ -123,6 +129,22 @@ data class RoomsData(
         val m = Mac.normalize(mac) ?: return null
         return rooms.firstNotNullOfOrNull { r -> r.devices.firstOrNull { it.mac == m || it.id == m }?.let { r to it } }
     }
+
+    /** The MACs of all saved devices but [deviceId]: a WLED reporting one of them is that other device. */
+    fun macsExcept(deviceId: String): Set<String> =
+        rooms.flatMap { it.devices }.filter { it.id != deviceId }.mapNotNullTo(HashSet()) { it.knownMac }
+
+    /**
+     * The saved device a WLED found at [host] reporting [mac] is: the one with that MAC, else
+     * (it reports none, or it is not saved) one without a known MAC at the same host. So a WLED
+     * at 4.3.2.1 (every WLED's own access point) is the saved device with its MAC, not whichever
+     * saved device has that address.
+     */
+    fun savedAs(mac: String?, host: String): Pair<Room, RoomDevice>? {
+        findByMac(mac)?.let { return it }
+        // a MAC of another saved device was handled above; a device that knows its MAC is another one
+        return rooms.firstNotNullOfOrNull { r -> r.devices.firstOrNull { it.knownMac == null && it.host == host }?.let { r to it } }
+    }
 }
 
 /** MAC address handling: WLED reports it as 12 hex digits without separators ("a8032a1b2c3d"). */
@@ -136,6 +158,35 @@ object Mac {
 
     /** "a8:03:2a:1b:2c:3d" */
     fun pretty(mac: String): String = mac.chunked(2).joinToString(":")
+
+    /** Whether a WLED that answered is the saved device: see [match]. */
+    enum class Match {
+        /** It reports the saved device's MAC. */
+        SAME,
+
+        /** Cannot tell (the saved device has no MAC yet, or the WLED reports none): taken as that device. */
+        UNKNOWN,
+
+        /** It reports another MAC, or (the saved one having none) the MAC of another saved device. */
+        OTHER,
+    }
+
+    /**
+     * Whether the WLED that answered, reporting [reported], is the saved device whose MAC is
+     * [saved] (null: not known yet). [taken]: the MACs of the other saved devices
+     * ([RoomsData.macsExcept]). Devices are told apart by their MAC everywhere ([RoomsData.findByMac]);
+     * this is the same rule for a device reached at an address another WLED may have too
+     * (4.3.2.1 on every WLED's own access point).
+     */
+    fun match(saved: String?, reported: String?, taken: Set<String> = emptySet()): Match {
+        val s = normalize(saved)
+        val r = normalize(reported) ?: return Match.UNKNOWN
+        return when {
+            s != null -> if (r == s) Match.SAME else Match.OTHER
+            r in taken -> Match.OTHER
+            else -> Match.UNKNOWN
+        }
+    }
 }
 
 /**
@@ -251,16 +302,16 @@ object RoomsEditor {
 
     /**
      * The device answered `/json/info` with [info]: remember its MAC, LED count, colour channels
-     * and WLED name. Returns [data] itself if nothing changed (so callers can skip saving).
+     * and WLED name. Returns [data] itself if nothing changed (so callers can skip saving), and
+     * when the answer came from another WLED ([Mac.match]: another MAC, e.g. a different WLED's
+     * access point at 4.3.2.1): its LED count or name must not end up with this device.
      */
     fun updateFromInfo(data: RoomsData, deviceId: String, info: WledInfo): RoomsData {
         val (_, d) = data.findDevice(deviceId) ?: return data
+        if (Mac.match(d.knownMac, info.mac, data.macsExcept(deviceId)) == Mac.Match.OTHER) return data
         val updated = d.withInfo(info)
         if (updated == d) return data
-        // a MAC that already belongs to another saved device: keep this one's MAC unknown
-        val mac = updated.mac
-        val clash = mac != null && data.rooms.any { r -> r.devices.any { it.id != deviceId && (it.mac == mac || it.id == mac) } }
-        return updateDevice(data, deviceId) { if (clash) updated.copy(mac = d.mac) else updated }
+        return updateDevice(data, deviceId) { updated }
     }
 
     /**
@@ -274,7 +325,7 @@ object RoomsEditor {
         var changed = false
         val rooms = data.rooms.map { r ->
             r.copy(devices = r.devices.map { d ->
-                val mac = d.mac ?: Mac.normalize(d.id)
+                val mac = d.knownMac
                 val host = mac?.let { hostsByMac[it] }
                 if (host == null || d.simulated || d.usb) return@map d
                 val seen = apByMac[mac]

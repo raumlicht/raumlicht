@@ -81,4 +81,51 @@ class RoomsApTest {
         val old = """{"rooms":[{"id":"r1","devices":[{"id":"a8032a000001","host":"192.168.1.30","mac":"a8032a000001","ledCount":30}]}]}"""
         assertNull(json.decodeFromString(RoomsData.serializer(), old).rooms[0].devices[0].ap)
     }
+
+    private fun info(mac: String, count: Int, name: String) =
+        WledInfo(name = name, mac = mac, brand = "WLED", leds = WledInfo.Leds(count = count))
+
+    @Test
+    fun anotherWledOnTheApLeavesTheSavedDeviceAsItIs() {
+        var data = RoomsEditor.addDevice(room(), "r1", "4.3.2.1", info("a8032a000001"), newId, ap = ApLink("WLED-AP"))
+        val id = data.room("r1")!!.devices.single().id
+        // the phone is on another WLED's AP: its LED count and name must not end up here (calibration)
+        assertSame(data, RoomsEditor.updateFromInfo(data, id, info("a8032a000002", 300, "Kitchen")))
+        // the saved one: updated
+        data = RoomsEditor.updateFromInfo(data, id, info("a8032a000001", 60, "Shelf"))
+        assertEquals(60, data.room("r1")!!.devices.single().ledCount)
+    }
+
+    @Test
+    fun aDeviceWithoutMacOnTheApTakesTheFirstOneUnlessItIsAnotherSavedDevices() {
+        var data = RoomsEditor.addDevice(room(), "r1", "192.168.1.30", info("a8032a000009"), newId)
+        data = RoomsEditor.addDevice(data, "r1", "4.3.2.1", null, newId, ap = ApLink("WLED-AP"))
+        val id = data.room("r1")!!.devices[1].id
+        assertNull(data.room("r1")!!.devices[1].knownMac)
+        // the WLED at 4.3.2.1 is the other saved device: not taken
+        assertSame(data, RoomsEditor.updateFromInfo(data, id, info("a8032a000009", 10, "Other")))
+        data = RoomsEditor.updateFromInfo(data, id, info("a8032a000003", 40, "Desk"))
+        assertEquals("a8032a000003", data.room("r1")!!.devices[1].knownMac)
+    }
+
+    @Test
+    fun theWledFoundOnTheApIsTheSavedDeviceWithItsMac() {
+        var data = RoomsEditor.addDevice(room(), "r1", "4.3.2.1", info("a8032a000001"), newId, ap = ApLink("WLED-AP"))
+        // the same WLED: that device (no second entry is offered)
+        assertEquals("a8032a000001", data.savedAs("A8:03:2A:00:00:01", "4.3.2.1")!!.second.id)
+        // another WLED on another AP at the same address: not saved
+        assertNull(data.savedAs("a8032a000002", "4.3.2.1"))
+        // adding it by MAC again updates the saved device instead of adding one
+        data = RoomsEditor.addDevice(data, "r1", "4.3.2.1", info("a8032a000001"), newId, ap = ApLink("WLED-AP", "secret99"))
+        assertEquals(1, data.room("r1")!!.devices.size)
+        assertEquals("secret99", data.room("r1")!!.devices.single().ap?.password)
+    }
+
+    @Test
+    fun anIdThatOnlyLooksLikeAMacIsNone() {
+        // migrated from the single-device app: "host-192.168.100.200" has 12 digits
+        val d = RoomDevice(id = "host-192.168.100.200", host = "192.168.100.200")
+        assertNull(d.knownMac)
+        assertEquals("a8032a000001", RoomDevice(id = "a8032a000001", host = "4.3.2.1").knownMac)
+    }
 }

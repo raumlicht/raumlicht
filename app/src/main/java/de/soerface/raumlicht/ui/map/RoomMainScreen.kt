@@ -216,6 +216,9 @@ fun MapScreen(
                         icon = RlIcons.Wifi,
                         title = if (offline.size == 1) stringResource(R.string.room_strip_offline, names) else stringResource(R.string.room_strips_offline, names),
                         text = listOfNotNull(
+                            // another WLED answers on the access point of a strip (wled/DeviceIdentity): nothing is sent to it
+                            offline.mapNotNull { de.soerface.raumlicht.wled.DeviceIdentity.otherName(it.error) }.distinct().takeIf { it.isNotEmpty() }
+                                ?.let { stringResource(R.string.err_ap_other_device, it.joinToString()) + "." },
                             // a strip on its own access point (WLED-AP) the phone is not connected to
                             if (offline.any { it.error?.contains(de.soerface.raumlicht.discovery.WledAp.NOT_CONNECTED) == true }) stringResource(R.string.room_ap_offline) else null,
                             if (offline.size < session.devices.size) stringResource(R.string.room_others_keep_playing) else null,

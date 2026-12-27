@@ -1,6 +1,7 @@
 package de.soerface.raumlicht.ui.rooms
 
 import de.soerface.raumlicht.R
+import de.soerface.raumlicht.wled.DeviceIdentity
 import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,6 +60,8 @@ fun StatusDot(online: Boolean?, modifier: Modifier = Modifier) {
 fun DeviceStatus.summary(): String = summaryWith(
     when {
         simulated -> stringResource(R.string.simulated)
+        // another WLED at its address on a WLED access point (wled/DeviceIdentity)
+        online == false && DeviceIdentity.otherName(error) != null -> stringResource(R.string.err_ap_other_device, DeviceIdentity.otherName(error)!!)
         online == false -> stringResource(R.string.status_not_reachable)
         live -> stringResource(R.string.status_live)
         else -> null

@@ -1,5 +1,6 @@
 package de.soerface.raumlicht.ui.rooms
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.soerface.raumlicht.calibration.CaptureProgress
@@ -10,7 +11,11 @@ import de.soerface.raumlicht.calibration.PatternStep
 import de.soerface.raumlicht.calibration.sim.DemoCamera
 import de.soerface.raumlicht.calibration.sim.VirtualCameraConfig
 import de.soerface.raumlicht.ui.DeviceViewModel
+import de.soerface.raumlicht.R
+import de.soerface.raumlicht.usb.WledDevices
 import de.soerface.raumlicht.wled.DdpOutput
+import de.soerface.raumlicht.wled.OtherDeviceException
+import de.soerface.raumlicht.wled.WledDevice
 import de.soerface.raumlicht.wled.LedOutput
 import de.soerface.raumlicht.wled.WledInfo
 import de.soerface.raumlicht.wled.sim.SimulatedRoomScene
@@ -23,6 +28,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeout
 
 /** A device to look for: from a room (saved) or from the finder. */
 data class IdentifyCandidate(
@@ -37,6 +45,13 @@ data class IdentifyCandidate(
     val info: WledInfo? = null,
     /** A device on the USB cable (its MAC): streamed over serial, not to [host]. */
     val usbMac: String? = null,
+    /**
+     * The saved device (from a room). One on a WLED access point is streamed to only once the
+     * WLED at 4.3.2.1 reported its MAC ([de.soerface.raumlicht.wled.DeviceIdentity]).
+     */
+    val device: de.soerface.raumlicht.rooms.RoomDevice? = null,
+    /** The MACs of the other saved devices (for [device]). */
+    val taken: Set<String> = emptySet(),
 )
 
 enum class IdentifyPhase { FRAMING, CAPTURING, RESULT }
@@ -73,7 +88,7 @@ class IdentifyViewModel : ViewModel() {
     val demo: Boolean get() = candidates.isNotEmpty() && candidates.all { it.simulated }
 
     /** Sets the candidates (once; the screen calls it on every composition). */
-    fun setup(list: List<IdentifyCandidate>) {
+    fun setup(list: List<IdentifyCandidate>, context: Context) {
         if (candidates.isNotEmpty() || list.isEmpty()) return
         candidates = list.filter { it.ledCount > 0 }
         if (candidates.isEmpty()) {
@@ -92,15 +107,37 @@ class IdentifyViewModel : ViewModel() {
             demoCamera = DemoCamera(s, viewModelScope, VirtualCameraConfig(jitterPx = 0.3f, noise = 3f, fastNoise = true))
             outputs = sims.mapIndexed { i, d -> d.openOutput(candidates[i].ledCount) }
         } else {
+            // saved devices on a WLED access point: checked to be the WLED at 4.3.2.1 first
+            val checks = ArrayList<WledDevice>()
             outputs = candidates.map { c ->
                 val hub = c.usbMac?.let { de.soerface.raumlicht.usb.UsbWled.hubOrNull }
+                val saved = c.device
                 if (c.usbMac != null && hub != null) de.soerface.raumlicht.usb.UsbWledDevice(c.usbMac, hub).openOutput(c.ledCount)
+                else if (saved != null && saved.viaAp) {
+                    val dev = WledDevices.create(context, saved, taken = c.taken)
+                    checks += dev
+                    dev.openOutput(c.ledCount, c.rgbw)
+                }
                 // the address without port or brackets ("[fd00::5]:8080" -> fd00::5), as for blinking
                 else DdpOutput.udp(
                     runCatching { de.soerface.raumlicht.wled.WledClient.parseHost(c.host).host }.getOrDefault(c.host), c.ledCount, rgbw = c.rgbw,
                     // a WLED on its own access point: bound to it
                     route = de.soerface.raumlicht.discovery.WledApConnector.routeFor(c.host),
                 )
+            }
+            if (checks.isNotEmpty()) {
+                val app = context.applicationContext
+                viewModelScope.launch {
+                    val others = checks.map { dev ->
+                        async { runCatching { withTimeout(CHECK_MILLIS) { dev.info() } }.exceptionOrNull() as? OtherDeviceException }
+                    }.awaitAll().filterNotNull()
+                    // its frames are not sent (the guard refuses): say why it stays dark
+                    if (others.isNotEmpty()) _state.update { st ->
+                        st.copy(error = others.joinToString(" ") { app.getString(R.string.err_ap_other_device, it.name ?: it.mac ?: "?") })
+                    }
+                    showAll()
+                }
+                return
             }
         }
         showAll()
@@ -152,6 +189,10 @@ class IdentifyViewModel : ViewModel() {
         demoCamera?.close()
         scene?.close()
         for (s in sims) s.close()
+    }
+
+    private companion object {
+        const val CHECK_MILLIS = 3_000L
     }
 
     private object NoFrames : FrameSource {

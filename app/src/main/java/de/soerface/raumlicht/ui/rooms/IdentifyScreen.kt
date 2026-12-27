@@ -79,7 +79,7 @@ fun IdentifyRoute(
     actions: @Composable RowScope.(IdentifyCandidate) -> Unit,
 ) {
     val vm: IdentifyViewModel = viewModel()
-    vm.setup(candidates)
+    vm.setup(candidates, LocalContext.current)
     val state by vm.state.collectAsStateWithLifecycle()
     val back = {
         vm.release()
@@ -328,7 +328,12 @@ fun IdentifyDestination(
             return
         }
         val candidates = remember(room.id) {
-            room.devices.map { d -> IdentifyCandidate(d.id, d.label, d.address, d.ledCount, d.rgbw, simulated = d.simulated, usbMac = if (d.usb) d.mac ?: d.id else null) }
+            room.devices.map { d ->
+                IdentifyCandidate(
+                    d.id, d.label, d.address, d.ledCount, d.rgbw, simulated = d.simulated, usbMac = if (d.usb) d.mac ?: d.id else null,
+                    device = d, taken = data?.macsExcept(d.id).orEmpty(),
+                )
+            }
         }
         var renaming by remember { mutableStateOf<String?>(null) }
         IdentifyRoute(candidates, onBack) { c ->

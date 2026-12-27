@@ -212,6 +212,15 @@ anything for 4.3.2.x through the default routing.
   (`RoomsEditor.applyDiscovered`). One AP at a time: a room with strips on two different APs
   reaches only one of them, and a phone with a single Wi-Fi radio leaves the home Wi-Fi (and the
   strips there) while on the AP.
+- **Which WLED answers**: every WLED on its own AP is at 4.3.2.1, so a saved device reached there
+  must report its MAC (`/json/info`, `Mac.match`, the same identity as everywhere else) before
+  anything is sent to it (`wled/DeviceIdentity`): on opening the room, its status polls, Blink and
+  the camera identify. If another WLED answers (the phone is on another WLED's AP) the strip counts
+  as not reachable ("Another device answers on the WLED access point (Kitchen)"), no frames or
+  power commands go out (the DDP sender's guard refuses) and its LED count / name are not saved
+  (`RoomsEditor.updateFromInfo`). Each new network is checked again. A device saved without a MAC
+  takes the first one it reports, unless that MAC is another saved device's. In the finder the
+  WLED at 4.3.2.1 is the saved device with its MAC (`RoomsData.savedAs`), not a new one.
 - **Permissions**: `CHANGE_NETWORK_STATE` (normal, already declared) for `requestNetwork`. A
   `WifiNetworkSpecifier` needs neither location nor `NEARBY_WIFI_DEVICES` (Android scans and
   shows the dialog itself); without location Android does not tell the app the SSID it chose,

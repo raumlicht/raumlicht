@@ -55,6 +55,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import de.soerface.raumlicht.wled.OtherDeviceException
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -329,8 +331,9 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive) {
                 val r = store.room(roomId) ?: break
                 val list = r.devices.filterNot { it.simulated }
+                val saved = store.data()
                 val answers = coroutineScope {
-                    list.map { d -> async { d to runCatching { withTimeout(3_000) { WledDevices.create(app, d).info() } } } }.awaitAll()
+                    list.map { d -> async { d to runCatching { withTimeout(3_000) { WledDevices.create(app, d, taken = saved.macsExcept(d.id)).info() } } } }.awaitAll()
                 }
                 _statuses.value = answers.associate { (d, a) ->
                     val info = a.getOrNull()
@@ -362,21 +365,38 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     fun blink(host: String, ledCount: Int, rgbw: Boolean) =
         blinkWith(host, ledCount) { DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw, route = apRoute(host)) }
 
-    /** Blinks the saved device [d] on its own: over the network (or a WLED's access point) or the USB cable. */
+    /**
+     * Blinks the saved device [d] on its own: over the network, the USB cable, or a WLED's access
+     * point (there only once the WLED at 4.3.2.1 turned out to be [d], see [WledDevices.create]).
+     */
     fun blink(d: RoomDevice, ledCount: Int, rgbw: Boolean) {
         if (!d.usb && !d.viaAp) return blink(d.host, ledCount, rgbw)
-        blinkWith(blinkKey(d), ledCount) { WledDevices.create(app, d).openOutput(ledCount, rgbw) }
+        blinkWith(blinkKey(d), ledCount) {
+            val dev = WledDevices.create(app, d, taken = store.data().macsExcept(d.id))
+            if (d.viaAp) withTimeout(3_000) { dev.info() }
+            dev.openOutput(ledCount, rgbw)
+        }
     }
 
     /** Blinks the WLED on the USB cable with [mac] (the finder's USB row). */
     fun blinkUsb(mac: String, ledCount: Int) =
         blinkWith(usbBlinkKey(mac), ledCount) { de.soerface.raumlicht.usb.UsbWledDevice(mac, UsbWled.get(app).hub).openOutput(ledCount) }
 
-    private fun blinkWith(key: String, ledCount: Int, open: () -> de.soerface.raumlicht.wled.LedOutput) {
+    private fun blinkWith(key: String, ledCount: Int, open: suspend () -> de.soerface.raumlicht.wled.LedOutput) {
         if (_blinking.value != null || ledCount <= 0) return
         _blinking.value = key
         viewModelScope.launch {
-            val out = open()
+            val out = try {
+                open()
+            } catch (e: CancellationException) {
+                _blinking.value = null
+                throw e
+            } catch (e: Exception) {
+                val why = (e as? OtherDeviceException)?.let { app.getString(R.string.err_ap_other_device, it.name ?: it.mac ?: "?") }
+                _message.value = RoomsMessage(app.getString(R.string.msg_blink_failed, why ?: e.message ?: e.toString()))
+                _blinking.value = null
+                return@launch
+            }
             try {
                 Blink.run(ledCount) { out.show(it) }
                 delay(80)
@@ -670,12 +690,11 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         _finder.update { it.copy(scanning = false, more = moreOptions()) }
     }
 
-    /** The saved device that is [found] (same MAC, or same host if it has none), with its room. */
-    fun savedAs(data: RoomsData?, found: FoundDevice): Pair<Room, RoomDevice>? {
-        data ?: return null
-        return data.findByMac(found.mac)
-            ?: data.rooms.firstNotNullOfOrNull { r -> r.devices.firstOrNull { it.mac == null && it.host == found.host }?.let { r to it } }
-    }
+    /**
+     * The saved device that is [found] (same MAC; else one without a MAC at the same host), with
+     * its room: see [RoomsData.savedAs].
+     */
+    fun savedAs(data: RoomsData?, found: FoundDevice): Pair<Room, RoomDevice>? = data?.savedAs(found.mac, found.host)
 
     override fun onCleared() {
         apJob?.cancel()

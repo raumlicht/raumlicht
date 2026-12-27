@@ -796,4 +796,7 @@
     <string name="err_wled_ap">Nicht mit dem WLED-Access-Point verbunden</string>
     <string name="err_wled_ap_hint">Dieser Streifen wird über seinen eigenen Access Point (WLED-AP) erreicht. Versuche es erneut, damit Android sich verbindet, oder verbinde dich in den WLAN-Einstellungen. Ist das WLED jetzt in deinem WLAN, such es erneut.</string>
     <string name="room_ap_offline">Über seinen eigenen Access Point (WLED-AP) erreichbar: \"Erneut versuchen\" fragt Android wieder danach.</string>
+    <string name="err_wled_ap_other">Am WLED-AP antwortet ein anderes Gerät</string>
+    <string name="err_wled_ap_other_hint">Das Handy ist mit dem Access Point eines anderen WLED verbunden, daher wird nichts dorthin gesendet. Verbinde dich in den WLAN-Einstellungen mit dem eigenen Access Point (WLED-AP) dieses Streifens, oder lass die App danach fragen, und versuche es erneut.</string>
+    <string name="err_ap_other_device">Am WLED-AP antwortet ein anderes Gerät (%1$s)</string>
 </resources>

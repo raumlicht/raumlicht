@@ -35,14 +35,21 @@ fun interface PacketSender : Closeable {
 
 /**
  * [PacketSender] over a UDP socket. The host name is resolved on the first send. With a
- * [route] the socket is bound to its network, and made again when that network changes.
+ * [route] the socket is bound to its network, and made again when that network changes. With a
+ * [guard] nothing is sent while it refuses (e.g. another WLED is at the address, [DeviceIdentity]).
  */
-class UdpPacketSender(private val host: String, private val port: Int, private val route: NetworkRoute? = null) : PacketSender {
+class UdpPacketSender(
+    private val host: String,
+    private val port: Int,
+    private val route: NetworkRoute? = null,
+    private val guard: SendGuard? = null,
+) : PacketSender {
     private var socket: DatagramSocket? = null
     private var address: InetAddress? = null
     private var boundTo: Any? = null
 
     override fun send(packet: ByteArray) {
+        guard?.check()
         val addr = address ?: InetAddress.getByName(host).also { address = it }
         if (route != null && socket != null && route.generation() != boundTo) close()
         val s = socket ?: newSocket().also { socket = it }
@@ -315,10 +322,21 @@ class DdpOutput(
             return d.coerceAtMost(max)
         }
 
-        /** A [DdpOutput] sending to [host]:[port] (bound to [route]'s network, if any) with its own IO coroutine scope. */
-        fun udp(host: String, ledCount: Int, port: Int = Ddp.PORT, streamLock: StreamLock? = null, rgbw: Boolean = false, route: NetworkRoute? = null): DdpOutput {
+        /**
+         * A [DdpOutput] sending to [host]:[port] (bound to [route]'s network, if any; only while
+         * [guard] lets it) with its own IO coroutine scope.
+         */
+        fun udp(
+            host: String,
+            ledCount: Int,
+            port: Int = Ddp.PORT,
+            streamLock: StreamLock? = null,
+            rgbw: Boolean = false,
+            route: NetworkRoute? = null,
+            guard: SendGuard? = null,
+        ): DdpOutput {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            return DdpOutput(ledCount, UdpPacketSender(host, port, route), scope, streamLock = streamLock, rgbw = rgbw)
+            return DdpOutput(ledCount, UdpPacketSender(host, port, route, guard), scope, streamLock = streamLock, rgbw = rgbw)
         }
     }
 }

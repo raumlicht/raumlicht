@@ -515,7 +515,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(loading = true, error = null, openingRoomId = roomId) }
             val created = ArrayList<WledDevice>()
             try {
-                store.data()
+                val savedData = store.data()
                 val r = store.room(roomId) ?: throw IllegalStateException(str(R.string.err_room_gone))
                 val inView = if (soloDeviceId != null) listOfNotNull(r.device(soloDeviceId)) else r.devices
                 if (inView.isEmpty()) throw IllegalStateException(str(R.string.err_room_empty))
@@ -534,7 +534,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                             name = d.label,
                             mac = "02000000000${index + 1}",
                         ).also { sims += it }
-                    } else de.soerface.raumlicht.usb.WledDevices.create(getApplication(), d)
+                    } else de.soerface.raumlicht.usb.WledDevices.create(getApplication(), d, taken = savedData.macsExcept(d.id))
                     check(i == created.size - 1)
                 }
                 // ask every device at once; the room opens with those that answer
