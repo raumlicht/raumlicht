@@ -105,11 +105,18 @@ class WledClient(
             else -> "$address:$port"
         }
 
-        /** Accepts `192.168.1.50`, `wled.local:8080`, `[fd00::5]:8080`, `http://10.0.0.2/` and similar. */
+        /**
+         * Accepts `192.168.1.50`, `wled.local:8080`, `fd00::5`, `[fd00::5]:8080`, `http://10.0.0.2/`
+         * and similar. A bare IPv6 address (two or more colons, no brackets) is put in brackets.
+         */
         fun parseHost(host: String): HttpUrl {
             val trimmed = host.trim().trimEnd('/')
             require(trimmed.isNotEmpty()) { "Host must not be empty" }
-            val withScheme = if ("://" in trimmed) trimmed else "http://$trimmed"
+            val withScheme = when {
+                "://" in trimmed -> trimmed
+                !trimmed.startsWith("[") && trimmed.count { it == ':' } >= 2 -> "http://[$trimmed]"
+                else -> "http://$trimmed"
+            }
             val url = withScheme.toHttpUrlOrNull()
                 ?: throw IllegalArgumentException("Invalid host: $host")
             return url.newBuilder().encodedPath("/").query(null).fragment(null).build()

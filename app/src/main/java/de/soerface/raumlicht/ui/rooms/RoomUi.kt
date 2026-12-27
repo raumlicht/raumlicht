@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.Layout
 import de.soerface.raumlicht.ui.DeviceStatus
 import de.soerface.raumlicht.ui.LocalNetworkPermission
@@ -70,8 +69,9 @@ fun DeviceStatus.summary(): String = listOfNotNull(
 
 /**
  * One device: status dot, name, details, and actions on the right ([actions]: Blink, menu ...).
- * If the actions leave too little room for the name and address (narrow screen, large font),
- * they go on a line of their own below, at the right, and the name gets the full width.
+ * If next to the actions the name or the detail line (with the address at its end) would be cut
+ * off (narrow screen, large font, long name), the actions go on a line of their own below, at
+ * the right, and name and details get the full width.
  */
 @Composable
 fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Boolean = false, actions: @Composable () -> Unit = {}) {
@@ -102,9 +102,9 @@ fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Bo
     ) { (info, acts), c ->
         val width = c.maxWidth
         val actsWidth = acts.maxIntrinsicWidth(c.maxHeight)
-        // the room name and address need: what they take, at most ~ an IP address in large type
-        val infoNeeds = minOf(info.maxIntrinsicWidth(c.maxHeight), DEVICE_INFO_MIN.roundToPx())
-        if (actsWidth == 0 || actsWidth + infoNeeds <= width) {
+        // the width name and detail line take on one line each, uncut (dot and spacing included)
+        val infoNeeds = info.maxIntrinsicWidth(c.maxHeight)
+        if (!DeviceRowLayout.actionsBelow(width, infoNeeds, actsWidth)) {
             val a = acts.measure(c.copy(minWidth = 0, minHeight = 0))
             val i = info.measure(c.copy(minWidth = width - a.width, maxWidth = width - a.width, minHeight = 0))
             val h = maxOf(a.height, i.height)
@@ -123,8 +123,15 @@ fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Bo
     }
 }
 
-/** Room a device's name and address keep next to its actions before these go on their own line. */
-private val DEVICE_INFO_MIN = 150.sp
+/** [DeviceRow]'s choice of line for the actions. */
+object DeviceRowLayout {
+    /**
+     * Whether the actions ([actionsWidth]) go below the name and details: when beside them in
+     * [width] the name or details ([infoWidth] uncut) would be cut off. Never without actions.
+     */
+    fun actionsBelow(width: Int, infoWidth: Int, actionsWidth: Int): Boolean =
+        actionsWidth > 0 && infoWidth + actionsWidth > width
+}
 
 /** A dialog asking for an optional name. */
 @Composable
