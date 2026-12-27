@@ -14,6 +14,21 @@ enum class Connection {
 }
 
 /**
+ * The WLED's own access point the device was reached on (see [de.soerface.raumlicht.discovery.WledAp]):
+ * the app asks Android for this network again when the room is opened.
+ *
+ * @property ssid the AP's name, null if not known (then any AP whose name starts with "WLED")
+ * @property password the AP's password, null if not known (then WLED's default "wled1234")
+ * @property open the AP has no password
+ */
+@Serializable
+data class ApLink(
+    val ssid: String? = null,
+    val password: String? = null,
+    val open: Boolean = false,
+)
+
+/**
  * A saved WLED device. It belongs to exactly one [Room] (it is stored inside it).
  *
  * @property id stable id: the MAC address (12 lowercase hex digits) when known, else a generated
@@ -24,6 +39,8 @@ enum class Connection {
  * @property rgbw the strip has a white channel: frames are sent as DDP RGBW (4 bytes per LED).
  * @property connection network or USB cable; a USB device has its MAC as [id] and [USB_HOST] as
  *   host when added over USB (a device switched to USB keeps its network host, unused meanwhile).
+ * @property ap reached on the WLED's own access point (its [host] is then 4.3.2.1), null on a
+ *   normal network.
  */
 @Serializable
 data class RoomDevice(
@@ -38,8 +55,15 @@ data class RoomDevice(
     /** In-app simulated device (demo rooms only, never saved). */
     val simulated: Boolean = false,
     val connection: Connection = Connection.NETWORK,
+    val ap: ApLink? = null,
 ) {
     val usb: Boolean get() = connection == Connection.USB
+
+    /**
+     * Reached on a WLED access point: its sockets are bound to that Wi-Fi (never the default
+     * routing, which would send 4.3.2.1 out to the internet).
+     */
+    val viaAp: Boolean get() = !usb && !simulated && (ap != null || de.soerface.raumlicht.discovery.WledAp.isApHost(host))
 
     /** What to call the device in the UI. */
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: wledName?.takeIf { it.isNotBlank() } ?: address
@@ -150,6 +174,8 @@ object RoomsEditor {
         info: WledInfo?,
         newId: () -> String,
         name: String? = null,
+        /** The WLED access point it was reached on, null on a normal network. */
+        ap: ApLink? = null,
     ): RoomsData {
         val room = data.room(roomId) ?: throw IllegalArgumentException("No room $roomId")
         val mac = Mac.normalize(info?.mac)
@@ -160,13 +186,14 @@ object RoomsEditor {
         if (same != null) {
             return updateDevice(data, same.id) { d ->
                 // added by its address: reached over the network (again)
-                d.copy(host = h, name = name?.trim()?.ifEmpty { null } ?: d.name, connection = Connection.NETWORK).withInfo(info)
+                d.copy(host = h, name = name?.trim()?.ifEmpty { null } ?: d.name, connection = Connection.NETWORK, ap = ap).withInfo(info)
             }
         }
         val device = RoomDevice(
             id = mac ?: newId(),
             host = h,
             name = name?.trim()?.ifEmpty { null },
+            ap = ap,
         ).withInfo(info)
         return updateRoom(data, roomId) { it.copy(devices = it.devices + device) }
     }
@@ -238,18 +265,23 @@ object RoomsEditor {
 
     /**
      * The finder saw devices (MAC to host): saved devices with one of these MACs whose host
-     * differs get the new address (a DHCP change). Returns [data] itself if nothing changed.
+     * differs get the new address (a DHCP change). A device seen on a WLED access point
+     * ([apByMac], its host 4.3.2.1) remembers that AP (what it knew is kept unless the AP says
+     * otherwise); one seen on a normal network forgets its AP. Returns [data] itself if nothing
+     * changed.
      */
-    fun applyDiscovered(data: RoomsData, hostsByMac: Map<String, String>): RoomsData {
+    fun applyDiscovered(data: RoomsData, hostsByMac: Map<String, String>, apByMac: Map<String, ApLink> = emptyMap()): RoomsData {
         var changed = false
         val rooms = data.rooms.map { r ->
             r.copy(devices = r.devices.map { d ->
                 val mac = d.mac ?: Mac.normalize(d.id)
                 val host = mac?.let { hostsByMac[it] }
-                if (host != null && !host.equals(d.host, ignoreCase = true) && !d.simulated && !d.usb) {
-                    changed = true
-                    d.copy(host = host)
-                } else d
+                if (host == null || d.simulated || d.usb) return@map d
+                val seen = apByMac[mac]
+                val ap = seen?.let { n -> ApLink(n.ssid ?: d.ap?.ssid, if (n.open) null else n.password ?: d.ap?.password, n.open) }
+                val updated = d.copy(host = if (host.equals(d.host, ignoreCase = true)) d.host else host, ap = ap)
+                if (updated != d) changed = true
+                updated
             })
         }
         return if (changed) data.copy(rooms = rooms) else data

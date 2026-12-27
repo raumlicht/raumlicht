@@ -161,9 +161,13 @@ fun RoomRoute(
                                     onRemove = { removing = d },
                                 )
                             }
-                            d.mac?.let {
+                            listOfNotNull(
+                                d.mac?.let { stringResource(R.string.mac_address, Mac.pretty(it)) },
+                                // reached on the WLED's own access point: which one
+                                if (d.viaAp) d.ap?.ssid?.let { stringResource(R.string.ap_device, it) } ?: stringResource(R.string.ap_device_unknown) else null,
+                            ).joinToString(" · ").ifEmpty { null }?.let {
                                 Text(
-                                    stringResource(R.string.mac_address, Mac.pretty(it)),
+                                    it,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(start = 22.dp, bottom = 4.dp),

@@ -23,6 +23,11 @@ import de.soerface.raumlicht.discovery.ScanTarget
 import de.soerface.raumlicht.discovery.SweepPart
 import de.soerface.raumlicht.discovery.VpnHint
 import de.soerface.raumlicht.discovery.WledFinder
+import de.soerface.raumlicht.discovery.ApRoute
+import de.soerface.raumlicht.discovery.WledAp
+import de.soerface.raumlicht.discovery.WledApConnector
+import de.soerface.raumlicht.rooms.ApLink
+import de.soerface.raumlicht.wled.routedThrough
 import de.soerface.raumlicht.rooms.Room
 import de.soerface.raumlicht.rooms.RoomDevice
 import de.soerface.raumlicht.rooms.RoomsData
@@ -95,6 +100,8 @@ data class FinderState(
     val vpnHints: List<VpnHint> = emptyList(),
     /** By [FoundDevice.key]: found devices the default routing reaches through another network. */
     val routeWarnings: Map<String, RouteWarning> = emptyMap(),
+    /** A WLED access point is one of the networks (the app's own request, or joined in the settings). */
+    val wledAp: Boolean = false,
 ) {
     /** The network [network] (a [FoundDevice.network]) as shown, or null. */
     fun networkOf(network: String?): NetworkProgress? = network?.let { n -> networks.firstOrNull { it.network == n } }
@@ -286,7 +293,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             _message.value = null
             try {
                 val i = info ?: try {
-                    withTimeout(4_000) { WledClient(h).info() }
+                    withTimeout(4_000) { clientFor(h).info() }
                 } catch (e: Exception) {
                     if (!evenIfOffline) {
                         _message.value = RoomsMessage(app.getString(R.string.msg_cannot_reach, h, (e.message ?: e.toString()).removePrefix("Cannot reach $h: ")), retryHost = h)
@@ -298,8 +305,10 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                     _message.value = RoomsMessage(app.getString(R.string.msg_not_wled, h))
                     return@launch
                 }
+                // on a WLED's own access point: remember which one, to ask Android for it again
+                val ap = if (WledAp.isApHost(h)) apLinkFor(h, i?.mac) else null
                 val target = roomId ?: createRoom(null)
-                store.update { RoomsEditor.addDevice(it, target, h, i, newId = { UUID.randomUUID().toString().take(8) }) }
+                store.update { RoomsEditor.addDevice(it, target, h, i, newId = { UUID.randomUUID().toString().take(8) }, ap = ap) }
                 _message.value = RoomsMessage(app.getString(R.string.msg_added, i?.name?.ifBlank { null } ?: h), isError = false)
                 onAdded(target)
             } catch (e: RoomsEditor.DeviceInOtherRoom) {
@@ -351,11 +360,11 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      * to its own effect after its realtime timeout.
      */
     fun blink(host: String, ledCount: Int, rgbw: Boolean) =
-        blinkWith(host, ledCount) { DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw) }
+        blinkWith(host, ledCount) { DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw, route = apRoute(host)) }
 
-    /** Blinks the saved device [d] on its own: over the network or the USB cable. */
+    /** Blinks the saved device [d] on its own: over the network (or a WLED's access point) or the USB cable. */
     fun blink(d: RoomDevice, ledCount: Int, rgbw: Boolean) {
-        if (!d.usb) return blink(d.host, ledCount, rgbw)
+        if (!d.usb && !d.viaAp) return blink(d.host, ledCount, rgbw)
         blinkWith(blinkKey(d), ledCount) { WledDevices.create(app, d).openOutput(ledCount, rgbw) }
     }
 
@@ -423,6 +432,68 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- WLED access point ----
+
+    private val apConnector = WledApConnector.get(application)
+    /** The app's own request for a WLED access point. */
+    val apState: StateFlow<WledApConnector.State> = apConnector.state
+    /** Android can be asked for the AP (10+); before that it is joined in the settings. */
+    val apSupported: Boolean get() = apConnector.supported
+    /** Password and "open" of the AP the finder connected to (remembered with the devices found there). */
+    private var apCredentials: Pair<String?, Boolean>? = null
+    private var apJob: Job? = null
+
+    /**
+     * Asks Android for a WLED access point ([ssid] as typed: empty is any "WLED…" AP, see
+     * [WledAp.ssidMatch]; [password] unless [open]) and searches again once connected (the AP is
+     * then one of the networks, and 4.3.2.1 is found there). Held until the finder closes.
+     */
+    fun apConnect(ssid: String, password: String, open: Boolean) {
+        val match = WledAp.ssidMatch(ssid)
+        apCredentials = (if (open) null else password) to open
+        apConnector.connect(WledApConnector.FINDER, match, if (open) null else password)
+        apJob?.cancel()
+        apJob = viewModelScope.launch {
+            if (apConnector.awaitConnected(AP_WAIT_MILLIS)) {
+                // Android may need a moment to give the network its address
+                delay(500)
+                scan()
+            }
+        }
+    }
+
+    /** Lets the AP go at once. */
+    fun apDisconnect() {
+        apJob?.cancel()
+        apConnector.disconnect()
+    }
+
+    /** The finder shows: it keeps an AP it connected to (again after a rotation). */
+    fun apHoldFinder() = apConnector.hold(WledApConnector.FINDER)
+
+    /** The finder closed: the AP stays a little longer (the room may take it over), then goes. */
+    fun apReleaseFinder() = apConnector.release(WledApConnector.FINDER)
+
+    /** The route for [host]: bound to a WLED access point if it is on one ([WledAp.isApHost]), else none (default routing). */
+    private fun apRoute(host: String, link: ApLink? = null): ApRoute? =
+        if (WledAp.isApHost(host)) ApRoute(apConnector, link) else null
+
+    /** A client for [host]: bound to the WLED access point if it is on one. */
+    private fun clientFor(host: String): WledClient =
+        apRoute(host)?.let { WledClient(host, WledClient.defaultHttpClient.routedThrough(it)) } ?: WledClient(host)
+
+    /**
+     * What to remember for the device at [host] on a WLED access point: the AP's name (WLED's
+     * `/json/cfg`, else what Android says) and its password as the finder used it; what the saved
+     * device with [mac] knew is kept otherwise.
+     */
+    private suspend fun apLinkFor(host: String, mac: String?): ApLink {
+        val config = runCatching { withTimeout(3_000) { WledAp.parseApConfig(clientFor(host).config()) } }.getOrNull()
+        val old = store.data().findByMac(mac)?.second?.ap
+        val creds = apCredentials
+        return WledAp.linkFor(config, apConnector.connectedSsid, creds?.first, creds?.second, old)
+    }
+
     // ---- finder ----
 
     /**
@@ -449,6 +520,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             scanning = true,
             networks = sweeps.map { it.progress },
             vpnHints = ScanPlan.vpnHints(snapshot.networks, snapshot.interfaces, targets),
+            wledAp = targets.any { it.kind == NetKind.WLED_AP },
             error = when {
                 targets.isNotEmpty() -> null
                 ScanPlan.localWithoutIpv4(snapshot.networks, snapshot.interfaces, targets) -> app.getString(R.string.finder_no_ipv4)
@@ -549,7 +621,10 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             }
             // saved devices whose address changed (DHCP): update by MAC
             val byMac = finder.found.value.mapNotNull { d -> d.mac?.let { it to d.host } }.filter { WledFinder.isIpv4(it.second) }.toMap()
-            if (byMac.isNotEmpty()) store.update { RoomsEditor.applyDiscovered(it, byMac) }
+            // devices on a WLED access point: which one (asked only for saved devices)
+            val apByMac = byMac.filter { (mac, host) -> WledAp.isApHost(host) && store.data().findByMac(mac) != null }
+                .mapValues { (mac, host) -> apLinkFor(host, mac) }
+            if (byMac.isNotEmpty()) store.update { RoomsEditor.applyDiscovered(it, byMac, apByMac) }
             collect.cancel()
             progress.cancel()
             val warnings = withContext(Dispatchers.IO) { routeWarnings(finder.found.value) }
@@ -603,12 +678,17 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        apJob?.cancel()
+        apConnector.release(WledApConnector.FINDER)
         scanJob?.cancel()
         watchJob?.cancel()
     }
 
     companion object {
         const val MDNS_MILLIS = 8_000L
+
+        /** How long the finder waits for Android's AP dialog and the connection. */
+        const val AP_WAIT_MILLIS = 120_000L
 
         /** What [blinking] holds while device [d] blinks on its own. */
         fun blinkKey(d: RoomDevice): String = if (d.usb) usbBlinkKey(d.mac ?: d.id) else d.host

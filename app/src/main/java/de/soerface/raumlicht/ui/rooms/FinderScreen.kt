@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +97,11 @@ fun FinderRoute(
     LaunchedEffect(Unit) {
         roomsViewModel.clearMessage()
         roomsViewModel.scan()
+    }
+    // a WLED access point the finder connected to stays while the finder shows (and a little longer)
+    DisposableEffect(Unit) {
+        roomsViewModel.apHoldFinder()
+        onDispose { roomsViewModel.apReleaseFinder() }
     }
     val room = target?.let { data?.room(it) }
     val add: (String, de.soerface.raumlicht.wled.WledInfo?) -> Unit = { h, info ->
@@ -178,6 +184,8 @@ fun FinderRoute(
                     modifier = Modifier.fillMaxWidth(),
                 ) { Icon(RlIcons.Camera, null, Modifier.size(18.dp)); Text(stringResource(R.string.roomsetup_identify), Modifier.padding(start = 8.dp)) }
             }
+
+            WledApSection(roomsViewModel, joined = finder.wledAp, expandedAtFirst = !finder.scanning && finder.found.isEmpty())
 
             if (!finder.scanning) {
                 SearchFurther(
@@ -269,7 +277,11 @@ private fun FoundRow(
             },
             enabled = !blinking && blinkingHost == null,
         ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, status.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
-        de.soerface.raumlicht.wled.WledWebUi.url(f.host)?.let { url ->
+        // not for a WLED on the app's own AP connection: the browser cannot use that network
+        val apOwn by roomsViewModel.apState.collectAsStateWithLifecycle()
+        val webUi = de.soerface.raumlicht.wled.WledWebUi.url(f.host)
+            ?.takeUnless { de.soerface.raumlicht.discovery.WledAp.isApHost(f.host) && apOwn is de.soerface.raumlicht.discovery.WledApConnector.State.Connected }
+        webUi?.let { url ->
             val context = LocalContext.current
             IconButton(onClick = {
                 try {
@@ -424,6 +436,7 @@ private fun NetKind.label(): String = stringResource(
         NetKind.HOTSPOT -> R.string.finder_kind_hotspot
         NetKind.TETHERING -> R.string.finder_kind_tethering
         NetKind.CUSTOM -> R.string.finder_kind_custom
+        NetKind.WLED_AP -> R.string.finder_kind_wled_ap
     },
 )
 

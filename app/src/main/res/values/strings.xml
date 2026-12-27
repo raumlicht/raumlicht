@@ -771,4 +771,30 @@
     <string name="walk_need_second_angle">Now step to the side, about a quarter turn around the setup.</string>
     <string name="walk_flat">Your strip is flat – the 2D map is all you need.</string>
     <string name="walk_all_located">Every LED is located.</string>
+    <!-- WLED's own access point (finder section, room) -->
+    <string name="finder_kind_wled_ap">WLED access point</string>
+    <string name="ap_title">Connect directly to a WLED (WLED-AP)</string>
+    <string name="ap_help">A WLED without Wi-Fi (or that cannot reach it) opens its own access point, \"WLED-AP\" by default, password \"wled1234\". Raumlicht can connect to it and control the WLED directly. That network has no internet: the phone may leave your Wi-Fi meanwhile, other apps keep using mobile data.</string>
+    <string name="ap_ssid">Access point name</string>
+    <string name="ap_ssid_hint">Empty: any whose name starts with \"WLED\". A renamed one: its name (or the start of it followed by *).</string>
+    <string name="ap_password">Password</string>
+    <string name="ap_open">Open network (no password)</string>
+    <string name="ap_password_short">At least 8 characters (or tick \"open network\").</string>
+    <string name="ap_password_long">At most 63 characters.</string>
+    <string name="ap_password_ascii">Only letters, digits and ASCII punctuation.</string>
+    <string name="ap_connect">Connect</string>
+    <string name="ap_disconnect">Disconnect</string>
+    <string name="ap_connecting">Android looks for the access point: choose it in the dialog that opens.</string>
+    <string name="ap_connected">Connected to %s. Searching for the WLED at 4.3.2.1…</string>
+    <string name="ap_connected_unknown">Connected to the WLED access point. Searching for the WLED at 4.3.2.1…</string>
+    <string name="ap_lost">Connection to %s lost (out of range, switched off, or the WLED joined its Wi-Fi). Android connects again when it is back.</string>
+    <string name="ap_unavailable">No connection: no matching access point found, wrong password, or the dialog was cancelled.</string>
+    <string name="ap_old_android">On this Android version the app cannot pick the network itself. Connect the phone to the WLED\'s access point (\"WLED-AP\", password \"wled1234\") in the Wi-Fi settings, allow it to stay connected without internet, then come back and search again: the WLED is found at 4.3.2.1.</string>
+    <string name="ap_open_settings">Open Wi-Fi settings</string>
+    <string name="ap_joined">The phone is connected to a WLED access point: the WLED there (4.3.2.1) is found by the search.</string>
+    <string name="ap_device">on WLED access point %s</string>
+    <string name="ap_device_unknown">on a WLED access point</string>
+    <string name="err_wled_ap">Not connected to the WLED access point</string>
+    <string name="err_wled_ap_hint">This strip is reached through its own access point (WLED-AP). Try again to let Android connect to it, or connect in the Wi-Fi settings. If the WLED is on your Wi-Fi now, search for it again.</string>
+    <string name="room_ap_offline">Reached through its own access point (WLED-AP): \"Try again\" asks Android for it again.</string>
 </resources>

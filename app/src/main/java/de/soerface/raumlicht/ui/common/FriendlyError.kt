@@ -20,6 +20,8 @@ fun friendlyError(raw: String): FriendlyError {
     return when {
         // the USB cable (usb/SerialWledLink): before the network cases ("timeout" is in both)
         low.startsWith("usb:") -> FriendlyError(R.string.err_usb, R.string.err_usb_hint, raw)
+        // a strip on its own access point while the phone is not on it (discovery/ApRoute)
+        de.soerface.raumlicht.discovery.WledAp.NOT_CONNECTED in low -> FriendlyError(R.string.err_wled_ap, R.string.err_wled_ap_hint, raw)
         UNREACHABLE.any { it in low } -> FriendlyError(R.string.err_unreachable, R.string.err_unreachable_hint, raw)
         "permission" in low || "eperm" in low -> FriendlyError(R.string.err_permission, R.string.err_permission_hint, raw)
         "not a wled" in low || "kein wled" in low || "json" in low || "serial" in low -> FriendlyError(R.string.err_not_wled, R.string.err_not_wled_hint, raw)

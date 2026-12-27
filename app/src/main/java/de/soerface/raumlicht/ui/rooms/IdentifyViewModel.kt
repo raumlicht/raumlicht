@@ -96,7 +96,11 @@ class IdentifyViewModel : ViewModel() {
                 val hub = c.usbMac?.let { de.soerface.raumlicht.usb.UsbWled.hubOrNull }
                 if (c.usbMac != null && hub != null) de.soerface.raumlicht.usb.UsbWledDevice(c.usbMac, hub).openOutput(c.ledCount)
                 // the address without port or brackets ("[fd00::5]:8080" -> fd00::5), as for blinking
-                else DdpOutput.udp(runCatching { de.soerface.raumlicht.wled.WledClient.parseHost(c.host).host }.getOrDefault(c.host), c.ledCount, rgbw = c.rgbw)
+                else DdpOutput.udp(
+                    runCatching { de.soerface.raumlicht.wled.WledClient.parseHost(c.host).host }.getOrDefault(c.host), c.ledCount, rgbw = c.rgbw,
+                    // a WLED on its own access point: bound to it
+                    route = de.soerface.raumlicht.discovery.WledApConnector.routeFor(c.host),
+                )
             }
         }
         showAll()

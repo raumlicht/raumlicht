@@ -52,6 +52,8 @@ import de.soerface.raumlicht.map.PaintSession
 import de.soerface.raumlicht.map.PaintTool
 import de.soerface.raumlicht.map.StrokeSize
 import de.soerface.raumlicht.data.RoomStore
+import de.soerface.raumlicht.discovery.WledAp
+import de.soerface.raumlicht.discovery.WledApConnector
 import de.soerface.raumlicht.data.DemoRooms
 import de.soerface.raumlicht.calibration.sim.DemoScene3D
 import de.soerface.raumlicht.calibration.sim.VirtualLayout3D
@@ -517,6 +519,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val r = store.room(roomId) ?: throw IllegalStateException(str(R.string.err_room_gone))
                 val inView = if (soloDeviceId != null) listOfNotNull(r.device(soloDeviceId)) else r.devices
                 if (inView.isEmpty()) throw IllegalStateException(str(R.string.err_room_empty))
+                // strips on a WLED's own access point: ask Android for it (once: one AP at a time)
+                inView.firstOrNull { it.viaAp }?.let { holdAp(it.ap) }
                 // the 3D demo room: its strips' 2D layouts are the front view of its 3D scene
                 val demo3D = if (r.id == DemoRooms.three.id) demo3DLayout(r) else null
                 // the devices: simulated ones in demo rooms, else WLED over the network
@@ -711,8 +715,32 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** The room holds a WLED access point ([WledApConnector.ROOM]) while it is open. */
+    private var apHeld = false
+
+    /**
+     * Makes sure the WLED access point [link] is connected while the room is open: holds the one
+     * that is there (the finder's request, or joined in the settings), else asks Android for it
+     * (Android 10+; it may show its dialog) and waits for it. Without it the strips there are offline.
+     */
+    private suspend fun holdAp(link: de.soerface.raumlicht.rooms.ApLink?) {
+        val c = WledApConnector.get(getApplication())
+        apHeld = true
+        if (c.network(link) != null) {
+            c.hold(WledApConnector.ROOM)
+            return
+        }
+        if (!c.supported) return
+        c.connect(WledApConnector.ROOM, WledAp.ssidMatch(link), WledAp.passwordFor(link))
+        if (c.awaitConnected(AP_WAIT_MILLIS)) delay(500) // the network's address may come a moment later
+    }
+
     fun disconnect() {
         resumeOnReturn = false
+        if (apHeld) {
+            apHeld = false
+            WledApConnector.get(getApplication()).release(WledApConnector.ROOM)
+        }
         stopPlaylist()
         openJob?.cancel()
         openJob = null
@@ -2194,6 +2222,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         const val MAX_LATENCY_MS = 300
         const val POLL_MILLIS = 4_000L
         const val INFO_TIMEOUT_MILLIS = 4_000L
+
+        /** How long opening a room waits for Android's WLED AP dialog and the connection. */
+        const val AP_WAIT_MILLIS = 60_000L
+
         /** Layout of each simulated strip in a demo room, by its place in the room. */
         val DEMO_SHAPES = listOf(LayoutShape.FREEFORM, LayoutShape.S_CURVE, LayoutShape.SPIRAL, LayoutShape.ZIGZAG)
 

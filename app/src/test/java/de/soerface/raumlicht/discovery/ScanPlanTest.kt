@@ -245,9 +245,11 @@ class ScanPlanTest {
             listOf("WIFI 192.168.178.0/24", "HOTSPOT 10.42.0.0/24", "HOTSPOT 192.168.43.0/24", "TETHERING 192.168.42.0/24"),
             targets.map { it.id },
         )
-        // a single Wi-Fi without a default route (e.g. WLED's own access point) stays Wi-Fi
+        // a single Wi-Fi without a default route stays Wi-Fi (WLED's own access point is its own kind)
+        val noGateway = SeenNetwork(NetKind.WIFI, false, listOf("wlan0"), listOf("10.0.0.10" to 24), handle = 100, hasDefaultRoute = false)
+        assertEquals(NetKind.WIFI, ScanPlan.targets(listOf(noGateway), emptyList()).single().kind)
         val wledAp = SeenNetwork(NetKind.WIFI, false, listOf("wlan0"), listOf("4.3.2.10" to 24), handle = 100, hasDefaultRoute = false)
-        assertEquals(NetKind.WIFI, ScanPlan.targets(listOf(wledAp), emptyList()).single().kind)
+        assertEquals(NetKind.WLED_AP, ScanPlan.targets(listOf(wledAp), emptyList()).single().kind)
         // the hotspot alone does not count as a local network for a VPN (it shares mobile data)
         val vpn = SeenNetwork(NetKind.VPN, false, listOf("tun0"), listOf("10.8.0.6" to 24), handle = 200)
         assertEquals(listOf("HOTSPOT 10.42.0.0/24"), ScanPlan.targets(listOf(cellular, local, vpn), emptyList()).map { it.id })

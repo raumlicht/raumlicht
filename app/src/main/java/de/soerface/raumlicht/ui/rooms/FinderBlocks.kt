@@ -32,6 +32,7 @@ object FinderBlocks {
     /** Wi-Fi, Ethernet, hotspot, tethering, VPN, USB, typed-in ranges, then everything else. */
     private fun rank(kind: NetKind): Int = when (kind) {
         NetKind.WIFI -> 0
+        NetKind.WLED_AP -> 0
         NetKind.ETHERNET -> 1
         NetKind.HOTSPOT -> 2
         NetKind.TETHERING -> 3

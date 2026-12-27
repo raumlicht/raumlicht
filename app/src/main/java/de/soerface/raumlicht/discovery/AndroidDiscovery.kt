@@ -95,6 +95,7 @@ object LocalNetworkInfo {
                     hasDefaultRoute = lp.routes.any { it.isDefaultRoute },
                     hasIpv6 = lp.linkAddresses.any { a -> a.address.let { it is Inet6Address && !it.isLinkLocalAddress } },
                     hasNat64 = Build.VERSION.SDK_INT >= 30 && lp.nat64Prefix != null,
+                    gateways = lp.routes.filter { it.isDefaultRoute }.mapNotNull { r -> r.gateway?.takeIf { it is Inet4Address }?.hostAddress },
                 )
             }
         }.orEmpty()

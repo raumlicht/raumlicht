@@ -1,7 +1,7 @@
 package de.soerface.raumlicht.discovery
 
 /** What kind of network a sweep runs on (for its label). */
-enum class NetKind { WIFI, ETHERNET, VPN, HOTSPOT, TETHERING, CUSTOM }
+enum class NetKind { WIFI, ETHERNET, VPN, HOTSPOT, TETHERING, CUSTOM, WLED_AP }
 
 /** IPv4 helpers on unsigned values held in a Long (0..2^32-1). */
 object Ipv4 {
@@ -71,6 +71,8 @@ data class SeenNetwork(
     val hasIpv6: Boolean = false,
     /** Android found NAT64 on it (API 30+). Only logged. */
     val hasNat64: Boolean = false,
+    /** Gateways of its default routes (IPv4): 4.3.2.1 on a WLED access point. */
+    val gateways: List<String> = emptyList(),
 )
 
 /**
@@ -229,6 +231,8 @@ object ScanPlan {
      * local-only is tethering.
      */
     fun kindOf(n: SeenNetwork, networks: List<SeenNetwork>): NetKind = when {
+        // a WLED's own access point (no internet; the app's own request or joined in the settings)
+        n.kind == NetKind.WIFI && !n.cellular && WledAp.isApLink(n.addresses, n.gateways) -> NetKind.WLED_AP
         n.kind == NetKind.WIFI && n.localOnly -> NetKind.HOTSPOT
         n.kind == NetKind.WIFI && !n.hasDefaultRoute &&
             networks.any { it !== n && it.kind == NetKind.WIFI && !it.cellular && !it.localOnly && it.hasDefaultRoute } -> NetKind.HOTSPOT
@@ -239,6 +243,15 @@ object ScanPlan {
     /** A Wi-Fi or Ethernet the phone is a client of is connected (not just its own hotspot). */
     private fun hasLocal(networks: List<SeenNetwork>): Boolean =
         networks.any { !it.cellular && kindOf(it, networks).let { k -> k == NetKind.WIFI || k == NetKind.ETHERNET } }
+
+    /**
+     * Whether a WLED access point is connected (asked for by the app, or joined in the system
+     * settings): devices there (4.3.2.1) are reached bound to it.
+     */
+    fun wledAps(seen: List<SeenNetwork>, interfaces: List<SeenInterface>): List<SeenNetwork> {
+        val networks = live(seen, interfaces)
+        return networks.filter { kindOf(it, networks) == NetKind.WLED_AP }
+    }
 
     /**
      * A Wi-Fi or Ethernet network works over IPv6 but there is nothing to sweep ([targets] is
@@ -305,7 +318,7 @@ object ScanPlan {
         val d = networks.firstOrNull { it.handle != null && it.handle == default } ?: return false
         if (d.cellular) return false
         val k = kindOf(d, networks)
-        return k == NetKind.WIFI || k == NetKind.ETHERNET || (k == NetKind.VPN && hasLocal(networks))
+        return k == NetKind.WIFI || k == NetKind.ETHERNET || k == NetKind.WLED_AP || (k == NetKind.VPN && hasLocal(networks))
     }
 
     /** How to reach a typed-in range: through one of the networks, the default routing, or not at all. */
@@ -445,7 +458,8 @@ object ScanPlan {
      * different device with the same address.
      */
     fun routedElsewhere(source: String?, target: ScanTarget): Boolean =
-        target.handle != null && source != null && target.localAddresses.isNotEmpty() && source !in target.localAddresses
+        // devices on a WLED access point are always reached bound to it, never by the default routing
+        target.kind != NetKind.WLED_AP && target.handle != null && source != null && target.localAddresses.isNotEmpty() && source !in target.localAddresses
 }
 
 /** A range typed in by the user: CIDR, from–to, or one address. */

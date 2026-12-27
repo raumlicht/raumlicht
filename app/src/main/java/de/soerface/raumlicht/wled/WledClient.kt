@@ -34,6 +34,9 @@ class WledClient(
     /** Other WLED devices this one knows (`/json/nodes`, from WLED's UDP sync). */
     suspend fun nodes(): List<WledNode> = decode<WledNodes>(get("json/nodes")).nodes
 
+    /** WLED's settings (`/json/cfg`, passwords left out), as text. */
+    suspend fun config(): String = get("json/cfg")
+
     /** Turns the strip on or off. Returns the new state as reported by WLED. */
     suspend fun setOn(on: Boolean): WledState {
         val body = buildJsonObject {
