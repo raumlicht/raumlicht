@@ -23,7 +23,7 @@ data class EffectParams(
     /** Origin of the radial effects, in effect space (see [EffectSpace]). */
     val originX: Float = 0.5f,
     val originY: Float = 0.5f,
-    /** Direction of Spin: [Direction3D.DOWN] clockwise seen from above, else counter-clockwise. */
+    /** Direction of Spin: [Direction3D.DOWN] clockwise seen from above (in 2D: on the map), else counter-clockwise. */
     val direction3D: Direction3D = Direction3D.UP,
     /** Origin in 3D (Ripple's and Breathe's centre, Spin's axis), in normalized 3D effect space (see [EffectSpace]); used with a 3D map. */
     val origin3X: Float = 0.5f,
@@ -92,8 +92,6 @@ enum class EffectKind(
     val usesColor: Boolean,
     val sizeLabel: String,
     val defaults: EffectParams,
-    /** Needs a 3D map (offered only with one). */
-    val needs3D: Boolean = false,
     /** The 3D directions to choose from, with their labels (empty: none). */
     val directions3D: List<Pair<Direction3D, String>> = emptyList(),
     /** Uses the 3D origin (tap an LED in the 3D view to move it). */
@@ -156,26 +154,24 @@ enum class EffectKind(
         musicDefaults = listOf(MusicReaction.BEAT.of(0f), MusicReaction.LEVEL_BRIGHTNESS.of(0.3f)),
     ),
     SPIN(
-        "Spin", "A lighthouse beam turns around a vertical axis. Tap an LED in the 3D view to move the axis.",
-        usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Beam",
+        "Spin", "A lighthouse beam turns around an axis: a vertical one in the room in 3D, in the plane of the map in 2D. Tap an LED to move the axis.",
+        usesDirection = false, usesOrigin = true, usesColor = false, sizeLabel = "Beam",
         defaults = EffectParams(size = 0.3f, palette = EffectPalette.RAINBOW, direction3D = Direction3D.DOWN),
-        needs3D = true, usesOrigin3D = true,
+        usesOrigin3D = true,
         directions3D = listOf(Direction3D.DOWN to "Clockwise", Direction3D.UP to "Counter-clockwise"),
         beatMode = BeatMode.STEP,
         musicDefaults = listOf(MusicReaction.BEAT.of(1f), MusicReaction.TEMPO.of(0.1f)),
     ),
     RAIN(
-        "Rain", "Drops fall down through the room at their real height.",
+        "Rain", "Drops fall down through the room at their real height (in 2D: down the map).",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Drop spread",
         defaults = EffectParams(size = 0.4f, palette = EffectPalette.OCEAN),
-        needs3D = true,
         musicDefaults = listOf(MusicReaction.TEMPO.of(0.5f), MusicReaction.BASS_BRIGHTNESS.of(0.4f), MusicReaction.SPARKLE.of(0.3f)),
     ),
     FIRE(
-        "Fire", "Flames rise from the lowest LEDs; size sets how high they reach.",
+        "Fire", "Flames rise from the lowest LEDs (in 2D: up the map); size sets how high they reach.",
         usesDirection = false, usesOrigin = false, usesColor = false, sizeLabel = "Flame height",
         defaults = EffectParams(size = 0.55f, palette = EffectPalette.FIRE, speed = 0.55f),
-        needs3D = true,
         musicDefaults = listOf(MusicReaction.LEVEL_SIZE.of(0.6f), MusicReaction.BASS_BRIGHTNESS.of(0.4f)),
     ),
     SPECTRUM(

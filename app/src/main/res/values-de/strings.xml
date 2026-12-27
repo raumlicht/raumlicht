@@ -57,13 +57,13 @@
     <string name="fx_path">Pfad</string>
     <string name="fx_path_desc">Ein Licht folgt einem Pfad, den du auf die Karte zeichnest, mit Farbe und Tempo an jedem seiner Punkte.</string>
     <string name="fx_spin">Leuchtturm</string>
-    <string name="fx_spin_desc">Ein Leuchtturmstrahl dreht sich um eine senkrechte Achse. In der 3D-Ansicht auf eine LED tippen, um die Achse zu verschieben.</string>
+    <string name="fx_spin_desc">Ein Leuchtturmstrahl dreht sich um eine Achse: in 3D senkrecht im Raum, in 2D in der Ebene der Karte. Auf eine LED tippen, um die Achse zu verschieben.</string>
     <string name="fx_spin_clockwise">Im Uhrzeigersinn</string>
     <string name="fx_spin_counter">Gegen den Uhrzeigersinn</string>
     <string name="fx_rain">Regen</string>
-    <string name="fx_rain_desc">Tropfen fallen in ihrer echten Höhe durch den Raum.</string>
+    <string name="fx_rain_desc">Tropfen fallen mit echter Geschwindigkeit durch den Raum (in 2D: die Karte hinunter, nebeneinander).</string>
     <string name="fx_fire">Feuer</string>
-    <string name="fx_fire_desc">Flammen steigen von den untersten LEDs auf; die Größe bestimmt, wie hoch sie reichen.</string>
+    <string name="fx_fire_desc">Flammen steigen von den untersten LEDs auf (in 2D: die Karte hinauf, das Feuer von der Seite); die Größe bestimmt, wie hoch sie reichen.</string>
     <string name="fx_spectrum">Spektrum</string>
     <string name="fx_spectrum_desc">Die Frequenzen der Musik entlang einer Richtung: Bass an einem Ende, Höhen am anderen, jeweils so hell wie laut (braucht „Auf Musik reagieren“). Mit 3D-Karte: Bass standardmäßig unten.</string>
     <string name="fx_size_width">Breite</string>
@@ -77,7 +77,7 @@
     <string name="fx_size_drops">Tropfendichte</string>
     <string name="fx_size_flames">Flammenhöhe</string>
     <string name="fx_size_smoothing">Glättung</string>
-    <string name="fx_more_with_3d">Mit einer 3D-Karte (Einrichtung › 3D) laufen die Effekte durch den Raum, dazu kommen Leuchtturm, Regen und Feuer.</string>
+    <string name="fx_more_with_3d">Mit einer 3D-Karte (Einrichtung › 3D) können die Effekte auch durch den Raum laufen: über der Karte zwischen 2D und 3D umschalten.</string>
     <string name="fx_section_look">Aussehen</string>
     <string name="fx_section_motion">Bewegung</string>
     <string name="fx_section_music">Musik</string>
@@ -558,7 +558,6 @@
     <string name="err_save_map3d">Die 3D-Karte konnte nicht gespeichert werden: %s</string>
     <string name="err_save_front">Die Vorderseite konnte nicht gespeichert werden: %s</string>
     <string name="err_save_presets">Die Szenen konnten nicht gespeichert werden: %s</string>
-    <string name="err_preset_needs_3d">Diese Szene braucht eine 3D-Karte</string>
     <string name="err_playlist_none">Keine Szene der Playlist kann hier laufen</string>
     <string name="preset_before_merge">%s (vor dem Zusammenführen)</string>
     <string name="playing_painting">Malerei</string>

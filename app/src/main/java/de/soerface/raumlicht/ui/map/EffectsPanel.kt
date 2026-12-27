@@ -58,6 +58,9 @@ import de.soerface.raumlicht.effects.EffectKind
 import de.soerface.raumlicht.effects.EffectPalette
 import de.soerface.raumlicht.effects.EffectParams
 import de.soerface.raumlicht.effects.paletteAt
+import de.soerface.raumlicht.effects.mapDirX
+import de.soerface.raumlicht.effects.mapDirY
+import de.soerface.raumlicht.effects.spaceOnMap
 import de.soerface.raumlicht.effects.EffectSpace
 import de.soerface.raumlicht.effects.Direction3D
 import de.soerface.raumlicht.effects.SweepEffect
@@ -67,7 +70,6 @@ import de.soerface.raumlicht.ui.theme.Amber
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Effects under the pinned map, all in one scrolling column: what plays (playlist), the effect
@@ -110,7 +112,7 @@ fun EffectsQuickPanel(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (presets != null && presetActions != null && presets.playing) PlayingRow(presets, presetActions)
-        val kinds = EffectKind.entries.filter { roomHas3D || !it.needs3D }
+        val kinds = EffectKind.entries
         val listState = rememberLazyListState(initialFirstVisibleItemIndex = kinds.indexOf(kind).coerceAtLeast(0))
         LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             items(kinds) { k ->
@@ -579,22 +581,17 @@ internal fun DrawScope.drawEffectPreview(kind: EffectKind, p: EffectParams) {
 }
 
 /** Effects mode overlay: the direction arrow and/or the origin of the selected effect. */
-internal fun DrawScope.drawEffectOverlay(effects: EffectsUiState, space: EffectSpace, v: Viewport, has3D: Boolean = false) {
+internal fun DrawScope.drawEffectOverlay(effects: EffectsUiState, space: EffectSpace, v: Viewport) {
     val p = effects.current
     val kind = effects.kind
     if (kind.usesDirection) {
         val cx = v.toScreenX(space.centerX)
         val cy = v.toScreenY(space.centerY)
-        val a = Math.toRadians(p.angle.toDouble())
-        var dx = cos(a).toFloat()
-        var dy = -sin(a).toFloat()
-        // a direction in space: as seen from the front (shorter when it points to or from the viewer)
-        var f = 1f
-        if (has3D && p.inSpace) {
-            f = kotlin.math.hypot(p.dir3X, p.dir3Y).coerceIn(0.15f, 1f)
-            val l = kotlin.math.hypot(p.dir3X, p.dir3Y)
-            if (l > 1e-3f) { dx = p.dir3X / l; dy = -p.dir3Y / l }
-        }
+        // the direction the effect runs along on the map: a direction in space as seen from the
+        // front (shorter when it points to or from the viewer), else the angle
+        val dx = p.mapDirX()
+        val dy = p.mapDirY()
+        val f = if (p.spaceOnMap()) kotlin.math.hypot(p.dir3X, p.dir3Y).coerceIn(0.15f, 1f) else 1f
         val len = min(size.width, size.height) * 0.22f * f
         val start = Offset(cx - dx * len, cy - dy * len)
         val end = Offset(cx + dx * len, cy + dy * len)

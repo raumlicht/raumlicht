@@ -58,13 +58,13 @@
     <string name="fx_path">Path</string>
     <string name="fx_path_desc">A light travels along a path you draw on the map, with a colour and a speed at each of its points.</string>
     <string name="fx_spin">Spin</string>
-    <string name="fx_spin_desc">A lighthouse beam turns around a vertical axis. Tap an LED in the 3D view to move the axis.</string>
+    <string name="fx_spin_desc">A lighthouse beam turns around an axis: upright in the room in 3D, in the plane of the map in 2D. Tap an LED to move the axis.</string>
     <string name="fx_spin_clockwise">Clockwise</string>
     <string name="fx_spin_counter">Counter-clockwise</string>
     <string name="fx_rain">Rain</string>
-    <string name="fx_rain_desc">Drops fall down through the room at their real height.</string>
+    <string name="fx_rain_desc">Drops fall down through the room at their real speed (in 2D: down the map, side by side).</string>
     <string name="fx_fire">Fire</string>
-    <string name="fx_fire_desc">Flames rise from the lowest LEDs; size sets how high they reach.</string>
+    <string name="fx_fire_desc">Flames rise from the lowest LEDs (in 2D: up the map, the fire seen from the side); size sets how high they reach.</string>
     <string name="fx_spectrum">Spectrum</string>
     <string name="fx_spectrum_desc">The music\'s frequencies along a direction: bass at one end, highs at the other, each as bright as it is loud (needs \"React to music\"). With a 3D map: bass at the bottom by default.</string>
     <string name="fx_size_width">Width</string>
@@ -78,7 +78,7 @@
     <string name="fx_size_drops">Drop spread</string>
     <string name="fx_size_flames">Flame height</string>
     <string name="fx_size_smoothing">Smoothing</string>
-    <string name="fx_more_with_3d">With a 3D map (Setup › 3D) the effects run through the room, and Spin, Rain and Fire join them.</string>
+    <string name="fx_more_with_3d">With a 3D map (Setup › 3D) the effects can also run through the room: switch 2D | 3D on the map.</string>
     <string name="fx_section_look">Look</string>
     <string name="fx_section_motion">Motion</string>
     <string name="fx_section_music">Music</string>
@@ -559,7 +559,6 @@
     <string name="err_save_map3d">Could not save the 3D map: %s</string>
     <string name="err_save_front">Could not save the front: %s</string>
     <string name="err_save_presets">Could not save the scenes: %s</string>
-    <string name="err_preset_needs_3d">This scene needs a 3D map</string>
     <string name="err_playlist_none">None of the playlist\'s scenes can play here</string>
     <string name="preset_before_merge">%s (before the merge)</string>
     <string name="playing_painting">Painting</string>

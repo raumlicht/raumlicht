@@ -619,7 +619,8 @@ room's front), normalized to the room's bounding box, with real sizes where it m
 the 2D map (a 3D-only room: the 3D map seen from the front). This holds for all effects, a scene's
 crossfade (both effects) and the effect chosen after switching; the switch takes effect between
 two frames (`EffectPlayer.view3D`, `EffectSpace.forView`, tested in `ViewModeTest`). A direction
-set in space applies in 3D only; a flat direction in 3D is that direction on the front view.
+set in space is seen from the front in 2D (see below); a flat direction in 3D is that direction
+on the front view.
 Without a 3D map the effects run on the 2D map.
 
 - **Sweep**: bands of light move along a direction. **Waves** 1 = a single band crosses the shape,
@@ -640,10 +641,16 @@ Without a 3D map the effects run on the 2D map.
   room (the former *Nebula*).
 - **Chase**: the classic light running along the strip index, for comparison.
 - **Path**: a light travels along a path you draw (below).
-- Only with a 3D map: **Spin** (a lighthouse beam turns around a vertical axis, clockwise or
-  counter-clockwise seen from above, with an afterglow; tap an LED to move the axis), **Rain**
-  (drops fall at 1.6 m/s through vertical columns; size = column width, 5-25 cm) and **Fire**
-  (flames rise from the lowest LEDs; size = how high they reach, 0.25-2 m).
+- **Spin** (a lighthouse beam turns around a vertical axis, clockwise or counter-clockwise seen
+  from above, with an afterglow; tap an LED to move the axis), **Rain** (drops fall at 1.6 m/s
+  through vertical columns; size = column width, 5-25 cm) and **Fire** (flames rise from the
+  lowest LEDs; size = how high they reach, 0.25-2 m). On a 2D map (no 3D map, or the 2D view)
+  the map is seen as a wall in front of you, up being up on the map, sizes from the LED spacing
+  (30 LEDs/m): Spin's beam turns in the plane of the map around the 2D origin (clockwise as seen
+  on the map), Rain falls down the map in columns side by side, Fire is the fire seen from the
+  side, burning up the map from its lowest LEDs. A direction set in space (Sweep, Rainbow,
+  Spectrum) is seen from the front on the 2D map (Up = up the map); straight to the front or back
+  it has none there, so the map's own angle is used (`Effects2DTest`).
 
 Settings saved by older versions are converted: Wave and Rise become Sweep, Sphere becomes
 Ripple, Nebula becomes Plasma, with the same look (`EffectMigration`, compared frame by frame with

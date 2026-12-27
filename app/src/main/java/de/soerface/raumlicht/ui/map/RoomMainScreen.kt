@@ -515,8 +515,6 @@ private fun MapAndControls(
                     brightness = paint.brightness,
                     input = input,
                     effects = effects.takeIf { effectsMode },
-                    // the 2D view: the effects run on the map (a direction in space does not apply)
-                    has3D = false,
                     pathOverlay = pathOverlay,
                     modifier = Modifier.fillMaxSize(),
                 )

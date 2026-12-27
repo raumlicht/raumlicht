@@ -57,8 +57,21 @@ internal fun bump(d: Float): Float {
 internal fun frac(x: Double): Double = x - floor(x)
 
 /**
- * Position of LED [i] along the effect's direction ([dx], [dy]: [EffectParams.angle] on the map,
- * y down). On the 2D map along the angle. In 3D ([EffectSpace.is3D]: the room's view is 3D) always
+ * A direction set in space, on the 2D map: as seen from the front (up stays up, right right),
+ * if it is not (almost) straight to the front or back; else the map's own angle.
+ */
+internal fun EffectParams.spaceOnMap(): Boolean = inSpace && kotlin.math.hypot(dir3X, dir3Y) >= MIN_FRONT_SHARE
+
+/** Below this share of a direction in space across the front view, the 2D map uses [EffectParams.angle]. */
+const val MIN_FRONT_SHARE = 0.2f
+
+/** The effect's direction on the 2D map (y down): the direction in space seen from the front ([spaceOnMap]), else the angle. */
+fun EffectParams.mapDirX(): Float = if (spaceOnMap()) dir3X / kotlin.math.hypot(dir3X, dir3Y) else dirX(angle)
+fun EffectParams.mapDirY(): Float = if (spaceOnMap()) -dir3Y / kotlin.math.hypot(dir3X, dir3Y) else dirY(angle)
+
+/**
+ * Position of LED [i] along the effect's direction ([dx], [dy]: [mapDirX], [mapDirY], y down).
+ * On the 2D map along it. In 3D ([EffectSpace.is3D]: the room's view is 3D) always
  * at the LEDs' 3D positions: along the direction set in space, or else along the angle on the
  * front view (x right, y up), so the plane perpendicular to it sweeps through the room.
  */
@@ -111,8 +124,8 @@ class SweepEffect : Effect {
         if (params.waves > 1f + 1e-4f) wavelength(params.waves) / TRAIN_SPEED else PERIOD
 
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
-        val dx = dirX(params.angle)
-        val dy = dirY(params.angle)
+        val dx = params.mapDirX()
+        val dy = params.mapDirY()
         when {
             params.waves > 1f + 1e-4f -> train(t, space, params, dx, dy, out)
             beatDriven -> beats(t, space, params, dx, dy, out)
@@ -379,8 +392,8 @@ class RainbowEffect : Effect {
     override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = 1.0 / SCROLL
 
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
-        val dx = dirX(params.angle)
-        val dy = dirY(params.angle)
+        val dx = params.mapDirX()
+        val dy = params.mapDirY()
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE
         for (i in 0 until space.size) {

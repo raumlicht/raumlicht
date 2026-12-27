@@ -253,7 +253,7 @@ class ViewModeTest {
     }
 
     @Test
-    fun spaceDirectionsApplyOnlyIn3DAndFlatOnesUseTheFrontViewThere() {
+    fun directionsInSpaceAreSeenFromTheFrontIn2DAndFlatOnesAreOnTheFrontViewIn3D() {
         val s = Scenes3D.space(Scenes3D.room())
         val p = EffectKind.SWEEP.defaults.copy(angle = 30f, inSpace = false)
         val a = Math.toRadians(30.0)
@@ -265,9 +265,17 @@ class ViewModeTest {
             SweepEffect().render(t, s, p, x)
             SweepEffect().render(t, s, front, y)
             assertArrayEquals(y, x)
-            // in 2D a direction in space is not used: the angle on the map
-            SweepEffect().render(t, s.flat, front.copy(angle = 30f), x)
-            SweepEffect().render(t, EffectSpace.of(Scenes3D.room().frontProjection()), p, y)
+            // in 2D a direction in space is seen from the front: up the map, ...
+            val map = EffectSpace.of(Scenes3D.room().frontProjection())
+            SweepEffect().render(t, s.flat, front.copy(angle = 200f), x)
+            SweepEffect().render(t, map, p, y)
+            assertArrayEquals(y, x)
+            SweepEffect().render(t, s.flat, p.copy(angle = 200f, inSpace = true, dir3X = 0f, dir3Y = 1f, dir3Z = 0f), x)
+            SweepEffect().render(t, map, p.copy(angle = 90f), y)
+            assertArrayEquals(y, x)
+            // ... and straight to the front or back has no direction there: the map's angle
+            SweepEffect().render(t, s.flat, p.copy(inSpace = true, dir3X = 0f, dir3Y = 0.1f, dir3Z = -0.99f), x)
+            SweepEffect().render(t, map, p, y)
             assertArrayEquals(y, x)
         }
     }

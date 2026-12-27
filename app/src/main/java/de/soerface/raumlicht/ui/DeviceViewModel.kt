@@ -1027,8 +1027,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (oldSpace != null && addressing != null && oldSpace.size == space.size && addressing.total == space.size) {
             relocate(oldSpace, space, addressing)
         }
-        // a 3D effect without a 3D map (it was deleted): back to the first effect
-        if (_effects.value.kind.needs3D && g3 == null) _effects.update { it.copy(kind = EffectKind.SWEEP) }
         effectPlayer = EffectPlayer(space, out, viewModelScope, context = effectDispatcher).apply {
             view3D = effects3D(g3)
             show(_effects.value.kind.create(), _effects.value.current)
@@ -1281,7 +1279,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEffect(kind: EffectKind) {
-        if (kind.needs3D && _geometry3D.value == null) return
         stopPlaylist()
         _presets.update { it.copy(activePreset = null) }
         _effects.update { it.copy(kind = kind) }
@@ -1659,22 +1656,19 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** Plays preset [id] (stops the playlist). */
     fun applyPreset(id: String) {
         stopPlaylist()
-        if (!showPreset(id, 0.0)) {
-            _state.update { it.copy(error = str(R.string.err_preset_needs_3d)) }
-        }
+        showPreset(id, 0.0)
     }
 
     /**
      * Shows preset [id]: its effect and settings (positions resolved for the current maps), as the
      * selected effect; crossfades over [fade] seconds if an effect is playing. False if it cannot
-     * play here (gone, or a 3D-only effect without a 3D map).
+     * play here (gone, or no map).
      */
     private fun showPreset(id: String, fade: Double): Boolean {
         val player = effectPlayer ?: return false
         val addressing = _state.value.session?.addressing ?: return false
         val preset = _presets.value.saved.preset(id) ?: return false
         val kind = preset.effectKind ?: return false
-        if (kind.needs3D && !player.space.is3D) return false
         val params = Presets.resolve(preset, player.space, addressing)
         val effect = kind.create()
         if (kind == EffectKind.PATH) {

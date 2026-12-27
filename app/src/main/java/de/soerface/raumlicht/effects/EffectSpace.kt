@@ -15,7 +15,9 @@ import kotlin.math.sqrt
  * front, y up along gravity, z towards the front), their bounding box scaled the same way: the
  * longest side spans 0..1, centred on (0.5, 0.5, 0.5). [metresPerUnit] gives real sizes (for
  * rain and fire). Without a 3D map ([is3D] false) the 3D positions are the 2D ones standing up
- * (x = u, y = 1 - v, z = 0.5), so 3D effects still run; the app offers them only with a 3D map.
+ * (x = u, y = 1 - v, z = 0.5): the map seen as a wall in front of you, so Rain and Fire run on it
+ * as they are (Spin turns in the plane of the map). The same for a room with a 3D map whose view
+ * is 2D: see [flat].
  *
  * The wiring order is kept only as the index (for the classic effects).
  */

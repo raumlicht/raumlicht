@@ -378,8 +378,6 @@ fun InteractiveMap(
     input: MapInput,
     /** Non-null in effects mode: touches go to the effect, and its direction or origin is drawn. */
     effects: EffectsUiState? = null,
-    /** The room has a 3D map (a direction set in space is drawn as seen from the front). */
-    has3D: Boolean = false,
     /** The Path effect's path, drawn (and edited) on the map. */
     pathOverlay: PathOverlay? = null,
     modifier: Modifier = Modifier,
@@ -553,7 +551,7 @@ fun InteractiveMap(
                 )
             }
             drawLeds(geometry, v, colors, brightness)
-            effects?.let { drawEffectOverlay(it, space, v, has3D) }
+            effects?.let { drawEffectOverlay(it, space, v) }
             if (effects != null && pathOverlay != null) {
                 val pts = pathScreen(pathOverlay, geometry, space, v)
                 // free points in space have no place on the 2D map: the curve is drawn without them
