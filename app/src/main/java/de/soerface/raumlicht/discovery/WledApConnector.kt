@@ -142,8 +142,10 @@ class WledApConnector private constructor(context: Context) {
             return
         }
         val exact = (match as? WledAp.SsidMatch.Exact)?.text
+        // each callback runs under the lock and only while it is the current one: a request
+        // stopped meanwhile (released, replaced) must not set its network or state afterwards
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) {
+            override fun onAvailable(n: Network): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this) return
                 network = n
                 ssid = exact ?: ssid
@@ -151,7 +153,7 @@ class WledApConnector private constructor(context: Context) {
                 _state.value = State.Connected(n.networkHandle, ssid, match)
             }
 
-            override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) {
+            override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this) return
                 val s = WledAp.normalizeSsid((caps.transportInfo as? WifiInfo)?.ssid) ?: return
                 if (s == ssid) return
@@ -159,21 +161,20 @@ class WledApConnector private constructor(context: Context) {
                 if (network == n) _state.value = State.Connected(n.networkHandle, s, match)
             }
 
-            override fun onLost(n: Network) {
+            override fun onLost(n: Network): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this) return
                 if (network == n) network = null
                 AppLog.w("wled-ap", "lost ${ssid ?: match.text}")
                 _state.value = State.Lost(ssid, match)
             }
 
-            override fun onUnavailable() {
+            override fun onUnavailable(): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this) return
                 AppLog.w("wled-ap", "unavailable: ${match.text} (not found or cancelled)")
-                synchronized(this@WledApConnector) {
-                    callback = null
-                    requested = null
-                    network = null
-                }
+                // Android ended the request itself (nothing to unregister)
+                callback = null
+                requested = null
+                network = null
                 _state.value = State.Unavailable(match)
             }
         }
