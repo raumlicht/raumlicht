@@ -128,4 +128,21 @@ class RoomsApTest {
         assertNull(d.knownMac)
         assertEquals("a8032a000001", RoomDevice(id = "a8032a000001", host = "4.3.2.1").knownMac)
     }
+
+    @Test
+    fun switchedFromUsbToTheNetworkKeepsAnApOnlyOnTheAp() {
+        var data = RoomsEditor.addDevice(room(), "r1", "4.3.2.1", info("a8032a000001"), newId, ap = ApLink("WLED-AP", "secret99"))
+        data = RoomsEditor.addUsbDevice(data, "r1", info("a8032a000001"))
+        // found on the home Wi-Fi, "use over network": a normal device again (not bound to an AP)
+        var d = RoomsEditor.setConnection(data, "a8032a000001", Connection.NETWORK, "192.168.1.30").room("r1")!!.devices.single()
+        assertNull(d.ap)
+        assertFalse(d.viaAp)
+        // found on its AP instead: the AP it was found on
+        d = RoomsEditor.setConnection(data, "a8032a000001", Connection.NETWORK, "4.3.2.1", ApLink("Kitchen")).room("r1")!!.devices.single()
+        assertEquals(ApLink("Kitchen"), d.ap)
+        assertTrue(d.viaAp)
+        // back to the network without a new address: what it knew stays
+        d = RoomsEditor.setConnection(data, "a8032a000001", Connection.NETWORK).room("r1")!!.devices.single()
+        assertEquals(ApLink("WLED-AP", "secret99"), d.ap)
+    }
 }

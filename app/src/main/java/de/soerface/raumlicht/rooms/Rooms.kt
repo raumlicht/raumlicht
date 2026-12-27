@@ -270,16 +270,21 @@ object RoomsEditor {
 
     /**
      * Device [deviceId] is reached the other way from now on: over the network at [host], or over
-     * USB (it needs a MAC for that). Its place in the room, map and painting stay.
+     * USB (it needs a MAC for that). Its place in the room, map and painting stay. Over the
+     * network it keeps (or gets, [ap]) a WLED access point only if [host] is on one: a saved AP
+     * with a normal address would bind its sockets to an AP it is not on.
      */
-    fun setConnection(data: RoomsData, deviceId: String, connection: Connection, host: String? = null): RoomsData =
+    fun setConnection(data: RoomsData, deviceId: String, connection: Connection, host: String? = null, ap: ApLink? = null): RoomsData =
         updateDevice(data, deviceId) { d ->
             when (connection) {
                 Connection.USB -> {
                     require(d.mac != null || Mac.normalize(d.id) != null) { "\"${d.label}\" has no MAC: it cannot be told apart on USB" }
                     d.copy(connection = Connection.USB)
                 }
-                Connection.NETWORK -> d.copy(connection = Connection.NETWORK, host = host?.trim()?.ifEmpty { null } ?: d.host)
+                Connection.NETWORK -> {
+                    val h = host?.trim()?.ifEmpty { null } ?: d.host
+                    d.copy(connection = Connection.NETWORK, host = h, ap = if (de.soerface.raumlicht.discovery.WledAp.isApHost(h)) ap ?: d.ap else null)
+                }
             }
         }
 

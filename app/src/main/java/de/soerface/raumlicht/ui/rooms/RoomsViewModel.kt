@@ -449,7 +449,9 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     /** The saved device [deviceId] is reached over the network at [host] again (the finder found it there). */
     fun useNetwork(deviceId: String, host: String) {
         viewModelScope.launch {
-            store.update { RoomsEditor.setConnection(it, deviceId, Connection.NETWORK, host) }
+            // found on a WLED access point: remember which one, as when adding it there
+            val ap = if (WledAp.isApHost(host)) apLinkFor(host, store.data().findDevice(deviceId)?.second?.knownMac) else null
+            store.update { RoomsEditor.setConnection(it, deviceId, Connection.NETWORK, host, ap) }
             _message.value = RoomsMessage(app.getString(R.string.msg_now_network, host), isError = false)
         }
     }
