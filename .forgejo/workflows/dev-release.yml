@@ -1,0 +1,81 @@
+# Raumlicht Dev: build the dev APK and publish it as the rolling Forgejo release "latest"
+# (scripts/publish-apk.sh), so testers don't have to wait for Google Play.
+#
+#   push to main      -> build + publish (skipped if only docs/** or *.md changed)
+#   Run workflow      -> on main: build + publish; on another branch: only build
+#
+# Uses the automatic job token and no repository secrets. Google Play is separate: play.yml.
+name: Dev release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+# One run at a time, in order. Never cancel a running one: publish-apk.sh deletes the old release
+# before it uploads the new one, so a run cancelled in between would leave no "latest" behind.
+concurrency:
+  group: dev-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dev-release:
+    # Same runner, image and SDK setup as in play.yml; see the comments there.
+    runs-on: docker
+    container:
+      image: node:22-trixie
+    timeout-minutes: 60
+    env:
+      ANDROID_CMDLINE_TOOLS: "17093898"
+      ANDROID_CMDLINE_TOOLS_SHA1: "004febf4fc1c08a429c3a8bb9811ce5b48c69652"
+      # Keep in sync with compileSdk / buildToolsVersion (app/build.gradle.kts, flake.nix, play.yml).
+      ANDROID_PACKAGES: "platforms;android-37.0 build-tools;37.0.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # versionCode = commit count: needs the full history
+
+      - name: Install JDK 21 and the Android SDK
+        run: |
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends openjdk-21-jdk-headless unzip git curl jq ca-certificates >/dev/null
+          java_home="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          sdk="$HOME/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          curl -fsSL -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS}_latest.zip"
+          echo "$ANDROID_CMDLINE_TOOLS_SHA1  /tmp/cmdline-tools.zip" | sha1sum -c -
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+          mv /tmp/cmdline-tools/cmdline-tools "$sdk/cmdline-tools/latest"
+          rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip
+          export JAVA_HOME="$java_home"
+          # The Android CLI directly instead of the sdkmanager wrapper: see play.yml.
+          "$sdk/cmdline-tools/latest/bin/android" --no-metrics --sdk="$sdk" sdk install --no-downgrade \
+            $(printf '%s\n' $ANDROID_PACKAGES | tr ';' '/') </dev/null >/dev/null
+          test -f "$sdk/licenses/android-sdk-license"
+          {
+            echo "JAVA_HOME=$java_home"
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+          } >> "$GITHUB_ENV"
+          git config --global --add safe.directory "$PWD"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          echo "versionCode will be $(git rev-list --count HEAD)"
+
+      - name: Build Raumlicht Dev
+        run: |
+          set -eu
+          ./gradlew --console=plain -Praumlicht.debugSigning=true assembleDev
+          jq '{applicationId, version: .elements[0].versionName}' app/build/outputs/apk/dev/output-metadata.json
+
+      - name: Publish as release "latest"
+        if: github.ref == 'refs/heads/main'
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          RAUMLICHT_NO_NIX: "1"
+          SKIP_BUILD: "1"
+        run: scripts/publish-apk.sh

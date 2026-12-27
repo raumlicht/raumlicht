@@ -1138,6 +1138,9 @@ key, even if a Play upload key is configured. Needs a Forgejo token with write a
 repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
 (default `/run/secrets/soerface_forgejo_token`).
 
+Forgejo CI (`.forgejo/workflows/dev-release.yml`) does this for every push to `main` that is not
+docs-only, so running it by hand is rarely needed.
+
 Google Play goes through Forgejo CI (`.forgejo/workflows/play.yml`): every push to `main`
 uploads to internal testing, a tag `v*` to closed testing, and production is reached only by
 promoting a tested release by hand. The release flow, setup, store texts and console answers are
@@ -1151,6 +1154,7 @@ gradle/libs.versions.toml      dependency versions
 keystore/debug.keystore        public signing key (debug and release)
 scripts/publish-apk.sh         build Raumlicht Dev + upload to the "latest" release
 scripts/play-upload.py         Google Play: upload, promote, staged rollout (CI)
+.forgejo/workflows/dev-release.yml  CI: main -> Raumlicht Dev as release "latest"
 .forgejo/workflows/play.yml    CI: main -> internal, tag -> closed testing, promote by hand
 app/src/dev/res/               label and launcher icon of Raumlicht Dev
 scripts/build-play-bundle.sh   signed AAB for Google Play (docs/play-release.md)

@@ -97,7 +97,7 @@ changes there are reviewed.
 
 | What | Where it goes | Who sees it |
 |---|---|---|
-| `scripts/publish-apk.sh` (by hand) | Forgejo release `latest`: `raumlicht-dev-latest.apk` | anyone with the link; devices without Google, or Dev next to Play |
+| push to `main` (not docs-only), `.forgejo/workflows/dev-release.yml`; or `scripts/publish-apk.sh` by hand | Forgejo release `latest`: `raumlicht-dev-latest.apk` | anyone with the link; devices without Google, or Dev next to Play |
 | push to `main` | Play **internal testing**, rolled out | internal testers (up to 100, instant, no review) |
 | tag `v*` | Play **closed testing** (track `alpha`), rolled out | closed testers (opt-in link; Google reviews it) |
 | "Google Play" workflow, mode `promote` | Play **production**, staged | everyone, after Google's review |

@@ -9,8 +9,10 @@
   touch serialization, reflection or new libraries, check the release build too (R8 keep rules
   in `app/proguard-rules.pro`).
 - Unit tests: `nix develop -c ./gradlew testDebugUnitTest` (no WLED device needed)
-- Publish the current pushed `HEAD` for the owner's phone: `scripts/publish-apk.sh`
-  (rolling release `latest` on code.soerface.de, asset `raumlicht-dev-latest.apk`). Play bundle:
+- Dev release for the owner's phone: Forgejo CI (`.forgejo/workflows/dev-release.yml`) publishes
+  every push to `main` (except docs-only) as the rolling release `latest` on code.soerface.de,
+  asset `raumlicht-dev-latest.apk`. After a push, check that `latest` is at that commit; by hand
+  (pushed `HEAD`): `scripts/publish-apk.sh`. Play bundle:
   `scripts/build-play-bundle.sh` (docs/play-release.md). Forgejo CI (`.forgejo/workflows/play.yml`)
   uploads every push to `main` (except docs-only) to Play's internal track and every tag `v*` to
   closed testing: don't push tags, and never run the promote / rollout modes (production), unless

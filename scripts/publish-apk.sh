@@ -9,6 +9,9 @@
 #   scripts/publish-apk.sh            # build + publish
 #   SKIP_BUILD=1 scripts/publish-apk.sh   # publish the APK that is already built
 #
+# Forgejo CI runs it for every push to main (.forgejo/workflows/dev-release.yml). It does nothing
+# if "latest" is already at a newer commit of main.
+#
 # Token: $FORGEJO_TOKEN, or the file $FORGEJO_TOKEN_FILE
 # (default /run/secrets/soerface_forgejo_token). It is never printed.
 set -euo pipefail
@@ -19,8 +22,9 @@ TAG="latest"
 
 cd "$(dirname "$0")/.."
 
-# Run inside the nix dev shell (JDK, Android SDK, jq, curl).
-if [[ -z "${IN_NIX_SHELL:-}" ]]; then
+# Run inside the nix dev shell (JDK, Android SDK, jq, curl). RAUMLICHT_NO_NIX=1 (Forgejo CI): use
+# the tools that are already installed.
+if [[ -z "${IN_NIX_SHELL:-}" && -z "${RAUMLICHT_NO_NIX:-}" ]]; then
   exec env -u LD_LIBRARY_PATH nix develop -c "$0" "$@"
 fi
 
@@ -64,6 +68,14 @@ else
   printf 'Authorization: token %s\n' "$(cat "${FORGEJO_TOKEN_FILE:-/run/secrets/soerface_forgejo_token}")" > "$tmp/auth"
 fi
 api() { curl -sS --fail-with-body -H @"$tmp/auth" "$@"; }
+
+# Never replace a newer build with an older one (e.g. an old CI run started again).
+published="$(api "$API/repos/$REPO/tags/$TAG" 2>/dev/null | jq -r '.commit.sha // empty' || true)"
+if [[ -n "$published" && "$published" != "$sha" ]] \
+    && git merge-base --is-ancestor "$sha" "$published" 2>/dev/null; then
+  echo "Release $TAG is already at the newer commit ${published:0:8}; not publishing $short"
+  exit 0
+fi
 
 # Drop the previous rolling release and its tag, then recreate both at HEAD.
 if old_id="$(api "$API/repos/$REPO/releases/tags/$TAG" 2>/dev/null | jq -er .id)"; then
