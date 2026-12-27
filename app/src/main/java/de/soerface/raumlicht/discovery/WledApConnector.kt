@@ -122,18 +122,25 @@ class WledApConnector private constructor(context: Context) {
     @RequiresApi(29)
     private fun request(match: WledAp.SsidMatch, password: String?) {
         val c = cm ?: return
-        val spec = WifiNetworkSpecifier.Builder().apply {
-            when (match) {
-                is WledAp.SsidMatch.Exact -> setSsid(match.text)
-                is WledAp.SsidMatch.Prefix -> setSsidPattern(PatternMatcher(match.text, PatternMatcher.PATTERN_PREFIX))
-            }
-            if (password != null) setWpa2Passphrase(password)
-        }.build()
-        val req = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .setNetworkSpecifier(spec)
-            .build()
+        val req = try {
+            val spec = WifiNetworkSpecifier.Builder().apply {
+                when (match) {
+                    is WledAp.SsidMatch.Exact -> setSsid(match.text)
+                    is WledAp.SsidMatch.Prefix -> setSsidPattern(PatternMatcher(match.text, PatternMatcher.PATTERN_PREFIX))
+                }
+                if (password != null) setWpa2Passphrase(password)
+            }.build()
+            NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .setNetworkSpecifier(spec)
+                .build()
+        } catch (e: IllegalArgumentException) {
+            // a saved password Android does not take (WPA2: 8-63 ASCII characters)
+            AppLog.w("wled-ap", "cannot ask for ${match.text}: ${e.message}")
+            _state.value = State.Unavailable(match)
+            return
+        }
         val exact = (match as? WledAp.SsidMatch.Exact)?.text
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
@@ -209,18 +216,19 @@ class WledApConnector private constructor(context: Context) {
      * (its name is not known without the location permission, so any counts), else null.
      */
     fun network(link: ApLink?): Network? {
-        network?.let { n ->
-            if (link?.ssid == null || WledAp.matches(WledAp.SsidMatch.Exact(link.ssid), ssid)) return n
-        }
-        return systemApNetwork()
+        val own = network
+        if (own != null && (link?.ssid == null || WledAp.matches(WledAp.SsidMatch.Exact(link.ssid), ssid))) return own
+        // the own request is another AP: not that one
+        return systemApNetwork(except = own)
     }
 
     /** A Wi-Fi that is a WLED access point (gateway 4.3.2.1 / an address in 4.3.2.0/24), joined any way. */
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION") // allNetworks: the only way to list them without a callback
-    fun systemApNetwork(): Network? {
+    fun systemApNetwork(except: Network? = null): Network? {
         val c = cm ?: return null
         return runCatching { c.allNetworks.toList() }.getOrDefault(emptyList()).firstOrNull { n ->
+            if (n == except) return@firstOrNull false
             val caps = c.getNetworkCapabilities(n) ?: return@firstOrNull false
             if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@firstOrNull false
             val lp = c.getLinkProperties(n) ?: return@firstOrNull false
