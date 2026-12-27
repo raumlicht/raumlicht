@@ -20,8 +20,8 @@ import kotlin.math.sqrt
  * The wiring order is kept only as the index (for the classic effects).
  */
 class EffectSpace private constructor(
-    xs: FloatArray,
-    ys: FloatArray,
+    private val xs: FloatArray,
+    private val ys: FloatArray,
     room: MapGeometry3D?,
     /** Metres per 2D map unit, if known (from the LED spacing), else NaN. */
     metresPerMapUnit: Float,
@@ -86,6 +86,19 @@ class EffectSpace private constructor(
         out[1] = (y - 0.5f) * roomExtent + roomMidY
         out[2] = (z - 0.5f) * roomExtent + roomMidZ
     }
+
+    /**
+     * The same LEDs on the 2D map only: [is3D] false, the 3D positions are the 2D map standing up
+     * (x = u, y = 1 - v, z = 0.5) and the metric size is the 2D one ([metresPerUnit2D]). What the
+     * effects render with while the room's view is set to 2D, even if the room has a 3D map; this
+     * space itself if it has no 3D map. Always the same object (effects may cache by identity).
+     */
+    val flat: EffectSpace by lazy {
+        if (!is3D) this else EffectSpace(xs, ys, null, if (metresPerUnit2D.isNaN()) Float.NaN else metresPerUnit2D / scale)
+    }
+
+    /** What effects render with in the selected view: this space in 3D (if it has a 3D map), else [flat]. */
+    fun forView(view3D: Boolean): EffectSpace = if (view3D && is3D) this else flat
 
     /** Lowest and highest LED, in normalized 3D units. */
     val minY: Float

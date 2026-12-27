@@ -1027,12 +1027,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (oldSpace != null && addressing != null && oldSpace.size == space.size && addressing.total == space.size) {
             relocate(oldSpace, space, addressing)
         }
-        val e = _effects.value
         // a 3D effect without a 3D map (it was deleted): back to the first effect
-        if (e.kind.needs3D && g3 == null) _effects.update { it.copy(kind = EffectKind.SWEEP) }
+        if (_effects.value.kind.needs3D && g3 == null) _effects.update { it.copy(kind = EffectKind.SWEEP) }
         effectPlayer = EffectPlayer(space, out, viewModelScope, context = effectDispatcher).apply {
-            effect = _effects.value.kind.create()
-            params = _effects.value.current
+            view3D = effects3D(g3)
+            show(_effects.value.kind.create(), _effects.value.current)
             brightness = _paint.value.brightness
             live = ::musicInputs
             flashTest = _music.value.flashTest
@@ -1221,8 +1220,15 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setView3D(on: Boolean) {
         _paint.update { it.copy(view3D = on) }
+        effectPlayer?.view3D = effects3D()
         scheduleSave()
     }
+
+    /**
+     * Effects run in 3D: the room has a 3D map ([g3]) and its view is 3D (the default). The 2D | 3D
+     * switch is the one place that decides, for every effect (see [EffectPlayer.view3D]).
+     */
+    private fun effects3D(g3: MapGeometry3D? = _geometry3D.value): Boolean = g3 != null && (_paint.value.view3D ?: true)
 
     /** "View" tool of the 3D view: one finger turns it. */
     fun setOrbit3D(on: Boolean) {
@@ -1279,10 +1285,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         stopPlaylist()
         _presets.update { it.copy(activePreset = null) }
         _effects.update { it.copy(kind = kind) }
-        effectPlayer?.let {
-            it.effect = kind.create()
-            it.params = _effects.value.current
-        }
+        // effect and parameters in one step: no frame of the new effect with the old one's origin or direction
+        effectPlayer?.show(kind.create(), _effects.value.current)
         updatePathEffect()
         if (kind != EffectKind.PATH) _paths.update { it.copy(editing = false) }
         if (_effects.value.mode == MapMode.EFFECTS && effectPlayer?.playing != true) startEffects()
@@ -1327,14 +1331,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** A tap on the map (map coordinates) in effects mode: moves the origin and fires a ripple there. */
     fun effectTap(x: Float, y: Float) {
         val player = effectPlayer ?: return
-        // a 3D effect's origin on the 2D view: the LED tapped
-        if (_effects.value.kind.usesOrigin3D && player.space.is3D) {
-            _geometry.value?.nearest(x, y)?.let { effectTapLed(it) }
-            return
-        }
+        val kind = _effects.value.kind
         val u = player.space.toEffectX(x)
         val v = player.space.toEffectY(y)
-        if (_effects.value.kind.usesOrigin) updateEffect { it.copy(originX = u, originY = v) }
+        // on the 2D view the effects run on the map: the 2D origin goes where the finger is, the 3D one (for the 3D view) to the LED there
+        moveOrigin3DToLedAt(x, y)
+        if (kind.usesOrigin) updateEffect { it.copy(originX = u, originY = v) }
         if (!player.playing) startEffects()
         player.tap(u, v)
     }
@@ -1352,13 +1354,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             if (dx * dx + dy * dy < minLength * minLength) return
             val deg = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
             updateEffect { it.copy(angle = (deg + 360f) % 360f, inSpace = false) }
-        } else if (kind.usesOrigin3D && player.space.is3D) {
-            val s = player.space
-            val i = _geometry.value?.nearest(x1, y1) ?: return
-            updateEffect { it.copy(origin3X = s.x[i], origin3Y = s.y[i], origin3Z = s.z[i], originX = s.u[i], originY = s.v[i]) }
         } else if (kind.usesOrigin) {
+            moveOrigin3DToLedAt(x1, y1)
             updateEffect { it.copy(originX = player.space.toEffectX(x1), originY = player.space.toEffectY(y1)) }
         }
+    }
+
+    /** With a 3D map, an effect with a 3D origin: it moves to the LED nearest to (x, y) on the 2D map. */
+    private fun moveOrigin3DToLedAt(x: Float, y: Float) {
+        val s = effectPlayer?.space ?: return
+        if (!_effects.value.kind.usesOrigin3D || !s.is3D) return
+        val i = _geometry.value?.nearest(x, y) ?: return
+        if (i in 0 until s.size) updateEffect { it.copy(origin3X = s.x[i], origin3Y = s.y[i], origin3Z = s.z[i]) }
     }
 
     // ---- light paths (Path effect) ----

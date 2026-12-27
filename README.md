@@ -613,9 +613,14 @@ sheet around its own scrolling column bounced on flings, issue #7). Effects use 
 the wiring order: each LED's position is normalized to the strip's bounding box (aspect ratio
 kept, longer side 0..1), so an effect spans the strip whatever its shape.
 
-Effects use 3D automatically when the room has a 3D map: real positions in the room frame (up
-along gravity, left/right/front/back from the room's front), normalized to the room's bounding
-box, and real sizes where it matters. Without a 3D map they run on the 2D map.
+With a 3D map, the **2D | 3D** switch over the map decides where every effect runs: in 3D at
+the LEDs' real positions in the room frame (up along gravity, left/right/front/back from the
+room's front), normalized to the room's bounding box, with real sizes where it matters; in 2D on
+the 2D map (a 3D-only room: the 3D map seen from the front). This holds for all effects, a scene's
+crossfade (both effects) and the effect chosen after switching; the switch takes effect between
+two frames (`EffectPlayer.view3D`, `EffectSpace.forView`, tested in `ViewModeTest`). A direction
+set in space applies in 3D only; a flat direction in 3D is that direction on the front view.
+Without a 3D map the effects run on the 2D map.
 
 - **Sweep**: bands of light move along a direction. **Waves** 1 = a single band crosses the shape,
   then the next (with an optional **Trail** glowing behind it); more = a train of waves (about

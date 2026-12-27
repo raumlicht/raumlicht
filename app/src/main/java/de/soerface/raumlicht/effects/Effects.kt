@@ -57,13 +57,23 @@ internal fun bump(d: Float): Float {
 internal fun frac(x: Double): Double = x - floor(x)
 
 /**
- * Position of LED [i] along the effect's direction: on the 2D map along [EffectParams.angle], or,
- * if the direction was set in space and there is a 3D map, along the 3D direction (so the plane
- * perpendicular to it sweeps through the room).
+ * Position of LED [i] along the effect's direction ([dx], [dy]: [EffectParams.angle] on the map,
+ * y down). On the 2D map along the angle. In 3D ([EffectSpace.is3D]: the room's view is 3D) always
+ * at the LEDs' 3D positions: along the direction set in space, or else along the angle on the
+ * front view (x right, y up), so the plane perpendicular to it sweeps through the room.
  */
-internal fun EffectSpace.along(i: Int, params: EffectParams, dx: Float, dy: Float): Float =
-    if (is3D && params.inSpace) x[i] * params.dir3X + y[i] * params.dir3Y + z[i] * params.dir3Z
-    else u[i] * dx + v[i] * dy
+internal fun EffectSpace.along(i: Int, params: EffectParams, dx: Float, dy: Float): Float = when {
+    !is3D -> u[i] * dx + v[i] * dy
+    params.inSpace -> x[i] * params.dir3X + y[i] * params.dir3Y + z[i] * params.dir3Z
+    else -> x[i] * dx - y[i] * dy
+}
+
+/** [along] of the middle of the space (0.5 on every axis). */
+internal fun EffectSpace.alongMiddle(params: EffectParams, dx: Float, dy: Float): Float = when {
+    !is3D -> 0.5f * (dx + dy)
+    params.inSpace -> 0.5f * (params.dir3X + params.dir3Y + params.dir3Z)
+    else -> 0.5f * (dx - dy)
+}
 
 /**
  * Sweep: bands of light moving along the direction (on the map, or through the room with a 3D
@@ -167,7 +177,7 @@ class SweepEffect : Effect {
         val lambda = wavelength(params.waves)
         val w = trainWidth(params.size, lambda)
         // measured from the middle of the space, so the train does not depend on where the LEDs are
-        val mid = if (space.is3D && params.inSpace) 0.5f * (params.dir3X + params.dir3Y + params.dir3Z) else 0.5f * (dx + dy)
+        val mid = space.alongMiddle(params, dx, dy)
         val shift = (t * TRAIN_SPEED).toFloat()
         for (i in 0 until space.size) {
             val p = space.along(i, params, dx, dy) - mid

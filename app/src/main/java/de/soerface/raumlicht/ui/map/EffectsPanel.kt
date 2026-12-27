@@ -86,7 +86,10 @@ fun EffectsQuickPanel(
     onParams: ((EffectParams) -> EffectParams) -> Unit,
     onReset: () -> Unit,
     onBrightness: (Float) -> Unit,
+    /** The effects run in 3D (the room has a 3D map and the view is 3D). */
     has3D: Boolean = false,
+    /** The room has a 3D map (in either view). */
+    roomHas3D: Boolean = has3D,
     onCentre: () -> Unit = {},
     paths: de.soerface.raumlicht.ui.PathUiState? = null,
     pathActions: PathActions? = null,
@@ -107,14 +110,14 @@ fun EffectsQuickPanel(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (presets != null && presetActions != null && presets.playing) PlayingRow(presets, presetActions)
-        val kinds = EffectKind.entries.filter { has3D || !it.needs3D }
+        val kinds = EffectKind.entries.filter { roomHas3D || !it.needs3D }
         val listState = rememberLazyListState(initialFirstVisibleItemIndex = kinds.indexOf(kind).coerceAtLeast(0))
         LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             items(kinds) { k ->
                 EffectCard(k, effects.params[k] ?: k.defaults, selected = k == kind, onClick = { onEffect(k) }, modifier = Modifier.width(96.dp))
             }
         }
-        EffectHeader(kind, p, has3D = has3D, musicOn = music?.on == true, onReset = onReset)
+        EffectHeader(kind, p, has3D = has3D, roomHas3D = roomHas3D, musicOn = music?.on == true, onReset = onReset)
         if (kind == EffectKind.PATH && paths != null && pathActions != null) {
             PathPanel(paths, p, pathActions, onParams, colors.recent, colorActions) { c -> colorActions?.picked(c) }
         } else {
@@ -158,7 +161,7 @@ internal fun coreSlidersShown(kind: EffectKind, pathTools: Boolean): Boolean = !
  * apply, which used to stand between the settings) and Reset.
  */
 @Composable
-private fun EffectHeader(kind: EffectKind, p: EffectParams, has3D: Boolean, musicOn: Boolean, onReset: () -> Unit) {
+private fun EffectHeader(kind: EffectKind, p: EffectParams, has3D: Boolean, roomHas3D: Boolean, musicOn: Boolean, onReset: () -> Unit) {
     var info by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -192,7 +195,7 @@ private fun EffectHeader(kind: EffectKind, p: EffectParams, has3D: Boolean, musi
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(kind.descRes()), style = MaterialTheme.typography.bodyMedium)
-                    effectTips(kind, p, has3D = has3D, musicOn = musicOn).forEach { t ->
+                    effectTips(kind, p, has3D = has3D, musicOn = musicOn, roomHas3D = roomHas3D).forEach { t ->
                         Text(tipText(t, p), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

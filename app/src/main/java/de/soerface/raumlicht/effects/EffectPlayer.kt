@@ -27,6 +27,11 @@ import kotlinx.coroutines.yield
  * delayed an LED frame, and uneven frame times make moving light step unevenly, which looks like
  * flicker). The setters and actions may be called from any thread: they and the frame's work
  * share one lock.
+ *
+ * [space] has both maps of the room (for origins, taps and scenes); the effects render with the
+ * one of the selected view ([view3D], see [EffectSpace.forView]), all of them: the current one,
+ * the one fading out and the music's timing. Switching the view or the effect takes effect
+ * between two frames, never within one.
  */
 class EffectPlayer(
     val space: EffectSpace,
@@ -60,15 +65,41 @@ class EffectPlayer(
                 if (playing && value::class != field::class) de.soerface.raumlicht.diag.AppLog.i("effect", "now ${nameOf(value)}")
                 field = value
                 layer.reset(value)
+                if (!playing && !switching) renderPreview()
+            }
+        }
+
+    /** True while [crossfadeTo] sets the effect and its parameters (one preview for both). */
+    private var switching = false
+
+    /**
+     * Switches to [next] with [nextParams] at once (no fade), in one step: no frame renders the
+     * new effect with the old one's parameters (its origin, its direction in space, ...).
+     */
+    fun show(next: Effect, nextParams: EffectParams) = crossfadeTo(next, nextParams, 0.0, restart = false)
+
+    /**
+     * True: effects render in 3D (if [space] has a 3D map), false: on the 2D map ([EffectSpace.flat]).
+     * The room's 2D | 3D view.
+     */
+    var view3D: Boolean = true
+        set(value) {
+            synchronized(lock) {
+                if (field == value) return
+                field = value
+                de.soerface.raumlicht.diag.AppLog.i("effect", "view ${if (value) "3D" else "2D"}")
                 if (!playing) renderPreview()
             }
         }
+
+    /** The space the effects render with now (see [view3D]). */
+    val renderSpace: EffectSpace get() = synchronized(lock) { space.forView(view3D) }
 
     var params: EffectParams = EffectParams()
         set(value) {
             synchronized(lock) {
                 field = value
-                if (!playing) renderPreview()
+                if (!playing && !switching) renderPreview()
             }
         }
 
@@ -104,8 +135,13 @@ class EffectPlayer(
      * Switches to [next] with [nextParams], blending over [seconds] (real time; 0 or less: a hard
      * cut). The new effect starts at effect time 0.
      */
-    fun crossfadeTo(next: Effect, nextParams: EffectParams, seconds: Double) = synchronized(lock) {
-        de.soerface.raumlicht.diag.AppLog.i("effect", "crossfade ${"%.1f".format(java.util.Locale.ROOT, seconds)} s to ${nameOf(next)}: $nextParams")
+    fun crossfadeTo(next: Effect, nextParams: EffectParams, seconds: Double) = crossfadeTo(next, nextParams, seconds, restart = true)
+
+    /** [crossfadeTo]; [restart] false: the effect time goes on (choosing an effect by hand). */
+    private fun crossfadeTo(next: Effect, nextParams: EffectParams, seconds: Double, restart: Boolean) = synchronized(lock) {
+        if (restart || seconds > 0.0) {
+            de.soerface.raumlicht.diag.AppLog.i("effect", "crossfade ${"%.1f".format(java.util.Locale.ROOT, seconds)} s to ${nameOf(next)}: $nextParams")
+        }
         if (seconds > 0.0) {
             fromEffect = effect
             fromParams = params
@@ -118,9 +154,15 @@ class EffectPlayer(
         } else {
             fromEffect = null
         }
-        time = 0.0
-        effect = next
-        params = nextParams
+        if (restart) time = 0.0
+        switching = true
+        try {
+            effect = next
+            params = nextParams
+        } finally {
+            switching = false
+        }
+        if (!playing) renderPreview()
     }
 
     /** Send the colours corrected for the LEDs ([StripColor]): the strip then looks like the screen. */
@@ -208,6 +250,7 @@ class EffectPlayer(
 
     /** Moves the effect time(s) on by [seconds] of real time (and lets the music fire and step them). */
     internal fun advance(seconds: Double) {
+        val space = space.forView(view3D)
         liveParams = layer.params(params, effect, inputs)
         time = layer.advance(seconds, time, effect, space, liveParams, inputs)
         val from = fromEffect
@@ -246,6 +289,7 @@ class EffectPlayer(
             out.fill(scaleColor(0xFFFFFF, v * v))
             return
         }
+        val space = space.forView(view3D)
         effect.listen(inputs)
         effect.render(time, space, liveParams, out)
         layer.sparkle(out, inputs)

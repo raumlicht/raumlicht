@@ -515,7 +515,8 @@ private fun MapAndControls(
                     brightness = paint.brightness,
                     input = input,
                     effects = effects.takeIf { effectsMode },
-                    has3D = geometry3D != null,
+                    // the 2D view: the effects run on the map (a direction in space does not apply)
+                    has3D = false,
                     pathOverlay = pathOverlay,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -569,7 +570,8 @@ private fun MapAndControls(
                 onParams = onEffectParams,
                 onReset = onResetEffect,
                 onBrightness = onBrightness,
-                has3D = geometry3D != null,
+                has3D = show3D,
+                roomHas3D = geometry3D != null,
                 onCentre = onCentre3D,
                 paths = paths,
                 pathActions = pathActions,

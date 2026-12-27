@@ -67,7 +67,7 @@ internal fun settingsControls(kind: EffectKind, p: EffectParams, has3D: Boolean,
 internal enum class EffectTip { MORE_WITH_3D, DIRECTION_FLAT, DIRECTION_FLAT_3D, DIRECTION_IN_SPACE, CENTRE, AXIS, SPECTRUM_BARS, MUSIC_SPECTRUM, MUSIC_SYNC }
 
 /** The notes that apply to [kind] with [p], in the order they are shown. */
-internal fun effectTips(kind: EffectKind, p: EffectParams, has3D: Boolean, musicOn: Boolean): List<EffectTip> = buildList {
+internal fun effectTips(kind: EffectKind, p: EffectParams, has3D: Boolean, musicOn: Boolean, roomHas3D: Boolean = has3D): List<EffectTip> = buildList {
     val directional = kind.usesDirection && !(kind == EffectKind.SPECTRUM && p.alongStrip)
     if (directional && has3D && p.inSpace) add(EffectTip.DIRECTION_IN_SPACE)
     else if (directional) add(if (has3D) EffectTip.DIRECTION_FLAT_3D else EffectTip.DIRECTION_FLAT)
@@ -75,5 +75,5 @@ internal fun effectTips(kind: EffectKind, p: EffectParams, has3D: Boolean, music
     if (kind == EffectKind.SPECTRUM && p.bars) add(EffectTip.SPECTRUM_BARS)
     if (kind == EffectKind.SPECTRUM && musicOn) add(EffectTip.MUSIC_SPECTRUM)
     if (musicOn) add(EffectTip.MUSIC_SYNC)
-    if (!has3D) add(EffectTip.MORE_WITH_3D)
+    if (!roomHas3D) add(EffectTip.MORE_WITH_3D)
 }
