@@ -538,8 +538,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     check(i == created.size - 1)
                 }
                 // ask every device at once; the room opens with those that answer
-                val answers = coroutineScope {
+                var answers = coroutineScope {
                     created.map { dev -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { dev.info() } } } }.awaitAll()
+                }
+                // on a WLED access point another WLED answered: the phone is on another one's AP.
+                // Ask Android for this room's AP (holding the one there would keep it forever) and ask again
+                val otherAp = inView.indices.filter { inView[it].viaAp && answers[it].exceptionOrNull() is de.soerface.raumlicht.wled.OtherDeviceException }
+                if (otherAp.isNotEmpty() && askApAgain(inView[otherAp[0]].ap)) {
+                    val again = coroutineScope {
+                        otherAp.associateWith { i -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { created[i].info() } } } }
+                            .mapValues { it.value.await() }
+                    }
+                    answers = answers.mapIndexed { i, a -> again[i] ?: a }
                 }
                 // none answers: the room still opens if its LEDs are known (it works offline and
                 // the stream reaches the strips once they answer); devices never seen cannot
@@ -733,6 +743,21 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (!c.supported) return
         c.connect(WledApConnector.ROOM, WledAp.ssidMatch(link), WledAp.passwordFor(link))
         if (c.awaitConnected(AP_WAIT_MILLIS)) delay(500) // the network's address may come a moment later
+    }
+
+    /**
+     * Another WLED answered on the access point the phone is on: asks Android for the AP [link]
+     * anew (Android 10+; it may show its dialog) and waits for it. True if connected.
+     */
+    private suspend fun askApAgain(link: de.soerface.raumlicht.rooms.ApLink?): Boolean {
+        val c = WledApConnector.get(getApplication())
+        if (!c.supported) return false
+        apHeld = true
+        de.soerface.raumlicht.diag.AppLog.w("room", "another WLED answers on the access point: asking for ${link?.ssid ?: "a WLED AP"} again")
+        c.connect(WledApConnector.ROOM, WledAp.ssidMatch(link), WledAp.passwordFor(link), again = true)
+        if (!c.awaitConnected(AP_WAIT_MILLIS)) return false
+        delay(AP_SETTLE_MILLIS) // its address may come a moment later; ApRoute looks the network up once a second
+        return true
     }
 
     fun disconnect() {
@@ -2225,6 +2250,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
         /** How long opening a room waits for Android's WLED AP dialog and the connection. */
         const val AP_WAIT_MILLIS = 60_000L
+
+        /** How long after the AP connected the devices there are asked again. */
+        const val AP_SETTLE_MILLIS = 1_200L
 
         /** Layout of each simulated strip in a demo room, by its place in the room. */
         val DEMO_SHAPES = listOf(LayoutShape.FREEFORM, LayoutShape.S_CURVE, LayoutShape.SPIRAL, LayoutShape.ZIGZAG)

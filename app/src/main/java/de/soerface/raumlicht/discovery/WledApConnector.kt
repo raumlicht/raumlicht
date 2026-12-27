@@ -76,16 +76,18 @@ class WledApConnector private constructor(context: Context) {
 
     /**
      * [holder] wants the AP [match] (with [password]; null: an open AP). Asks Android for it
-     * unless the same request is already running (then only the holder is added).
+     * unless the same request is already running (then only the holder is added), or [again]:
+     * the one connected is the wrong one (another WLED answers there), so Android is asked anew
+     * (it shows its dialog again for a name prefix).
      */
     @Synchronized
-    fun connect(holder: String, match: WledAp.SsidMatch, password: String?) {
+    fun connect(holder: String, match: WledAp.SsidMatch, password: String?, again: Boolean = false) {
         holders += holder
         handler.removeCallbacks(linger)
         if (!supported) return
         val st = _state.value
         val running = st is State.Connecting || st is State.Connected || st is State.Lost
-        if (running && requested == match to password) return
+        if (running && requested == match to password && !again) return
         stop("new request")
         request(match, password)
     }

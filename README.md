@@ -209,7 +209,9 @@ anything for 4.3.2.x through the default routing.
   (`ap.ssid`, `ap.pskl` = 0: open), else what Android tells, else unknown (any "WLED…" AP, password
   "wled1234"). Opening a room with such a device asks Android for that AP (by its exact SSID if known,
   so Android may connect without showing its dialog again) unless an AP is already
-  connected, and waits up to 60 s. A device the finder later sees on a normal network gets its
+  connected, and waits up to 60 s. If another WLED answers on the AP that is connected (see
+  below), it asks Android for the room's AP anew (`connect(again = true)`) and asks the strips
+  again. A device the finder later sees on a normal network gets its
   new address and forgets the AP; one seen on an AP gets 4.3.2.1 and the AP
   (`RoomsEditor.applyDiscovered`). One AP at a time: a room with strips on two different APs
   reaches only one of them, and a phone with a single Wi-Fi radio leaves the home Wi-Fi (and the
