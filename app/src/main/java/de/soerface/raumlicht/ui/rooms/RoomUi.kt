@@ -34,6 +34,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.Layout
 import de.soerface.raumlicht.ui.DeviceStatus
 import de.soerface.raumlicht.ui.LocalNetworkPermission
 import de.soerface.raumlicht.ui.theme.Amber
@@ -68,30 +70,61 @@ fun DeviceStatus.summary(): String = listOfNotNull(
 
 /**
  * One device: status dot, name, details, and actions on the right ([actions]: Blink, menu ...).
+ * If the actions leave too little room for the name and address (narrow screen, large font),
+ * they go on a line of their own below, at the right, and the name gets the full width.
  */
 @Composable
 fun DeviceRow(status: DeviceStatus, modifier: Modifier = Modifier, highlight: Boolean = false, actions: @Composable () -> Unit = {}) {
-    Row(modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        StatusDot(status.online)
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(
-                status.label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (highlight) Amber else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                status.summary(),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (status.online == false) OfflineRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    Layout(
+        content = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(status.online)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(
+                        status.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (highlight) Amber else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        status.summary(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (status.online == false) OfflineRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+        },
+        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
+    ) { (info, acts), c ->
+        val width = c.maxWidth
+        val actsWidth = acts.maxIntrinsicWidth(c.maxHeight)
+        // the room name and address need: what they take, at most ~ an IP address in large type
+        val infoNeeds = minOf(info.maxIntrinsicWidth(c.maxHeight), DEVICE_INFO_MIN.roundToPx())
+        if (actsWidth == 0 || actsWidth + infoNeeds <= width) {
+            val a = acts.measure(c.copy(minWidth = 0, minHeight = 0))
+            val i = info.measure(c.copy(minWidth = width - a.width, maxWidth = width - a.width, minHeight = 0))
+            val h = maxOf(a.height, i.height)
+            layout(width, h) {
+                i.placeRelative(0, (h - i.height) / 2)
+                a.placeRelative(width - a.width, (h - a.height) / 2)
+            }
+        } else {
+            val i = info.measure(c.copy(minWidth = width, maxWidth = width, minHeight = 0))
+            val a = acts.measure(c.copy(minWidth = 0, minHeight = 0))
+            layout(width, i.height + a.height) {
+                i.placeRelative(0, 0)
+                a.placeRelative(width - a.width, i.height)
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
     }
 }
+
+/** Room a device's name and address keep next to its actions before these go on their own line. */
+private val DEVICE_INFO_MIN = 150.sp
 
 /** A dialog asking for an optional name. */
 @Composable
