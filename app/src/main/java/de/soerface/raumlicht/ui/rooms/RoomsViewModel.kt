@@ -152,7 +152,9 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     /** Host currently blinked by the finder / setup (not through an open room). */
     val blinking: StateFlow<String?> = _blinking.asStateFlow()
 
-    private val finder = WledFinder(HttpWledProbe())
+    /** The finder's probe: 4.3.2.x (mDNS, node lists, a sweep that cannot bind) only through a WLED access point. */
+    private val probe = HttpWledProbe().withAp(ApRoute(WledApConnector.get(application), null))
+    private val finder = WledFinder(probe)
     private val _finder = MutableStateFlow(FinderState())
     val finderState: StateFlow<FinderState> = _finder.asStateFlow()
     private var scanJob: Job? = null
@@ -617,7 +619,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             withContext(Dispatchers.IO) {
-                val base = HttpWledProbe()
+                val base = probe
                 val parts = ArrayList<SweepPart>()
                 val blocked = HashMap<String, RouteWarning>()
                 for (sw in sweeps) {

@@ -9,6 +9,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import de.soerface.raumlicht.wled.WledClient
 import de.soerface.raumlicht.wled.WledInfo
+import de.soerface.raumlicht.wled.routedThrough
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.launch
@@ -28,7 +29,12 @@ import java.net.Socket
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
-/** [WledProbe] over HTTP with short timeouts (most addresses of a sweep do not answer at all). */
+/**
+ * [WledProbe] over HTTP with short timeouts (most addresses of a sweep do not answer at all).
+ * Addresses on a WLED access point (4.3.2.x, [WledAp.isApHost]) go through [apHttp] (bound to
+ * the AP, see [ApRoute]) if given: never through the default routing, where 4.3.2.1 is an
+ * internet address. A probe bound to one network ([LocalNetworkInfo.probeFor]) needs none.
+ */
 class HttpWledProbe(
     val http: OkHttpClient = WledClient.defaultHttpClient.newBuilder()
         .connectTimeout(700, TimeUnit.MILLISECONDS)
@@ -36,15 +42,21 @@ class HttpWledProbe(
         .callTimeout(1_500, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(false)
         .build(),
+    private val apHttp: OkHttpClient? = null,
 ) : WledProbe {
+    /** This probe, with 4.3.2.x reached through [route] (a WLED access point). */
+    fun withAp(route: de.soerface.raumlicht.wled.NetworkRoute): HttpWledProbe = HttpWledProbe(http, http.routedThrough(route))
+
+    private fun clientFor(host: String): OkHttpClient = if (apHttp != null && WledAp.isApHost(host)) apHttp else http
+
     override suspend fun info(host: String): WledInfo? = try {
-        WledClient(host, http).info()
+        WledClient(host, clientFor(host)).info()
     } catch (e: Exception) {
         null
     }
 
     override suspend fun nodes(host: String): List<String> = try {
-        WledClient(host, http).nodes().map { it.ip }.filter { it.isNotBlank() }
+        WledClient(host, clientFor(host)).nodes().map { it.ip }.filter { it.isNotBlank() }
     } catch (e: Exception) {
         emptyList()
     }

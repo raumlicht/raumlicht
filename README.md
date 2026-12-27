@@ -196,7 +196,9 @@ anything for 4.3.2.x through the default routing.
   AP, sockets fail with "not connected to the WLED access point" (shown as such, with a hint)
   instead of going out over mobile data. The process is never bound, so other devices and the
   normal Wi-Fi keep working. The same applies to Blink, the camera identify, the room setup's
-  status and the open room.
+  status, the open room and the finder's probes of 4.3.2.x that are not part of the AP's bound
+  sweep (mDNS hits, node lists, a sweep Android does not let the app bind: `HttpWledProbe.withAp`).
+  These clients use no proxy (one of the default network is not reachable on the AP).
 - **Keeping it**: `discovery/WledApConnector` (one per process) holds the request while someone
   needs it: the finder (while it shows) and the open room (also while it plays in the
   background). After the last one lets go it stays 20 s (finder to room without a gap), then it

@@ -68,6 +68,9 @@ class RealWledDevice(
         DdpOutput.udp(client.baseUrl.host, ledCount, streamLock = streamLock, rgbw = rgbw, route = route, guard = identity)
 }
 
-/** This client with its connections made on [route]'s network (none pooled across networks). */
+/**
+ * This client with its connections made on [route]'s network (none pooled across networks), and
+ * directly to the device: a proxy of the phone's default network is not reachable there.
+ */
 fun okhttp3.OkHttpClient.routedThrough(route: NetworkRoute): okhttp3.OkHttpClient =
-    newBuilder().socketFactory(RoutedSocketFactory(route)).connectionPool(okhttp3.ConnectionPool()).build()
+    newBuilder().socketFactory(RoutedSocketFactory(route)).connectionPool(okhttp3.ConnectionPool()).proxy(java.net.Proxy.NO_PROXY).build()
