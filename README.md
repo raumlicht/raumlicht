@@ -162,7 +162,61 @@ network) and `discovery/ScanPlan` (which networks and addresses, in which order;
 Android parts (NSD, the networks and interfaces, binding) in `discovery/AndroidDiscovery`. A
 device found on a network other than the default one is then reached (blink, stream) through
 the normal routing, which covers hotspot, tethering, VPN routes and Wi-Fi, but not every special
-case (e.g. a Wi-Fi without internet while mobile data is the default network).
+case (e.g. a Wi-Fi without internet while mobile data is the default network; WLED's own access
+point is handled, see below).
+
+### Directly on a WLED's access point (WLED-AP)
+
+A WLED without Wi-Fi (or that cannot reach it) opens its own access point: "WLED-AP" by default
+(renamable), password "wled1234", the WLED at **4.3.2.1**, the phone gets 4.3.2.x/24. That network
+has no internet, so Android does not route app traffic over it by default (the phone may stay on
+mobile data or another Wi-Fi). 4.3.2.1 is also a public internet address: the app never sends
+anything for 4.3.2.x through the default routing.
+
+- **Finder, "Connect directly to a WLED (WLED-AP)"** (open at once if nothing was found). Android
+  10+: name (empty: any AP whose name starts with "WLED"; a renamed one by its name, or its start
+  followed by `*`), password (prefilled "wled1234", WPA2: 8-63 ASCII characters) or "open
+  network". The app asks Android with a `WifiNetworkSpecifier` (exact SSID, or
+  `PatternMatcher.PATTERN_PREFIX`) and `ConnectivityManager.requestNetwork`; Android shows its own
+  dialog with the matching APs. Once connected, the search runs again: the AP is one of the
+  networks (kind "WLED access point", `NetKind.WLED_AP`) and 4.3.2.1 is found there like any
+  device (name, LED count; Blink, Add). Phones that cannot be on two Wi-Fis at once leave the home
+  Wi-Fi meanwhile. Android 8/9: instructions to join the AP in the Wi-Fi settings (with a button
+  to open them), then "Search again".
+- **Joined in the system settings** (any Android): a Wi-Fi whose default gateway is 4.3.2.1 or on
+  which the phone has a 4.3.2.x address is a WLED AP (`WledAp.isApLink`, `ScanPlan.kindOf`), also
+  when Android keeps mobile data as the default network or the AP has no default route next to
+  another Wi-Fi (it is not taken for the own hotspot). It is swept bound to it, gets no "reached
+  through another network" warning (`ScanPlan.routedElsewhere`) and counts as local
+  (`ScanPlan.defaultIsLocal`).
+- **Routing**: a device on an AP (host in 4.3.2.0/24, or saved with an AP) gets a `NetworkRoute`
+  (`discovery/ApRoute`): HTTP through an OkHttp client whose `SocketFactory` makes each socket on
+  the AP's `Network` as it is then (`wled/RoutedSocketFactory`), DDP over a UDP socket bound with
+  `Network.bindSocket` and made again when the network changes (`UdpPacketSender`). Without the
+  AP, sockets fail with "not connected to the WLED access point" (shown as such, with a hint)
+  instead of going out over mobile data. The process is never bound, so other devices and the
+  normal Wi-Fi keep working. The same applies to Blink, the camera identify, the room setup's
+  status and the open room.
+- **Keeping it**: `discovery/WledApConnector` (one per process) holds the request while someone
+  needs it: the finder (while it shows) and the open room (also while it plays in the
+  background). After the last one lets go it stays 20 s (finder to room without a gap), then it
+  is released. `onLost`: "connection lost", the strips go offline (the room's banner says they
+  are on their own AP; "Try again" asks again), Android reconnects if the AP comes back while the
+  request is held. `onUnavailable` (not found, wrong password, dialog cancelled): said so.
+- **Remembered per device** (`RoomDevice.ap`: SSID, password, open): from WLED's `/json/cfg`
+  (`ap.ssid`, `ap.pskl` = 0: open), else what Android tells, else unknown (any "WLED…" AP, password
+  "wled1234"). Opening a room with such a device asks Android for that AP (by its exact SSID if known,
+  so Android may connect without showing its dialog again) unless an AP is already
+  connected, and waits up to 60 s. A device the finder later sees on a normal network gets its
+  new address and forgets the AP; one seen on an AP gets 4.3.2.1 and the AP
+  (`RoomsEditor.applyDiscovered`). One AP at a time: a room with strips on two different APs
+  reaches only one of them, and a phone with a single Wi-Fi radio leaves the home Wi-Fi (and the
+  strips there) while on the AP.
+- **Permissions**: `CHANGE_NETWORK_STATE` (normal, already declared) for `requestNetwork`. A
+  `WifiNetworkSpecifier` needs neither location nor `NEARBY_WIFI_DEVICES` (Android scans and
+  shows the dialog itself); without location Android does not tell the app the SSID it chose,
+  which is why the name is asked from WLED. The request has to come from the foreground (it does:
+  the finder, or opening a room).
 
 ## Calibration
 
