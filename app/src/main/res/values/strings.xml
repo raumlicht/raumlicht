@@ -277,6 +277,9 @@
     <string name="settings_import_help">Replaces everything in this app</string>
     <string name="settings_backup_busy">Backup…</string>
     <string name="settings_display">Display</string>
+    <string name="settings_background">In the background</string>
+    <string name="setting_auto_stop">Stop automatically without a connection</string>
+    <string name="setting_auto_stop_help">Stops playing in the background after %1$d min in which no WLED could be reached. Opening the app plays again.</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_help">English or German, independent of the phone</string>
     <string name="settings_labs">Labs</string>
@@ -571,6 +574,10 @@
     <string name="notif_channel_desc">Shown while the app streams an effect, a playlist or a painting to the LEDs</string>
     <string name="notif_resume">Resume</string>
     <string name="notif_next">Next</string>
+    <string name="notif_auto_stopped">Raumlicht stopped</string>
+    <string name="notif_auto_stopped_text">%1$d min without a connection to WLED</string>
+    <string name="notif_notice_channel">Notices</string>
+    <string name="notif_notice_channel_desc">When Raumlicht stopped playing by itself</string>
     <string name="strip_n">Strip %d</string>
     <string name="calib_no_sensor">The motion sensor sends no data (on GrapheneOS: allow the Sensors permission). Using the camera image only.</string>
     <string name="calib_camera_title">Camera access</string>

@@ -30,12 +30,25 @@ object PlaybackBridge {
         fun stop()
         /** Toggles "Hold" (stay on the preset playing). */
         fun hold()
+        /** Whether the devices of the room playing can be reached (see [AutoStop]). */
+        fun reachability(): RoomReach
+        /**
+         * The service stops itself for want of a connection ([AutoStop]): like [stop], but what
+         * played comes back when the app is opened again.
+         */
+        fun autoStop()
     }
 
     val status = MutableStateFlow<Status?>(null)
 
     /** The microphone is in use (music reaction): the service then also declares the microphone type. */
     val micActive = MutableStateFlow(false)
+
+    /**
+     * An activity of the app is visible (between its onStart and onStop): the service does not
+     * stop itself for want of a connection then ([AutoStop]).
+     */
+    val uiVisible = MutableStateFlow(false)
 
     /** Set by the ViewModel; called on the main thread. */
     @Volatile

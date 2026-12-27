@@ -12,13 +12,16 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import de.soerface.raumlicht.MainActivity
 import de.soerface.raumlicht.R
+import de.soerface.raumlicht.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -30,11 +33,31 @@ import kotlinx.coroutines.launch
  * (Stop; for a playlist also Hold/Resume and Next) and a partial wake lock, so the CPU keeps
  * computing frames. The frames themselves come from the process-scoped ViewModel (see
  * [PlaybackBridge]); its output keeps the Wi-Fi lock and the DDP keep-alive. The service stops
- * when nothing streams any more.
+ * when nothing streams any more, and by itself ([AutoStop]) when for 10 minutes none of the
+ * room's WLED devices could be reached while the app was not on screen: then a small notice
+ * "Raumlicht stopped" opens the app, which plays what it played again.
  */
 class PlaybackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
+    /** The setting "Stop automatically without a connection" (on by default). */
+    @Volatile private var autoStopEnabled = true
+    private val autoStopHost = object : AutoStop.Host {
+        override val enabled: Boolean get() = autoStopEnabled
+        override val uiVisible: Boolean get() = PlaybackBridge.uiVisible.value
+        override fun reachability(): RoomReach = PlaybackBridge.controls?.reachability() ?: RoomReach(emptyList())
+        override fun log(message: String) = de.soerface.raumlicht.diag.AppLog.i("playback", message)
+        override fun stopOutput() {
+            PlaybackBridge.controls?.autoStop()
+        }
+        override fun releaseWakeLock() = this@PlaybackService.releaseWakeLock()
+        override fun leaveForeground() = stop()
+        override fun postNotice() = postAutoStopNotice()
+    }
+    /** The auto-stop of this run of the service (a new one when it is started again after it stopped itself). */
+    private var autoStopJob: Job? = null
+    /** The collectors below run (once per service instance). */
+    private var watching = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,10 +94,20 @@ class PlaybackService : Service() {
                 setReferenceCounted(false)
                 acquire(MAX_WAKE_MILLIS)
             }
+        }
+        if (autoStopJob?.isActive != true) {
+            val watch = AutoStop(autoStopHost, SystemClock::elapsedRealtime)
+            autoStopJob = scope.launch { watch.run() }
+        }
+        if (!watching) {
+            watching = true
             scope.launch {
                 PlaybackBridge.status.collect { s ->
                     if (s == null) stop() else getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(s))
                 }
+            }
+            scope.launch {
+                SettingsRepository(applicationContext).autoStop.collect { autoStopEnabled = it }
             }
             scope.launch {
                 // the microphone on or off: declare it (or not) as a type of the service
@@ -108,11 +141,47 @@ class PlaybackService : Service() {
         stopSelf()
     }
 
-    override fun onDestroy() {
-        scope.cancel()
+    private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        releaseWakeLock()
         super.onDestroy()
+    }
+
+    /**
+     * "Raumlicht stopped: 10 min no connection to WLED": an ordinary notification (not ongoing)
+     * that opens the app when tapped and goes away then.
+     */
+    private fun postAutoStopNotice() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(NOTICE_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(NOTICE_CHANNEL, getString(R.string.notif_notice_channel), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = getString(R.string.notif_notice_channel_desc)
+                    setShowBadge(false)
+                },
+            )
+        }
+        val minutes = (AutoStop.LIMIT_MILLIS / 60_000).toInt()
+        val n = NotificationCompat.Builder(this, NOTICE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_playlist)
+            .setContentTitle(getString(R.string.notif_auto_stopped))
+            .setContentText(getString(R.string.notif_auto_stopped_text, minutes))
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openApp())
+            .build()
+        try {
+            nm.notify(NOTICE_ID, n)
+        } catch (e: Exception) {
+            // no notification permission (Android 13+) or the like: the log has it
+        }
     }
 
     /** The app's task (or a new one) when the notification is tapped. */
@@ -158,6 +227,8 @@ class PlaybackService : Service() {
     companion object {
         private const val CHANNEL = "playback"
         private const val NOTIFICATION_ID = 17
+        private const val NOTICE_CHANNEL = "notices"
+        private const val NOTICE_ID = 18
         private const val ACTION_NEXT = "de.soerface.raumlicht.playlist.NEXT"
         private const val ACTION_STOP = "de.soerface.raumlicht.playlist.STOP"
         private const val ACTION_HOLD = "de.soerface.raumlicht.playlist.HOLD"

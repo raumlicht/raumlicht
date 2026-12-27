@@ -34,6 +34,16 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[COLOR_CORRECTION] = on }
     }
 
+    /**
+     * The playback service stops itself after 10 min without a reachable WLED device
+     * ([de.soerface.raumlicht.playlist.AutoStop]); on by default.
+     */
+    val autoStop: Flow<Boolean> = context.dataStore.data.map { it[AUTO_STOP] ?: true }
+
+    suspend fun setAutoStop(on: Boolean) {
+        context.dataStore.edit { it[AUTO_STOP] = on }
+    }
+
     /** The calibration's experimental detection (see [ExperimentalDetection]); off by default. */
     val experimentalDetection: Flow<ExperimentalDetection> = context.dataStore.data.map {
         ExperimentalDetection(
@@ -54,7 +64,7 @@ class SettingsRepository(private val context: Context) {
     /** The settings for a backup. */
     suspend fun snapshot(): BackupSettings {
         val p = context.dataStore.data.first()
-        return BackupSettings(host = p[HOST], musicLatencyMs = p[MUSIC_LATENCY], colorCorrection = p[COLOR_CORRECTION])
+        return BackupSettings(host = p[HOST], musicLatencyMs = p[MUSIC_LATENCY], colorCorrection = p[COLOR_CORRECTION], autoStop = p[AUTO_STOP])
     }
 
     /** Applies a backup's settings (missing ones are reset to their defaults). */
@@ -63,6 +73,7 @@ class SettingsRepository(private val context: Context) {
             if (s.host != null) p[HOST] = s.host else p.remove(HOST)
             if (s.musicLatencyMs != null) p[MUSIC_LATENCY] = s.musicLatencyMs else p.remove(MUSIC_LATENCY)
             if (s.colorCorrection != null) p[COLOR_CORRECTION] = s.colorCorrection else p.remove(COLOR_CORRECTION)
+            if (s.autoStop != null) p[AUTO_STOP] = s.autoStop else p.remove(AUTO_STOP)
         }
     }
 
@@ -70,6 +81,7 @@ class SettingsRepository(private val context: Context) {
         val HOST = stringPreferencesKey("wled_host")
         val MUSIC_LATENCY = intPreferencesKey("music_latency_ms")
         val COLOR_CORRECTION = booleanPreferencesKey("color_correction")
+        val AUTO_STOP = booleanPreferencesKey("auto_stop")
         val DETECTION_ENABLED = booleanPreferencesKey("experimental_detection")
         val DETECTION_COLOR = booleanPreferencesKey("experimental_detection_color")
         val DETECTION_REFINE = booleanPreferencesKey("experimental_detection_refine")

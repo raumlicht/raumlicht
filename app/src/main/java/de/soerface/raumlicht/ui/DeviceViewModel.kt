@@ -469,6 +469,12 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             override fun next() = nextInPlaylist()
             override fun stop() = stopOutput()
             override fun hold() = toggleHold()
+            override fun reachability() = this@DeviceViewModel.reachability()
+            override fun autoStop() = this@DeviceViewModel.autoStop()
+        }
+        // back on screen after the service stopped itself: what played plays again
+        viewModelScope.launch {
+            PlaybackBridge.uiVisible.collect { visible -> if (visible) resumeAfterAutoStop() }
         }
     }
 
@@ -706,6 +712,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun disconnect() {
+        resumeOnReturn = false
         stopPlaylist()
         openJob?.cancel()
         openJob = null
@@ -1986,6 +1993,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
      * go back to WLED (its own effect). Without the app on screen the room is closed too.
      */
     fun stopOutput() {
+        resumeOnReturn = false
         stopPlaylist()
         effectPlayer?.stop()
         paintSession?.stop()
@@ -2000,6 +2008,62 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         output?.release()
         syncPlayback()
         if (!uiOpen) disconnect()
+    }
+
+    /**
+     * Whether the devices of the open view can be reached, for the service's auto-stop
+     * ([de.soerface.raumlicht.playlist.AutoStop]): each device's last poll, its stream's back-off
+     * and, on a USB cable, its link.
+     */
+    fun reachability(): de.soerface.raumlicht.playlist.RoomReach {
+        val s = _state.value.session ?: return de.soerface.raumlicht.playlist.RoomReach(emptyList())
+        val outputs = output?.outputs
+        return de.soerface.raumlicht.playlist.RoomReach(devices.mapIndexed { i, dev ->
+            val st = s.devices.getOrNull(i)
+            val seg = segmentDevices.indexOf(i)
+            val out = if (seg >= 0) outputs?.getOrNull(seg) else null
+            de.soerface.raumlicht.playlist.DeviceReach(
+                label = st?.let { "${it.label} (${it.host})" } ?: "#$i",
+                answered = st?.online == true,
+                backingOff = (out as? de.soerface.raumlicht.wled.DdpOutput)?.backingOff
+                    ?: (out as? de.soerface.raumlicht.usb.SerialLedOutput)?.backingOff ?: false,
+                usbLinked = (dev as? de.soerface.raumlicht.usb.UsbWledDevice)?.linked,
+            )
+        })
+    }
+
+    /**
+     * The room stopped streaming by itself (the service's auto-stop: no device reachable for a
+     * while, the app in the background). Like [stopOutput], but the room keeps its mode (effect
+     * or painting) for when the app is opened again: with the activity still there the room stays
+     * open and plays again once it is visible ([resumeAfterAutoStop]); without it the room is
+     * closed and plays again when it is opened, as always.
+     */
+    fun autoStop() {
+        stopPlaylist()
+        effectPlayer?.stop()
+        paintSession?.stop()
+        stopPattern()
+        handBack()
+        output?.release()
+        syncPlayback()
+        if (uiOpen && _state.value.session != null) resumeOnReturn = true else disconnect()
+    }
+
+    /** Set by [autoStop] while the room stays open: plays again when the app is visible. */
+    private var resumeOnReturn = false
+
+    private fun resumeAfterAutoStop() {
+        if (!resumeOnReturn) return
+        resumeOnReturn = false
+        if (_state.value.session == null || _state.value.pattern != null) return
+        de.soerface.raumlicht.diag.AppLog.i("playback", "app opened after the auto-stop: playing again")
+        if (_effects.value.mode == MapMode.EFFECTS) startEffects()
+        else paintSession?.takeIf { it.painter.painted().any { c -> c != 0 } }?.let {
+            streamingAgain()
+            it.start()
+        }
+        syncPlayback()
     }
 
     /** The activity is there (created) or gone (finished): without it, a room that streams nothing is closed. */

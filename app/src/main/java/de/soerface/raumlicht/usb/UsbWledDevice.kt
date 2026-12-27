@@ -16,6 +16,9 @@ import kotlinx.coroutines.SupervisorJob
 class UsbWledDevice(val mac: String, private val hub: UsbHub) : WledDevice {
     override val label: String = "USB"
 
+    /** The USB link state: plugged in and WLED found on it (a ready link). */
+    val linked: Boolean get() = hub.link(mac) != null
+
     override suspend fun info(): WledInfo = hub.call(mac) { it.info() }
     override suspend fun state(): WledState = hub.call(mac) { it.state() }
     override suspend fun setOn(on: Boolean): WledState = hub.call(mac) { it.setOn(on) }

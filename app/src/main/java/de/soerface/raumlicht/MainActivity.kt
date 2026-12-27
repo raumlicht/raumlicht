@@ -41,6 +41,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // visible: the playback service does not stop itself for want of a connection (playlist/AutoStop)
+        PlaybackBridge.uiVisible.value = true
+    }
+
+    override fun onStop() {
+        PlaybackBridge.uiVisible.value = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         // in the foreground: (re)start the playback service if something streams, so that it runs

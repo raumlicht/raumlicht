@@ -40,6 +40,7 @@ import de.soerface.raumlicht.BuildConfig
 import de.soerface.raumlicht.R
 import de.soerface.raumlicht.calibration.ExperimentalDetection
 import de.soerface.raumlicht.data.SettingsRepository
+import de.soerface.raumlicht.playlist.AutoStop
 import de.soerface.raumlicht.ui.DeviceViewModel
 import de.soerface.raumlicht.ui.calibration.ExperimentalDetectionSettings
 import de.soerface.raumlicht.ui.common.BannerKind
@@ -49,7 +50,7 @@ import de.soerface.raumlicht.ui.map.SwitchRow
 import de.soerface.raumlicht.ui.theme.RlIcons
 import kotlinx.coroutines.launch
 
-/** App settings: backup, LED colour correction, language, Labs (experimental detection), version. */
+/** App settings: backup, LED colour correction, language, auto-stop, Labs (experimental detection), version. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewModel, onBack: () -> Unit) {
@@ -58,6 +59,7 @@ fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewMod
     val settings = remember { SettingsRepository(context.applicationContext) }
     val detection by settings.experimentalDetection.collectAsState(initial = ExperimentalDetection())
     val colorCorrection by deviceViewModel.colorCorrection.collectAsStateWithLifecycle()
+    val autoStop by settings.autoStop.collectAsState(initial = true)
     val backup by roomsViewModel.backup.collectAsStateWithLifecycle()
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) roomsViewModel.exportBackup(uri)
@@ -103,6 +105,14 @@ fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewMod
                     context.startActivity(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null)))
                 }
             }
+
+            SectionHeader(stringResource(R.string.settings_background))
+            SwitchRow(
+                RlIcons.Power,
+                stringResource(R.string.setting_auto_stop),
+                stringResource(R.string.setting_auto_stop_help, (AutoStop.LIMIT_MILLIS / 60_000).toInt()),
+                autoStop,
+            ) { on -> scope.launch { settings.setAutoStop(on) } }
 
             SectionHeader(stringResource(R.string.settings_labs))
             Text(stringResource(R.string.settings_labs_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

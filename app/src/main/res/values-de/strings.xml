@@ -276,6 +276,9 @@
     <string name="settings_import_help">Ersetzt alles in dieser App</string>
     <string name="settings_backup_busy">Sicherung…</string>
     <string name="settings_display">Darstellung</string>
+    <string name="settings_background">Im Hintergrund</string>
+    <string name="setting_auto_stop">Automatisch beenden ohne Verbindung</string>
+    <string name="setting_auto_stop_help">Beendet das Abspielen im Hintergrund nach %1$d min, in denen kein WLED erreichbar war. Öffnen der App spielt wieder.</string>
     <string name="settings_language">Sprache</string>
     <string name="settings_language_help">Deutsch oder Englisch, unabhängig vom Handy</string>
     <string name="settings_labs">Labor</string>
@@ -570,6 +573,10 @@
     <string name="notif_channel_desc">Wird angezeigt, solange die App einen Effekt, eine Playlist oder eine Malerei an die LEDs sendet</string>
     <string name="notif_resume">Weiter</string>
     <string name="notif_next">Nächste</string>
+    <string name="notif_auto_stopped">Raumlicht beendet</string>
+    <string name="notif_auto_stopped_text">%1$d min keine Verbindung zu WLED</string>
+    <string name="notif_notice_channel">Hinweise</string>
+    <string name="notif_notice_channel_desc">Wenn Raumlicht sich selbst beendet hat</string>
     <string name="strip_n">Streifen %d</string>
     <string name="calib_no_sensor">Der Bewegungssensor liefert keine Daten (unter GrapheneOS: Sensoren-Berechtigung erlauben). Es wird nur das Kamerabild genutzt.</string>
     <string name="calib_camera_title">Kamerazugriff</string>

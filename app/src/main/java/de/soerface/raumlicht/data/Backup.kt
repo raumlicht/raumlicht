@@ -19,6 +19,8 @@ data class BackupSettings(
     val host: String? = null,
     val musicLatencyMs: Int? = null,
     val colorCorrection: Boolean? = null,
+    /** Stop playing after 10 min without a connection (null in older backups: the default, on). */
+    val autoStop: Boolean? = null,
 )
 
 /** `manifest.json` of a backup: what it is, from which app and version, and the settings. */

@@ -736,6 +736,20 @@ music reaction listens) shows the notification "Raumlicht: <preset, effect or Pa
 keeps its Wi-Fi lock and DDP keep-alive. **Stop** ends the output and hands the strips back to
 WLED (its own effect again); without the app on screen it also closes the room.
 
+- **Stops by itself without a connection** (Settings › In the background › "Stop automatically
+  without a connection", on by default): when for 10 minutes (`AutoStop.LIMIT_MILLIS`) none of
+  the room's WLED devices could be reached while the app was not on screen, the service stops:
+  the output ends, the wake and Wi-Fi locks go, the notification goes, and a small ordinary
+  notification "Raumlicht stopped: 10 min without a connection to WLED" opens the app when
+  tapped. Opening the app plays what played again (a playlist as its current effect): the room
+  if it is still open, else when it is opened, as always. "Reachable" is what the app already
+  knows, nothing is asked extra: a device is reachable if its last WLED poll (every 4 s)
+  answered and its stream does not back off (`DdpOutput` / `SerialLedOutput.backingOff`), or if
+  it is on a USB cable whose link is ready (plugged in, WLED found). Any one device reachable
+  resets the timer; while the app is visible the timer does not run and it starts when the app
+  goes to the background. A stopped room has no service and no timer. The log says when the
+  timer starts, resets and fires, with each device's state. Code: `playlist/AutoStop` (tested
+  with a virtual clock in `AutoStopTest`).
 - The open room, its output and the render loop live in the process, not in the activity
   (`AppScope`: the `DeviceViewModel` has a process-scoped owner), so finishing the activity does
   not stop them while the service keeps the process alive. Opening the app again (or tapping the
@@ -984,7 +998,7 @@ The **⋮** menu on the rooms screen has **Export backup…** and **Import backu
 one ZIP file (`raumlicht-backup-<date>.zip`, saved wherever the system file picker offers: phone
 storage, Downloads, a cloud drive) with everything the app keeps: rooms and devices, 2D and 3D
 calibrations with their photos, paintings and map settings, light paths, presets and playlists,
-own colours and palettes and the settings (music latency, colour correction).
+own colours and palettes and the settings (music latency, colour correction, auto-stop).
 
 Importing shows what the backup contains and asks first; it **replaces** everything in the app
 (no merging) and restarts the app. The replaced files are kept in the app's `files/before-import/`
