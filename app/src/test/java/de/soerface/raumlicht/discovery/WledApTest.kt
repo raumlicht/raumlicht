@@ -80,6 +80,39 @@ class WledApTest {
     }
 
     @Test
+    fun hostsOnTheApAsTheClientsReadThem() {
+        // WledClient.parseHost makes 4.3.2.1 of these: they must not go through the default routing
+        assertTrue(WledAp.isApHost("https://4.3.2.1"))
+        assertTrue(WledAp.isApHost("HTTP://4.3.2.1"))
+        assertTrue(WledAp.isApHost(" http://4.3.2.7:8080/json "))
+        assertTrue(WledAp.isApHost("4.3.2.1/"))
+        assertFalse(WledAp.isApHost("https://4.3.3.1"))
+        assertFalse(WledAp.isApHost("http://[fd00::5]:80"))
+        assertFalse(WledAp.isApHost(""))
+    }
+
+    @Test
+    fun credentialsOnlyFromTheConnectedRequest() {
+        assertNull(WledAp.credentials(null))
+        assertEquals("secret99" to false, WledAp.credentials(WledAp.Request(WledAp.SsidMatch.Exact("Kitchen"), "secret99")))
+        assertEquals(null to true, WledAp.credentials(WledAp.Request(WledAp.SsidMatch.Prefix("WLED"), null)))
+    }
+
+    @Test
+    fun webUiOfAWledOnAnApOnlyWhileTheDefaultNetworkIsThatAp() {
+        // a normal address: always
+        assertTrue(WledAp.webUiReachable("192.168.1.30", "wifi@100", null))
+        // on an AP: not while the default network is mobile data / another Wi-Fi (null)
+        assertFalse(WledAp.webUiReachable("4.3.2.1", "ap@200", null))
+        // the default network is the AP it was found on
+        assertTrue(WledAp.webUiReachable("4.3.2.1", "ap@200", 200))
+        // another AP is the default (the one found on is the app's own request)
+        assertFalse(WledAp.webUiReachable("4.3.2.1", "ap@200", 300))
+        // found by the default routing (mDNS) while the default is an AP
+        assertTrue(WledAp.webUiReachable("4.3.2.1", null, 300))
+    }
+
+    @Test
     fun apLinkFromGatewayOrAddress() {
         // WLED's DHCP: the phone gets 4.3.2.x/24, gateway 4.3.2.1
         assertTrue(WledAp.isApLink(listOf("4.3.2.2" to 24), listOf("4.3.2.1")))

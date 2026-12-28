@@ -313,12 +313,14 @@ object RoomsEditor {
     /**
      * The device answered `/json/info` with [info]: remember its MAC, LED count, colour channels
      * and WLED name. Returns [data] itself if nothing changed (so callers can skip saving), and
-     * when the answer came from another WLED ([Mac.match]: another MAC, e.g. a different WLED's
-     * access point at 4.3.2.1): its LED count or name must not end up with this device.
+     * for a device on a WLED access point ([RoomDevice.viaAp]) when the answer came from another
+     * WLED ([Mac.match]: another MAC, a different WLED's access point at 4.3.2.1): its LED count
+     * or name must not end up with this device. On a normal network the address is the device
+     * (an ESP swapped at the same address takes its place), as it always was.
      */
     fun updateFromInfo(data: RoomsData, deviceId: String, info: WledInfo): RoomsData {
         val (_, d) = data.findDevice(deviceId) ?: return data
-        if (Mac.match(d.knownMac, info.mac, data.macsExcept(deviceId)) == Mac.Match.OTHER) return data
+        if (d.viaAp && Mac.match(d.knownMac, info.mac, data.macsExcept(deviceId)) == Mac.Match.OTHER) return data
         val updated = d.withInfo(info)
         if (updated == d) return data
         return updateDevice(data, deviceId) { updated }
@@ -340,8 +342,11 @@ object RoomsEditor {
      * The finder saw devices (MAC to host): saved devices with one of these MACs whose host
      * differs get the new address (a DHCP change). A device seen on a WLED access point
      * ([apByMac], its host 4.3.2.1) remembers that AP (what it knew is kept unless the AP says
-     * otherwise); one seen on a normal network forgets its AP. Returns [data] itself if nothing
-     * changed.
+     * otherwise); one seen on a normal network forgets its AP. A device saved with an address on
+     * a normal network keeps it when seen on an AP (a WLED may have both: a search on its AP must
+     * not move it off the home network; the finder offers to switch, see
+     * [RoomsViewModel.useNetwork][de.soerface.raumlicht.ui.rooms.RoomsViewModel.useNetwork]).
+     * Returns [data] itself if nothing changed.
      */
     fun applyDiscovered(data: RoomsData, hostsByMac: Map<String, String>, apByMac: Map<String, ApLink> = emptyMap()): RoomsData {
         var changed = false
@@ -350,6 +355,7 @@ object RoomsEditor {
                 val mac = d.knownMac
                 val host = mac?.let { hostsByMac[it] }
                 if (host == null || d.simulated || d.usb) return@map d
+                if (!d.viaAp && de.soerface.raumlicht.discovery.WledAp.isApHost(host)) return@map d
                 val seen = apByMac[mac]
                 val ap = seen?.let { n ->
                     val ssid = n.ssid ?: d.ap?.ssid

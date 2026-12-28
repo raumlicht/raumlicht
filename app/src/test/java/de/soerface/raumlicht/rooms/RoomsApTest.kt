@@ -46,9 +46,20 @@ class RoomsApTest {
     }
 
     @Test
+    fun aSearchOnTheApKeepsTheHomeAddress() {
+        val home = RoomsEditor.addDevice(room(), "r1", "192.168.1.30", info("a8032a000001"), newId)
+        // a WLED with both its Wi-Fi and its AP, found on the AP: still the home address
+        assertSame(home, RoomsEditor.applyDiscovered(home, mapOf("a8032a000001" to "4.3.2.1"), mapOf("a8032a000001" to ApLink("WLED-AP", "secret99"))))
+        // the user's "use via its access point" (finder): setConnection with the AP
+        val d = RoomsEditor.setConnection(home, "a8032a000001", Connection.NETWORK, "4.3.2.1", ApLink("WLED-AP", "secret99")).room("r1")!!.devices.single()
+        assertEquals("4.3.2.1", d.host)
+        assertTrue(d.viaAp)
+    }
+
+    @Test
     fun finderSeesTheDeviceOnTheApAndBackOnTheLan() {
-        var data = RoomsEditor.addDevice(room(), "r1", "192.168.1.30", info("a8032a000001"), newId)
-        // the WLED lost its Wi-Fi and opened its AP: found there
+        var data = RoomsEditor.addDevice(room(), "r1", "4.3.2.1", info("a8032a000001"), newId, ap = ApLink("WLED-AP"))
+        // seen on its AP with the password that got the phone in
         data = RoomsEditor.applyDiscovered(data, mapOf("a8032a000001" to "4.3.2.1"), mapOf("a8032a000001" to ApLink("WLED-AP", "secret99")))
         var d = data.room("r1")!!.devices.single()
         assertEquals("4.3.2.1", d.host)
@@ -170,5 +181,37 @@ class RoomsApTest {
     fun noBssidForADeviceOnANormalNetwork() {
         val data = RoomsEditor.addDevice(room(), "r1", "192.168.1.30", info("a8032a000001"), newId)
         assertSame(data, RoomsEditor.setApBssid(data, "a8032a000001", "aa:bb:cc:dd:ee:01"))
+    }
+
+    @Test
+    fun aPasswordTypedForAnotherApDoesNotReplaceTheSavedOne() {
+        // device B saved with its AP's password
+        val data = RoomsEditor.addDevice(room(), "r1", "4.3.2.1", info("a8032a00000b"), newId, ap = ApLink("WLED-B", "passwordB"))
+        val old = data.room("r1")!!.devices.single().ap
+        val configB = de.soerface.raumlicht.discovery.WledAp.ApConfig("WLED-B", open = false)
+        // the finder connected to AP A with password A earlier (or it was mistyped); now the phone
+        // is on B through the room's request (password B), or B was joined in the system settings
+        val roomRequest = de.soerface.raumlicht.discovery.WledAp.requestFor(old)
+        for (connected in listOf(roomRequest, null)) {
+            val creds = de.soerface.raumlicht.discovery.WledAp.credentials(connected)
+            val link = de.soerface.raumlicht.discovery.WledAp.linkFor(configB, "WLED-B", creds?.first, creds?.second, old)
+            assertEquals("passwordB", link.password)
+            val seen = RoomsEditor.applyDiscovered(data, mapOf("a8032a00000b" to "4.3.2.1"), mapOf("a8032a00000b" to link))
+            assertEquals("passwordB", seen.room("r1")!!.devices.single().ap?.password)
+        }
+        // what happened before: the finder's typed password was taken for whatever AP was there
+        val typedForA = de.soerface.raumlicht.discovery.WledAp.linkFor(configB, "WLED-B", "passwordA", false, old)
+        assertEquals("passwordA", typedForA.password)
+    }
+
+    @Test
+    fun onTheHomeNetworkAnotherMacAtTheAddressIsTheDevice() {
+        // an ESP swapped at the same IP: MAC, LED count and name are updated, as before
+        val data = RoomsEditor.addDevice(room(), "r1", "192.168.1.30", info("a8032a000001"), newId)
+        val updated = RoomsEditor.updateFromInfo(data, "a8032a000001", info("a8032a000002", 120, "New ESP"))
+        val d = updated.room("r1")!!.devices.single()
+        assertEquals("a8032a000002", d.mac)
+        assertEquals(120, d.ledCount)
+        assertEquals("New ESP", d.wledName)
     }
 }

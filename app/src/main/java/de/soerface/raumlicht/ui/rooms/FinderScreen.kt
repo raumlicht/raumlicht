@@ -277,13 +277,19 @@ private fun FoundRow(
             },
             enabled = !blinking && blinkingHost == null,
         ) { Icon(RlIcons.Blink, contentDescription = stringResource(R.string.action_blink_strip, status.label), tint = if (blinking) Amber else androidx.compose.ui.graphics.Color.Unspecified) }
-        // not for a WLED on the app's own AP connection: the browser cannot use that network
+        // a WLED on an access point: only while the phone's default network is that AP. The
+        // browser cannot use the app's own request, and elsewhere 4.3.2.1 is on the internet
         val apOwn by roomsViewModel.apState.collectAsStateWithLifecycle()
-        val webUi = de.soerface.raumlicht.wled.WledWebUi.url(f.host)
-            ?.takeUnless { de.soerface.raumlicht.discovery.WledAp.isApHost(f.host) && apOwn is de.soerface.raumlicht.discovery.WledApConnector.State.Connected }
+        val reachable = remember(apOwn, f, finder.scanning) { roomsViewModel.webUiReachable(f) }
+        val webUi = de.soerface.raumlicht.wled.WledWebUi.url(f.host)?.takeIf { reachable }
         webUi?.let { url ->
             val context = LocalContext.current
             IconButton(onClick = {
+                // the network may have changed since
+                if (!roomsViewModel.webUiReachable(f)) {
+                    Toast.makeText(context, R.string.finder_web_ui_ap, Toast.LENGTH_LONG).show()
+                    return@IconButton
+                }
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                 } catch (_: ActivityNotFoundException) {
@@ -295,6 +301,9 @@ private fun FoundRow(
             TextButton(onClick = { add(f.host, f.info) }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
         } else if (saved.second.usb) {
             TextButton(onClick = { roomsViewModel.useNetwork(saved.second.id, f.host) }, enabled = !busy) { Text(stringResource(R.string.finder_use_network)) }
+        } else if (!saved.second.viaAp && de.soerface.raumlicht.discovery.WledAp.isApHost(f.host)) {
+            // saved with its home address, found on its own AP: the address stays unless the user switches
+            TextButton(onClick = { roomsViewModel.useNetwork(saved.second.id, f.host) }, enabled = !busy) { Text(stringResource(R.string.finder_use_ap)) }
         }
     }
     Text(

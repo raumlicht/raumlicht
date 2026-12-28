@@ -241,8 +241,10 @@ anything for 4.3.2.x through the default routing.
   answers). After that it stops asking: the banner says that another device answers on the
   WLED-AP and that the app gave up, and its "Try again" resets the count and opens the room again
   (`DeviceViewModel.retryAp`). A device the finder later sees on a normal network gets its
-  new address and forgets the AP; one seen on an AP gets 4.3.2.1 and the AP
-  (`RoomsEditor.applyDiscovered`). One AP at a time: a room with strips on two different APs
+  new address and forgets the AP (`RoomsEditor.applyDiscovered`). One saved with a normal address
+  keeps it when the finder sees it on an AP (a WLED may have both; a search on its AP must not
+  move it off the home network): the finder offers "Use via its access point" for it, which
+  switches it to 4.3.2.1 and that AP. One AP at a time: a room with strips on two different APs
   reaches only one of them, and a phone with a single Wi-Fi radio leaves the home Wi-Fi (and the
   strips there) while on the AP.
 - **Which WLED answers**: every WLED on its own AP is at 4.3.2.1, so a saved device reached there
@@ -251,13 +253,20 @@ anything for 4.3.2.x through the default routing.
   the camera identify. If another WLED answers (the phone is on another WLED's AP) the strip counts
   as not reachable ("Another device answers on the WLED access point (Kitchen)"), no frames or
   power commands go out (the DDP sender's guard refuses) and its LED count / name are not saved
-  (`RoomsEditor.updateFromInfo`). Each new network is checked again: `ApRoute.generation()` is the
+  (`RoomsEditor.updateFromInfo`; on a normal network another MAC at the saved address still
+  updates the device, e.g. an ESP swapped at the same IP). Each new network is checked again: `ApRoute.generation()` is the
   network's handle plus its BSSID if known (`RouteGeneration`), so after `onLost`/`onAvailable`
   (a new `Network`) or a roam to another AP of the same name (same `Network`, new BSSID; only
   seen if Android tells the BSSID) nothing is sent until the device answered again there; the
   status poll (every 4 s) checks the MAC on every answer anyway. A device saved without a MAC
   takes the first one it reports, unless that MAC is another saved device's. In the finder the
   WLED at 4.3.2.1 is the saved device with its MAC (`RoomsData.savedAs`), not a new one.
+- **Web page**: the finder's link to a WLED's web page at 4.3.2.x shows only while the phone's
+  default network is that WLED AP (joined in the settings; the browser cannot use the app's own
+  request, and on mobile data or another Wi-Fi 4.3.2.1 is an internet address:
+  `WledAp.webUiReachable`, `WledApConnector.defaultApHandle`). Addresses typed with a scheme
+  (`https://4.3.2.1`, `HTTP://4.3.2.1`) count as on the AP (`WledAp.isApHost` reads them like
+  `WledClient.parseHost`).
 - **Permissions**: `CHANGE_NETWORK_STATE` (normal, already declared) for `requestNetwork`. A
   `WifiNetworkSpecifier` needs neither location nor `NEARBY_WIFI_DEVICES` (Android scans and
   shows the dialog itself); without location Android does not tell the app the SSID it chose,

@@ -463,8 +463,6 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     val apState: StateFlow<WledApConnector.State> = apConnector.state
     /** Android can be asked for the AP (10+); before that it is joined in the settings. */
     val apSupported: Boolean get() = apConnector.supported
-    /** Password and "open" of the AP the finder connected to (remembered with the devices found there). */
-    private var apCredentials: Pair<String?, Boolean>? = null
     private var apJob: Job? = null
 
     /**
@@ -474,7 +472,6 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun apConnect(ssid: String, password: String, open: Boolean) {
         val match = WledAp.ssidMatch(ssid)
-        apCredentials = (if (open) null else password) to open
         apConnector.connect(WledApConnector.FINDER, match, if (open) null else password)
         apJob?.cancel()
         apJob = viewModelScope.launch {
@@ -508,15 +505,26 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * What to remember for the device at [host] on a WLED access point: the AP's name (WLED's
-     * `/json/cfg`, else what Android says) and its password as the finder used it; what the saved
-     * device with [mac] knew is kept otherwise.
+     * `/json/cfg`, else what Android says) and the password of the request that connected the
+     * phone to it ([WledAp.credentials]: none for an AP joined in the settings, so a password
+     * typed for another AP never ends up here); what the saved device with [mac] knew is kept
+     * otherwise.
      */
     private suspend fun apLinkFor(host: String, mac: String?): ApLink {
+        // the device answers through the own request's network if there is one (ApRoute)
+        val creds = WledAp.credentials(apConnector.connectedRequest)
+        val ssid = apConnector.connectedSsid
         val config = runCatching { withTimeout(3_000) { WledAp.parseApConfig(clientFor(host).config()) } }.getOrNull()
         val old = store.data().findByMac(mac)?.second?.ap
-        val creds = apCredentials
-        return WledAp.linkFor(config, apConnector.connectedSsid, creds?.first, creds?.second, old)
+        return WledAp.linkFor(config, ssid, creds?.first, creds?.second, old)
     }
+
+    /**
+     * Whether the web page of [f] opens in the browser (4.3.2.x only while the phone's default
+     * network is that WLED access point, [WledAp.webUiReachable]).
+     */
+    fun webUiReachable(f: FoundDevice): Boolean =
+        !WledAp.isApHost(f.host) || WledAp.webUiReachable(f.host, f.network, apConnector.defaultApHandle())
 
     // ---- finder ----
 
