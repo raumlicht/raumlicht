@@ -41,8 +41,13 @@ import de.soerface.raumlicht.ui.theme.RlIcons
 /** How good a 2D map is, in one word (shown as a badge). */
 enum class MapQuality { EXCELLENT, GOOD, ROUGH }
 
-fun LedMap.quality(): MapQuality {
-    val seen = if (ledCount == 0) 0f else foundCount.toFloat() / ledCount
+fun LedMap.quality(): MapQuality = qualityOf(foundCount, ledCount)
+
+/** The same scale for a 3D map: the LEDs located from two sides. */
+fun de.soerface.raumlicht.mapping3d.LedMap3D.quality(): MapQuality = qualityOf(locatedCount, ledCount)
+
+internal fun qualityOf(found: Int, all: Int): MapQuality {
+    val seen = if (all == 0) 0f else found.toFloat() / all
     return when {
         seen >= 0.98f -> MapQuality.EXCELLENT
         seen >= 0.85f -> MapQuality.GOOD

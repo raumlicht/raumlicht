@@ -98,18 +98,18 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
-fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
+fun CalibrationRoute(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(de.soerface.raumlicht.ui.common.LocalUsbStrips provides deviceViewModel.usesUsb()) {
         CalibrationRouteContent(deviceViewModel, onDone)
     }
 }
 
 @Composable
-private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: () -> Unit) {
+private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit) {
     val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
     val session = deviceState.session
     if (session == null) {
-        LaunchedEffect(Unit) { onDone() }
+        LaunchedEffect(Unit) { onDone(false) }
         return
     }
     val context = LocalContext.current
@@ -143,11 +143,11 @@ private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: ()
         val merged = state.merge?.map
         if (merged != null && map === merged) deviceViewModel.saveMap(map, keepPhoto = true)
         else deviceViewModel.saveMap(map, state.result?.reference)
-        onDone()
+        onDone(true)
     }
     val back = {
         vm.cancel()
-        onDone()
+        onDone(false)
     }
     BackHandler(onBack = back)
 

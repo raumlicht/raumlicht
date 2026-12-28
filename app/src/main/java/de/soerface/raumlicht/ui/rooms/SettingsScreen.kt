@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 /** App settings: backup, LED colour correction, language, auto-stop, Labs (experimental detection), version. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewModel, onBack: () -> Unit) {
+fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = remember { SettingsRepository(context.applicationContext) }
@@ -71,7 +71,6 @@ fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewMod
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.settings)) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
         )
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {

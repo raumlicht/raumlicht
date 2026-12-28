@@ -98,18 +98,18 @@ private val Panel = Color(0xFF1A1B1F)
 
 /** The 3D calibration: walk around and capture views, then check and save the 3D map. */
 @Composable
-fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: () -> Unit, redoDevice: String? = null, fresh: Boolean = false) {
+fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit, redoDevice: String? = null, fresh: Boolean = false) {
     androidx.compose.runtime.CompositionLocalProvider(de.soerface.raumlicht.ui.common.LocalUsbStrips provides deviceViewModel.usesUsb()) {
         Calibration3DRouteContent(deviceViewModel, onDone, redoDevice, fresh)
     }
 }
 
 @Composable
-private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: () -> Unit, redoDevice: String?, fresh: Boolean) {
+private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit, redoDevice: String?, fresh: Boolean) {
     val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
     val session = deviceState.session
     if (session == null) {
-        LaunchedEffect(Unit) { onDone() }
+        LaunchedEffect(Unit) { onDone(false) }
         return
     }
     val vm: Calibration3DViewModel = viewModel()
@@ -128,11 +128,11 @@ private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: 
     val ui by vm.ui.collectAsStateWithLifecycle()
     val walk by vm.walkState.collectAsStateWithLifecycle()
     BackHandler {
-        if (ui.screen == Screen3D.RESULT) vm.addView() else onDone()
+        if (ui.screen == Screen3D.RESULT) vm.addView() else onDone(false)
     }
     val save = {
         vm.toSave()?.let { deviceViewModel.save3D(it) }
-        onDone()
+        onDone(true)
     }
     // keep the screen on while walking around
     val view = LocalView.current
@@ -153,7 +153,7 @@ private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: 
         Walk3DScreen(
             state = w,
             ui = ui,
-            onBack = onDone,
+            onBack = { onDone(false) },
             onCapture = { vm.session?.captureNow() },
             onCancelCapture = { vm.session?.cancelCapture() },
             onAuto = { vm.session?.setAutoEnabled(it) },
@@ -169,7 +169,7 @@ private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: 
             onDetection = { vm.setDetection(it) },
         )
     } else {
-        CameraPermissionGate(onBack = onDone) {
+        CameraPermissionGate(onBack = { onDone(false) }) {
             val context = LocalContext.current
             val resources = androidx.compose.ui.platform.LocalResources.current
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -205,7 +205,7 @@ private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: 
             Walk3DScreen(
                 state = if (cameraError != null) w.copy(error = cameraError) else w,
                 ui = ui,
-                onBack = onDone,
+                onBack = { onDone(false) },
                 onCapture = { vm.session?.captureNow() },
             onCancelCapture = { vm.session?.cancelCapture() },
                 onAuto = { vm.session?.setAutoEnabled(it) },

@@ -113,8 +113,8 @@ data class FinderState(
 }
 
 /** Backup export/import on the rooms screen. */
-/** What kind of map a room has, for its card on the start screen. */
-enum class MapKind { NONE, FLAT, SPACE }
+/** The maps a room has, for its card and page. */
+data class MapKinds(val flat: Boolean = false, val space: Boolean = false)
 
 data class BackupUiState(
     val busy: Boolean = false,
@@ -171,20 +171,24 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     fun room(id: String?): Room? = store.room(id)
 
     private val mapRepo = de.soerface.raumlicht.data.LedMapRepository(application)
-    private val _maps = MutableStateFlow<Map<String, MapKind>>(emptyMap())
+    private val _maps = MutableStateFlow<Map<String, MapKinds>>(emptyMap())
     /** The kind of map of each saved room, by room id (refreshed by [refreshMaps]). */
-    val maps: StateFlow<Map<String, MapKind>> = _maps.asStateFlow()
+    val maps: StateFlow<Map<String, MapKinds>> = _maps.asStateFlow()
 
     fun refreshMaps() {
         viewModelScope.launch {
             val rooms = store.rooms.value?.rooms.orEmpty()
             _maps.value = rooms.associate { r ->
-                r.id to when {
-                    mapRepo.has3D(r.storageKey) -> MapKind.SPACE
-                    mapRepo.has(r.storageKey) -> MapKind.FLAT
-                    else -> MapKind.NONE
-                }
+                r.id to MapKinds(flat = mapRepo.has(r.storageKey), space = mapRepo.has3D(r.storageKey))
             }
+        }
+    }
+
+    /** Deletes the 2D or 3D map of [room], which is not open. */
+    fun deleteMap(room: Room, in3D: Boolean) {
+        viewModelScope.launch {
+            if (in3D) mapRepo.delete3D(room.storageKey) else mapRepo.delete(room.storageKey)
+            refreshMaps()
         }
     }
 
@@ -289,7 +293,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      * device for its info first; if it does not answer, nothing is added unless [evenIfOffline].
      * Calls [onAdded] with the room id.
      */
-    fun addDevice(roomId: String?, host: String, info: WledInfo? = null, evenIfOffline: Boolean = false, onAdded: (String) -> Unit = {}) {
+    fun addDevice(roomId: String?, host: String, info: WledInfo? = null, evenIfOffline: Boolean = false, newName: String? = null, onAdded: (String) -> Unit = {}) {
         val h = host.trim()
         if (h.isEmpty()) return
         viewModelScope.launch {
@@ -311,7 +315,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 // on a WLED's own access point: remember which one, to ask Android for it again
                 val ap = if (WledAp.isApHost(h)) apLinkFor(h, i?.mac) else null
-                val target = roomId ?: createRoom(null)
+                val target = roomId ?: createRoom(newName)
                 store.update { RoomsEditor.addDevice(it, target, h, i, newId = { UUID.randomUUID().toString().take(8) }, ap = ap) }
                 _message.value = RoomsMessage(app.getString(R.string.msg_added, i?.name?.ifBlank { null } ?: h), isError = false)
                 onAdded(target)
@@ -430,11 +434,11 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      * Adds the WLED on the USB cable to [roomId] (null: a new room), or switches the device with
      * its MAC in that room to USB. Calls [onAdded] with the room id.
      */
-    fun addUsbDevice(roomId: String?, info: WledInfo, onAdded: (String) -> Unit = {}) {
+    fun addUsbDevice(roomId: String?, info: WledInfo, newName: String? = null, onAdded: (String) -> Unit = {}) {
         viewModelScope.launch {
             _message.value = null
             try {
-                val target = roomId ?: createRoom(null)
+                val target = roomId ?: createRoom(newName)
                 store.update { RoomsEditor.addUsbDevice(it, target, info) }
                 _message.value = RoomsMessage(app.getString(R.string.msg_added_usb, info.name.ifBlank { "WLED" }), isError = false)
                 onAdded(target)

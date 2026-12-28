@@ -74,6 +74,8 @@ import de.soerface.raumlicht.ui.theme.Amber
 @Composable
 fun FinderRoute(
     roomId: String?,
+    /** Name of the room that is created with the first device ([roomId] null). */
+    newName: String?,
     roomsViewModel: RoomsViewModel,
     deviceViewModel: DeviceViewModel,
     onBack: () -> Unit,
@@ -105,7 +107,7 @@ fun FinderRoute(
     }
     val room = target?.let { data?.room(it) }
     val add: (String, de.soerface.raumlicht.wled.WledInfo?) -> Unit = { h, info ->
-        roomsViewModel.addDevice(target, h, info) { id ->
+        roomsViewModel.addDevice(target, h, info, newName = newName) { id ->
             if (target == null) {
                 target = id
                 onRoomCreated(id)
@@ -120,7 +122,7 @@ fun FinderRoute(
                     Column {
                         Text(stringResource(R.string.home_find_devices))
                         Text(
-                            stringResource(R.string.finder_adding_to, room?.let { roomLabel(it, data?.rooms?.indexOf(it) ?: 0) } ?: stringResource(R.string.finder_new_room)),
+                            stringResource(R.string.finder_adding_to, room?.let { roomLabel(it, data?.rooms?.indexOf(it) ?: 0) } ?: newName ?: stringResource(R.string.finder_new_room)),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -152,7 +154,7 @@ fun FinderRoute(
             // one block per network: its row (range, progress, hints), directly under it what was found there
             val blocks = FinderBlocks.of(finder) { f -> roomsViewModel.savedAs(data, f)?.second?.label ?: f.info.name }
             val onAddUsb: (de.soerface.raumlicht.wled.WledInfo, String?) -> Unit = { info, roomId ->
-                roomsViewModel.addUsbDevice(roomId ?: target, info) { id -> if (target == null) { target = id; onRoomCreated(id) } }
+                roomsViewModel.addUsbDevice(roomId ?: target, info, newName) { id -> if (target == null) { target = id; onRoomCreated(id) } }
             }
             blocks.forEach { b ->
                 BlockCard {
@@ -221,7 +223,7 @@ fun FinderRoute(
                         details = e.details,
                         action = m.retryHost?.let { stringResource(R.string.roomsetup_add_anyway) },
                         onAction = {
-                            m.retryHost?.let { h -> roomsViewModel.addDevice(target, h, evenIfOffline = true) { id -> if (target == null) { target = id; onRoomCreated(id) } } }
+                            m.retryHost?.let { h -> roomsViewModel.addDevice(target, h, evenIfOffline = true, newName = newName) { id -> if (target == null) { target = id; onRoomCreated(id) } } }
                         },
                     )
                 } else Text(m.text, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -121,9 +121,10 @@ fun AreaFrame(
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)) {
+                val fullWidth = maxWidth
                 if (maxWidth > maxHeight * 1.2f) {
                     Row(Modifier.fillMaxSize()) {
-                        map(Modifier.width(maxWidth * MAP_SHARE_WIDE).fillMaxHeight().padding(start = 12.dp, bottom = 6.dp))
+                        map(Modifier.width(fullWidth * MAP_SHARE_WIDE).fillMaxHeight().padding(start = 12.dp, bottom = 6.dp))
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             banners()
                             controls(Modifier.weight(1f))
