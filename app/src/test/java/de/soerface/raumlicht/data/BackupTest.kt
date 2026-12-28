@@ -182,4 +182,30 @@ class BackupTest {
         assertFalse(Backup.isAllowed("paint/./x"))
         assertFalse(Backup.isAllowed("other.json"))
     }
+
+    @Test
+    fun theZipHoldsNoPasswordsOfWledAccessPoints() {
+        val src = tmp.newFolder("src").also(::sampleFiles)
+        File(src, "rooms.json").writeText(
+            """{"rooms":[{"id":"a1","devices":[{"id":"a8032a000001","host":"4.3.2.1","ap":{"ssid":"Kitchen","password":"secret99","open":false,"bssid":"aa:bb:cc:dd:ee:01"},"future":1}]}],"version":1}""",
+        )
+        val contents = Backup.read(ByteArrayInputStream(export(src)))
+        val text = contents.files[Backup.ROOMS]!!.decodeToString()
+        assertFalse(text, "secret99" in text)
+        val d = contents.rooms!!.rooms.single().devices.single()
+        // name, "open" and BSSID stay; the password is unknown after an import
+        assertEquals(de.soerface.raumlicht.rooms.ApLink("Kitchen", null, open = false, bssid = "aa:bb:cc:dd:ee:01"), d.ap)
+        // fields this version does not know are kept
+        assertTrue(text, "\"future\"" in text)
+        // the file on the phone keeps it
+        assertTrue("secret99" in File(src, "rooms.json").readText())
+    }
+
+    @Test
+    fun roomsWithoutAnApPasswordAreExportedAsTheyAre() {
+        val plain = roomsJson.encodeToByteArray()
+        assertArrayEquals(plain, Backup.withoutApPasswords(plain))
+        val broken = "{not json".encodeToByteArray()
+        assertArrayEquals(broken, Backup.withoutApPasswords(broken))
+    }
 }

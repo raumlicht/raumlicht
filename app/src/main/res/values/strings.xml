@@ -272,7 +272,7 @@
     <string name="err_generic">Something went wrong</string>
     <string name="settings_backup">Backup</string>
     <string name="settings_export">Export backup…</string>
-    <string name="settings_export_help">Rooms, maps, paintings, scenes and settings as one file</string>
+    <string name="settings_export_help">Rooms, maps, paintings, scenes and settings as one file (without the passwords of WLED access points)</string>
     <string name="settings_import">Import backup…</string>
     <string name="settings_import_help">Replaces everything in this app</string>
     <string name="settings_backup_busy">Backup…</string>

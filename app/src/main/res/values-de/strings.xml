@@ -271,7 +271,7 @@
     <string name="err_generic">Etwas ist schiefgelaufen</string>
     <string name="settings_backup">Sicherung</string>
     <string name="settings_export">Sicherung exportieren…</string>
-    <string name="settings_export_help">Räume, Karten, Malereien, Szenen und Einstellungen als eine Datei</string>
+    <string name="settings_export_help">Räume, Karten, Malereien, Szenen und Einstellungen als eine Datei (ohne die Passwörter von WLED-Access-Points)</string>
     <string name="settings_import">Sicherung importieren…</string>
     <string name="settings_import_help">Ersetzt alles in dieser App</string>
     <string name="settings_backup_busy">Sicherung…</string>

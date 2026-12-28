@@ -1142,7 +1142,8 @@ Importing shows what the backup contains and asks first; it **replaces** everyth
 (no merging) and restarts the app. The replaced files are kept in the app's `files/before-import/`
 until the next import. Format: `manifest.json` (`"format": "raumlicht-backup"`, `"version": 1`,
 app id and version, date, settings) and the app's files under `files/`; backups of a newer format
-version are refused. Code: `data/Backup.kt` (tested in `BackupTest`).
+version are refused. The passwords of WLED access points are not exported (the export option says
+so): after an import, connect once through the finder's "Connect directly to a WLED". Code: `data/Backup.kt` (tested in `BackupTest`).
 
 ## Troubleshooting
 
