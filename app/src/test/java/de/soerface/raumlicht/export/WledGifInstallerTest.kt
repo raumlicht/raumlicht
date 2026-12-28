@@ -1,0 +1,237 @@
+package de.soerface.raumlicht.export
+
+import de.soerface.raumlicht.wled.WledClient
+import de.soerface.raumlicht.wled.WledException
+import de.soerface.raumlicht.wled.WledFiles
+import de.soerface.raumlicht.wled.WledInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/** The part of WLED the export talks to, as its source describes it. */
+private class FakeWled(
+    var info: WledInfo = WledInfo(ver = "16.1.0", arch = "esp32", leds = WledInfo.Leds(count = 100), fs = WledInfo.Fs(69, 983)),
+    presets: String = """{"0":{},"1":{"n":"Mine","seg":[{"id":0,"n":"holiday.gif"}]}}""",
+) : WledFiles {
+    val stored = linkedMapOf("presets.json" to presets.toByteArray(), "cfg.json" to ByteArray(3000), "holiday.gif" to ByteArray(5000))
+    var cfg = "{}"
+    var effects = listOf("Solid", "Blink", "Image")
+    var segments: List<JsonObject> = emptyList()
+    val log = ArrayList<String>()
+    var pin = false
+    var keep = Int.MAX_VALUE
+    var playError = 0
+    var savesPresets = true
+    var onUpload: () -> Unit = {}
+
+    override suspend fun info() = info
+    override suspend fun config() = cfg
+    override suspend fun effects() = effects
+    override suspend fun rawState() = buildJsonObject {
+        if (playError != 0 && segments.isNotEmpty()) put("error", playError)
+        put("seg", JsonArray(segments))
+    }
+
+    override suspend fun post(state: JsonObject) {
+        (state["seg"] as? JsonArray)?.let { s ->
+            log.add("play " + s[0].jsonObject["n"]!!.jsonPrimitive.content)
+            segments = s.map { it.jsonObject }.filter { it["stop"]?.jsonPrimitive?.int != 0 }
+        }
+        state["psave"]?.let { id ->
+            log.add("save ${id.jsonPrimitive.int}")
+            if (savesPresets) {
+                val old = WledClient.json.parseToJsonElement(read("presets.json")).jsonObject
+                stored["presets.json"] = JsonObject(old + (id.jsonPrimitive.content to JsonObject(mapOf("n" to state["n"]!!, "seg" to JsonArray(segments))))).toString().toByteArray()
+            }
+        }
+    }
+
+    override suspend fun files(): Map<String, Long> {
+        if (pin) throw WledException("HTTP 401", httpCode = 401)
+        return stored.mapValues { it.value.size.toLong() }
+    }
+
+    override suspend fun read(name: String) = stored.getValue(name).decodeToString()
+    override suspend fun upload(name: String, bytes: ByteArray, progress: (Float) -> Unit) {
+        log.add("upload")
+        stored[name] = bytes.copyOf(minOf(keep, bytes.size))
+        onUpload()
+    }
+
+    override suspend fun delete(name: String) {
+        log.add("delete $name")
+        assertFalse("$name is playing", segments.any { it["n"]?.jsonPrimitive?.content == name })
+        checkNotNull(stored.remove(name))
+    }
+
+    fun presets() = WledPresets.parse(stored.getValue("presets.json").decodeToString())
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WledGifInstallerTest {
+    private val gif = ByteArray(200_000) { it.toByte() }
+
+    private suspend fun problem(wled: FakeWled, block: suspend (WledGifInstaller) -> Unit): GifProblem? = try {
+        block(WledGifInstaller(wled) {})
+        fail("no problem")
+        null
+    } catch (e: GifExportException) {
+        e.problem
+    }
+
+    @Test
+    fun savesANewPresetAndKeepsEverythingElse() = runTest {
+        val w = FakeWled()
+        val before = w.stored.toMap()
+        val i = WledGifInstaller(w) {}
+        val plan = i.inspect(100)
+        assertTrue("inspecting changes nothing", w.log.isEmpty())
+        assertEquals(2, i.install(plan, gif, "Sea", null, 1000))
+        assertEquals(listOf(2 to "Sea"), w.presets().own.map { it.id to it.name })
+        assertEquals(listOf("holiday.gif"), w.presets().segmentNames(1))
+        assertEquals(before.keys + "raumlicht-rs.gif", w.stored.keys)
+        for (f in listOf("cfg.json", "holiday.gif")) assertTrue(f, before[f] === w.stored[f])
+        val seg = w.segments.single()
+        assertEquals("2", seg["fx"].toString())
+        assertEquals("100", seg["stop"].toString())
+        assertEquals("128", seg["sx"].toString())
+    }
+
+    @Test
+    fun replacesItsOwnPreset() = runTest {
+        val w = FakeWled()
+        val i = WledGifInstaller(w) {}
+        i.install(i.inspect(100), gif, "Sea", null, 1000)
+        val again = i.inspect(100)
+        assertEquals(listOf(2), again.presets.own.map { it.id })
+        assertTrue(again.budget(2) > again.budget(null))
+        w.log.clear()
+        assertEquals(2, i.install(again, gif, "Fire", 2, 2000))
+        // the new one is safe before the old one goes
+        assertEquals("delete raumlicht-rs.gif", w.log.last())
+        assertEquals(listOf("Fire"), w.presets().own.map { it.name })
+        assertEquals(1, w.stored.keys.count { WledGif.OWN_FILE.matches(it) })
+    }
+
+    @Test
+    fun theOldFileGoesFirstIfBothDoNotFit() = runTest {
+        val w = FakeWled()
+        val i = WledGifInstaller(w) {}
+        i.install(i.inspect(100), ByteArray(600_000), "Sea", null, 1000)
+        w.info = w.info.copy(fs = WledInfo.Fs(69 + 600, 983))
+        w.log.clear()
+        i.install(i.inspect(100), ByteArray(700_000), "Fire", 2, 2000)
+        assertTrue("${w.log}", w.log.indexOf("delete raumlicht-rs.gif") in 0 until w.log.indexOf("upload"))
+    }
+
+    @Test
+    fun leftoversOfABrokenExportGo() = runTest {
+        val w = FakeWled()
+        w.stored["raumlicht-old.gif"] = ByteArray(1000)
+        val i = WledGifInstaller(w) {}
+        val plan = i.inspect(100)
+        assertEquals(listOf("raumlicht-old.gif"), plan.leftovers)
+        i.install(plan, gif, "Sea", null, 1000)
+        assertFalse("raumlicht-old.gif" in w.stored)
+    }
+
+    @Test
+    fun failuresTakeTheFileBack() = runTest {
+        for ((change, expected) in listOf<Pair<(FakeWled) -> Unit, GifProblem>>(
+            { w: FakeWled -> w.keep = 1234 } to GifProblem.UPLOAD_FAILED,
+            { w: FakeWled -> w.playError = 8 } to GifProblem.NOT_PLAYING,
+            { w: FakeWled -> w.savesPresets = false } to GifProblem.PRESET_NOT_SAVED,
+        )) {
+            val w = FakeWled()
+            val before = w.stored.toMap()
+            change(w)
+            assertEquals(expected, problem(w) { it.install(it.inspect(100), gif, "Sea", null, 1000) })
+            assertEquals(before, w.stored.toMap())
+        }
+    }
+
+    @Test
+    fun cancellingTakesTheFileBack() = runTest {
+        val w = FakeWled()
+        val before = w.stored.toMap()
+        w.onUpload = { throw CancellationException() }
+        val i = WledGifInstaller(w) {}
+        val e = runCatching { i.install(i.inspect(100), gif, "Sea", null, 1000) }.exceptionOrNull()
+        assertTrue("$e", e is CancellationException)
+        assertEquals(before, w.stored.toMap())
+    }
+
+    @Test
+    fun saysWhyNot() = runTest {
+        suspend fun inspect(leds: Int = 100, change: (FakeWled) -> Unit): GifProblem? {
+            val w = FakeWled()
+            change(w)
+            return problem(w) { it.inspect(leds) }.also { assertTrue(w.log.isEmpty()) }
+        }
+        assertEquals(GifProblem.TOO_OLD, inspect { it.info = it.info.copy(ver = "0.15.3") })
+        assertEquals(GifProblem.NOT_ESP32, inspect { it.info = it.info.copy(arch = "esp8266") })
+        assertEquals(GifProblem.LED_COUNT, inspect(101) { })
+        assertEquals(GifProblem.PIN, inspect { it.pin = true })
+        assertEquals(GifProblem.NO_IMAGE_EFFECT, inspect { it.effects = listOf("Solid", "Blink") })
+        assertEquals(GifProblem.REALTIME_ORDER, inspect { it.cfg = """{"if":{"live":{"offset":5}}}""" })
+        val full = FakeWled(presets = (1..250).joinToString(",", "{", "}") { "\"$it\":{\"n\":\"p\"}" })
+        assertEquals(GifProblem.NO_FREE_PRESET, problem(full) { it.install(it.inspect(100), gif, "Sea", null, 1000) })
+        assertFalse("upload" in full.log)
+    }
+
+    @Test
+    fun theJobRunsFromLookingToDone() = runTest {
+        val w = FakeWled()
+        val job = GifExportJob(this, StandardTestDispatcher(testScheduler))
+        var stopped = 0
+        val source = GifSource(100, 2.0, 1.0) { t, out -> for (i in out.indices) out[i] = if ((i / 10 + (t * 5).toInt()) % 10 == 0) 0xFF8000 else 0 }
+        job.open(GifExportJob.Request(w, source, true, 1f) { stopped++ })
+        advanceUntilIdle()
+        val ready = job.state.value as GifExportState.Ready
+        assertTrue(ready.budgets.getValue(null) > 0)
+        assertEquals(0, stopped)
+        job.start("Sea", null)
+        advanceUntilIdle()
+        val done = job.state.value as GifExportState.Done
+        assertEquals(2, done.preset)
+        assertEquals(1, stopped)
+        val file = w.stored.entries.single { WledGif.OWN_FILE.matches(it.key) }.value
+        assertEquals(done.bytes, file.size)
+        assertEquals(100, GifReader(file).frames()[0].pixels.size)
+        job.close()
+        assertEquals(null, job.state.value)
+    }
+
+    @Test
+    fun closingWhileRenderingLeavesTheWledAlone() = runTest {
+        val w = FakeWled()
+        val job = GifExportJob(this, StandardTestDispatcher(testScheduler))
+        lateinit var stop: () -> Unit
+        var frames = 0
+        val source = GifSource(100, Double.NaN, 1.0) { t, out -> if (++frames == 300) stop(); out.fill((t * 40).toInt() and 0xFF) }
+        stop = job::close
+        job.open(GifExportJob.Request(w, source, true, 1f) {})
+        advanceUntilIdle()
+        job.start("Sea", null)
+        advanceUntilIdle()
+        assertEquals(null, job.state.value)
+        assertTrue("${w.log}", w.log.isEmpty())
+        assertTrue("$frames", frames in 300..310)
+    }
+}
