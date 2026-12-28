@@ -816,6 +816,28 @@ point (keyframes), in 2D and in 3D, across all strips of the room.
   shuffle, timing, hold), the crossfade in `EffectPlayer`. A preset keeps the effect's music
   reactions too (`EffectParams.modulations`).
 
+### Save on WLED (GIF)
+
+**Save on WLED** (top of the effects panel) renders the selected effect as a GIF, uploads it to the
+WLED and saves a preset that plays it with WLED's own **Image** effect: without the phone, without
+custom firmware, and without music. Code: `export/`.
+
+- **Only for a single WLED on an ESP32 with WLED 16 or newer** (any ESP32 kind: the stock builds have
+  the GIF decoder for all of them; the ESP8266 has none). Whether the firmware really has the effect is
+  asked before anything is written. Not for rooms with several WLEDs, USB or Spectrum.
+- **Length**: the measured size of the encoded frames against the free space (`/json/info` `fs`), less a
+  reserve of at least 40 kB so that WLED can still rewrite its presets and settings. An animation that
+  repeats is exactly one round (at most 120 s, 10 to 25 frames a second); others are as long as fits, up to
+  120 s, and their end fades into their start. With 4 MB flash and the effects' defaults
+  (`GifMeasureTest`): 100 LEDs reach the 120 s, 500 LEDs 80 to 120 s, a 57 x 69 matrix 22 to 86 s.
+- **Colours**: up to 255, chosen from the ones the animation shows (`GifQuantizer`), per frame where one
+  palette is visibly off; no dithering. The values are gamma-encoded so that WLED's own gamma brings
+  back the live look (`GifColors`).
+- **Nothing of the user's is overwritten**: files are named `raumlicht-*.gif`, a free preset number is
+  used, and only presets showing such a file can be replaced. A failed or cancelled upload is removed.
+- The encoder (`GifEncoder`) stays within the limits of WLED's decoder (AnimatedGIF 1.4.7, no frame
+  buffer): rows of at most 160 pixels on a strip and 200 on a matrix, disposal 1.
+
 ### In the background
 
 Whatever streams to the LEDs keeps going when the app goes to the background, the screen locks

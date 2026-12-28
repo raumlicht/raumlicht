@@ -127,4 +127,48 @@ class WledClientTest {
         server.enqueue(MockResponse.Builder().code(500).build())
         client().info()
     }
+
+    @Test
+    fun listsFiles() = runTest {
+        server.enqueue(MockResponse.Builder().body("""[{"name":"cfg.json","type":"file","size":3012},{"name":"/a.gif","type":"file","size":7}]""").build())
+        assertEquals(mapOf("cfg.json" to 3012L, "a.gif" to 7L), client().files())
+        assertEquals("/edit?func=list", server.takeRequest().target)
+    }
+
+    @Test
+    fun uploadsAFile() = runTest {
+        server.enqueue(MockResponse.Builder().body("File Uploaded!").build())
+        val bytes = ByteArray(10_000) { it.toByte() }
+        val progress = ArrayList<Float>()
+        client().upload("raumlicht-1.gif", bytes) { progress.add(it) }
+        val r = server.takeRequest()
+        assertEquals("POST", r.method)
+        assertEquals("/upload", r.target)
+        assertTrue(r.headers["Content-Type"]!!.startsWith("multipart/form-data; boundary="))
+        val body = r.body!!.toByteArray()
+        val text = String(body, Charsets.ISO_8859_1)
+        assertTrue(text, "filename=\"/raumlicht-1.gif\"" in text.substringBefore("\r\n\r\n"))
+        val start = text.indexOf("\r\n\r\n") + 4
+        assertTrue(bytes.contentEquals(body.copyOfRange(start, start + bytes.size)))
+        assertEquals(1f, progress.last())
+        assertEquals(progress.sorted(), progress)
+    }
+
+    @Test
+    fun deletesWithAnOrigin() = runTest {
+        server.enqueue(MockResponse.Builder().body("File deleted").build())
+        client().deleteFile("raumlicht-1.gif")
+        val r = server.takeRequest()
+        assertEquals("/raumlicht-1.gif", r.url.queryParameter("path"))
+        assertEquals("delete", r.url.queryParameter("func"))
+        // WLED 16.1 compares it with the Host header
+        assertEquals("http://" + r.headers["Host"], r.headers["Origin"])
+    }
+
+    @Test
+    fun aLockedWledSaysSo() = runTest {
+        server.enqueue(MockResponse.Builder().code(401).build())
+        val e = runCatching { client().files() }.exceptionOrNull() as WledException
+        assertEquals(401, e.httpCode)
+    }
 }
