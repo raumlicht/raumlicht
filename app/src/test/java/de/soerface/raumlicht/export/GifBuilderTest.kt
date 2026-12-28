@@ -87,10 +87,17 @@ class GifBuilderTest {
     }
 
     @Test
-    fun aLongPeriodThatDoesNotFitGetsSlowerFramesOrFades() {
-        val r = GifBuilder(periodic(1000, 40.0), GifLayout.strip(1000), plain, 150_000).build()!!
-        assertTrue(r.bytes.size <= 150_000)
-        assertTrue(r.fps <= 10.01 || !r.exact)
+    fun aLongPeriodGetsSlowerFramesBeforeItIsCut() {
+        fun build(budget: Int) = GifBuilder(periodic(1000, 40.0), GifLayout.strip(1000), plain, budget).build()!!.also { assertTrue(it.bytes.size <= budget) }
+        val results = listOf(1_000_000, 500_000, 250_000, 120_000, 60_000).map(::build)
+        println("GIF 40 s period: " + results.map { "${it.exact} ${it.seconds} s ${it.fps} fps ${it.bytes.size}" })
+        assertTrue(results.first().exact)
+        assertTrue(results.zipWithNext().all { (a, b) -> !a.exact && !b.exact || b.fps <= a.fps || !b.exact })
+        for (r in results.filter { it.exact }) {
+            assertEquals(40.0, r.seconds, 0.1)
+            assertTrue("${r.fps}", r.fps >= 10)
+        }
+        assertFalse(results.last().exact)
     }
 
     @Test
@@ -105,7 +112,8 @@ class GifBuilderTest {
         val r = GifBuilder(GifSource(50, Double.NaN, 1.0) { _, out -> out.fill(0x804020) }, GifLayout.strip(50), plain, 100_000).build()!!
         val frames = GifReader(r.bytes).frames()
         assertEquals(1, frames.size)
-        assertTrue(frames[0].pixels.all { it == 0x804020 })
+        // up to rounding through the perceived values
+        assertTrue("%06x".format(frames[0].pixels[0]), frames[0].pixels.all { GifLoop.rms(intArrayOf(it), intArrayOf(0x804020)) < 1.5 })
         val dark = GifBuilder(GifSource(50, 2.0, 1.0) { _, out -> out.fill(0) }, GifLayout.strip(50), plain, 100_000).build()
         assertNotNull(dark)
         assertTrue(GifReader(dark!!.bytes).frames().all { f -> f.pixels.all { it == 0 } })

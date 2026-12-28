@@ -21,7 +21,7 @@ class GifResult(
  * the bytes per frame, then the whole loop is encoded and corrected until it fits.
  *
  * - An animation that repeats within [MAX_SECONDS]: exactly one round (or several, at least
- *   [MIN_LOOP_SECONDS]), at the highest frame rate that fits.
+ *   [MIN_LOOP_SECONDS]), at the highest frame rate that fits, at least 10 a second.
  * - Else as long as fits, up to [MAX_SECONDS], with a crossfade. The frame rate is the highest that
  *   still gives [GOOD_SECONDS]; if none does, the length shrinks, down to [MIN_FADE_SECONDS].
  */
@@ -39,23 +39,28 @@ class GifBuilder(
     fun build(): GifResult? {
         val exact = GifLoop.exactLength(source, MAX_SECONDS * source.speed)
         progress(0.02f)
-        if (exact != null) {
-            val rounds = ceil(MIN_LOOP_SECONDS * source.speed / exact - 1e-6).toInt().coerceAtLeast(1)
-            val length = exact * rounds
-            var bytesPerFrame = 0.0
-            for (delay in delays) {
-                val loop = GifLoop(source, length, frames(length, delay))
-                if (bytesPerFrame == 0.0) bytesPerFrame = sample(loop)
-                // clearly too large: the next frame rate
-                if (bytesPerFrame * loop.frames * 0.8 > budget) continue
-                try {
-                    return encode(loop, delay, true, 0.1f, 1f)
-                } catch (e: GifTooLargeException) {
-                    bytesPerFrame = e.bytes.toDouble() / e.framesWritten.coerceAtLeast(1)
-                }
+        if (exact == null) return faded()
+        // a smooth round, else a smooth part of it with a crossfade, else the whole round with few frames
+        return round(exact, delays.filter { it <= SMOOTH_DELAY }) ?: faded() ?: round(exact, delays.filter { it > SMOOTH_DELAY })
+    }
+
+    /** One round of [exact] effect seconds (or several) at the first of [delays] that fits, or null. */
+    private fun round(exact: Double, delays: List<Int>): GifResult? {
+        val rounds = ceil(MIN_LOOP_SECONDS * source.speed / exact - 1e-6).toInt().coerceAtLeast(1)
+        val length = exact * rounds
+        var bytesPerFrame = 0.0
+        for (delay in delays) {
+            val loop = GifLoop(source, length, frames(length, delay))
+            if (bytesPerFrame == 0.0) bytesPerFrame = sample(loop)
+            // clearly too large: the next frame rate
+            if (bytesPerFrame * loop.frames * 0.8 > budget) continue
+            try {
+                return encode(loop, delay, true, 0.1f, 1f)
+            } catch (e: GifTooLargeException) {
+                bytesPerFrame = e.bytes.toDouble() / e.framesWritten.coerceAtLeast(1)
             }
         }
-        return faded()
+        return null
     }
 
     private fun frames(length: Double, delay: Int): Int = (length / source.speed * 100 / delay).roundToInt().coerceAtLeast(1)
@@ -181,6 +186,9 @@ class GifBuilder(
         const val MIN_FADE_SECONDS = 3.0
         const val MIN_LOOP_SECONDS = 2.0
         const val FADE_SECONDS = 1.5
+
+        /** The longest frame (hundredths of a second) that still looks like movement. */
+        const val SMOOTH_DELAY = 10
 
         /** Above this many LEDs at most 20 instead of 25 frames a second. */
         const val MANY_LEDS = 1000

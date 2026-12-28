@@ -27,20 +27,40 @@ class GifMeasureTest {
             val ms = (System.nanoTime() - t0) / 1_000_000
             println("%-10s %-8s %8.1f %5.1f %8d %6.2f %6d  %s".format(name, kind.name, r.seconds, r.fps, r.bytes.size, r.colorError, ms, if (r.exact) "exact" else "fade") + if (r.localPalettes) ", own palettes" else "")
             assertTrue(r.bytes.size <= budget)
-            val file = File(dir, "$name-${kind.name.lowercase()}.gif")
-            file.writeBytes(r.bytes)
-            DataOutputStream(File(dir, file.nameWithoutExtension + ".raw").outputStream().buffered()).use { out ->
-                for (f in GifReader(r.bytes).frames()) {
-                    out.writeInt(Integer.reverseBytes(f.delayCs * 10))
-                    val leds = IntArray(space.size)
-                    for (i in f.pixels.indices.reversed()) if (layout.led[i] >= 0) leds[layout.led[i]] = f.pixels[i]
-                    for (c in leds) {
-                        out.write(c shr 16)
-                        out.write(c shr 8)
-                        out.write(c)
-                    }
+            save("$name-${kind.name.lowercase()}", r.bytes, layout, space.size)
+        }
+    }
+
+    private fun save(name: String, gif: ByteArray, layout: GifLayout, ledCount: Int) {
+        File(dir, "$name.gif").writeBytes(gif)
+        DataOutputStream(File(dir, "$name.raw").outputStream().buffered()).use { out ->
+            for (f in GifReader(gif).frames()) {
+                out.writeInt(Integer.reverseBytes(f.delayCs * 10))
+                val leds = IntArray(ledCount)
+                for (i in f.pixels.indices.reversed()) if (layout.led[i] >= 0) leds[layout.led[i]] = f.pixels[i]
+                for (c in leds) {
+                    out.write(c shr 16)
+                    out.write(c shr 8)
+                    out.write(c)
                 }
             }
+        }
+    }
+
+    /** The hardest for the decoder's small buffers: the widest rows, incompressible, with palettes of their own. */
+    @Test
+    fun noiseInTheWidestRows() {
+        val r = java.util.Random(6)
+        for ((name, layout) in listOf("3200-noise" to GifLayout.strip(3200), "200x20-noise" to GifLayout.matrix(200, 20, 4000))) for (local in listOf(false, true)) {
+            fun palette() = GifPalette(IntArray(255) { r.nextInt(1 shl 24) }.distinct().toIntArray())
+            val shared = palette()
+            val w = GifWriter(layout.width, layout.height, shared.takeIf { !local })
+            repeat(30) { k ->
+                val p = if (local) palette() else shared
+                // every third frame only changes some pixels
+                w.add(IntArray(layout.led.size) { if (k % 3 == 2 && it % 5 > 0) 0 else r.nextInt(p.colors.size) }, 5, p)
+            }
+            save(name + if (local) "-local" else "", w.finish(), layout, layout.led.size)
         }
     }
 
