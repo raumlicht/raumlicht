@@ -115,7 +115,7 @@ fun MapScreen(
     onRoom: () -> Unit = {},
     /** Whole room (null) or one strip of it. */
     onView: (String?) -> Unit = {},
-    /** "Try again" after the room stopped asking for its WLED access point ([Session.apGaveUp]). */
+    /** "Try again" when the room asks for its WLED access point differently ([Session.apRetry]). */
     onRetryAp: () -> Unit = {},
     onBlink: (String) -> Unit = {},
     /** The strips stopped following our stream (why), null while they follow or nothing streams. */
@@ -226,12 +226,14 @@ fun MapScreen(
                                 ?.let { stringResource(R.string.err_ap_other_device, it.joinToString()) + "." },
                             // the room asked for its AP several times and another WLED still answers: the user decides
                             if (session.apGaveUp && otherOnAp) stringResource(R.string.room_ap_gave_up, de.soerface.raumlicht.discovery.WledAp.MAX_WRONG_AP_TRIES) else null,
+                            // the saved BSSID of the strips' AP was not found: "Try again" asks by name
+                            if (session.apBssidMissed) stringResource(R.string.room_ap_bssid_missed) else null,
                             // a strip on its own access point (WLED-AP) the phone is not connected to
                             if (offline.any { it.error?.contains(de.soerface.raumlicht.discovery.WledAp.NOT_CONNECTED) == true }) stringResource(R.string.room_ap_offline) else null,
                             if (offline.size < session.devices.size) stringResource(R.string.room_others_keep_playing) else null,
                         ).joinToString(" ").ifEmpty { null },
                         action = stringResource(R.string.action_try_again),
-                        onAction = { if (session.apGaveUp && otherOnAp) onRetryAp() else onView(session.soloDeviceId) },
+                        onAction = { if (session.apRetry) onRetryAp() else onView(session.soloDeviceId) },
                         onDismiss = offlineBanner.dismiss,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )

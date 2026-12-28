@@ -786,7 +786,7 @@
     <string name="ap_connecting">Android sucht den Access Point: Wähle ihn im Dialog, der sich öffnet.</string>
     <string name="ap_connected">Mit %s verbunden. Suche das WLED unter 4.3.2.1…</string>
     <string name="ap_connected_unknown">Mit dem WLED-Access-Point verbunden. Suche das WLED unter 4.3.2.1…</string>
-    <string name="ap_lost">Verbindung zu %s verloren (außer Reichweite, ausgeschaltet, oder das WLED ist jetzt in seinem WLAN). Android verbindet sich wieder, sobald er zurück ist.</string>
+    <string name="ap_lost">Verbindung zu %s verloren (außer Reichweite, ausgeschaltet, oder das WLED ist jetzt in seinem WLAN). Tippe wieder auf \"Verbinden\", sobald er zurück ist.</string>
     <string name="ap_unavailable">Keine Verbindung: kein passender Access Point gefunden, falsches Passwort, oder der Dialog wurde abgebrochen.</string>
     <string name="ap_old_android">Auf dieser Android-Version kann die App das Netz nicht selbst wählen. Verbinde das Handy in den WLAN-Einstellungen mit dem Access Point des WLED (\"WLED-AP\", Passwort \"wled1234\"), erlaube, ohne Internet verbunden zu bleiben, komm zurück und suche erneut: Das WLED wird unter 4.3.2.1 gefunden.</string>
     <string name="ap_open_settings">WLAN-Einstellungen öffnen</string>
@@ -800,6 +800,10 @@
     <string name="err_wled_ap_other">Am WLED-AP antwortet ein anderes Gerät</string>
     <string name="err_wled_ap_other_hint">Das Handy ist mit dem Access Point eines anderen WLED verbunden, daher wird nichts dorthin gesendet. Verbinde dich in den WLAN-Einstellungen mit dem eigenen Access Point (WLED-AP) dieses Streifens, oder lass die App danach fragen, und versuche es erneut.</string>
     <string name="err_ap_other_device">Am WLED-AP antwortet ein anderes Gerät (%1$s)</string>
+    <string name="finder_use_ap">Über seinen Access Point nutzen</string>
+    <string name="finder_web_ui_ap">Der Browser erreicht dieses WLED nur, solange das WLAN des Handys sein Access Point (WLED-AP) ist: verbinde dich zuerst in den WLAN-Einstellungen damit.</string>
+    <string name="msg_no_answer_in_time">das WLED hat nicht rechtzeitig geantwortet</string>
+    <string name="room_ap_bssid_missed">Android hat keinen Access Point mit der gespeicherten Adresse (BSSID) dieses Streifens gefunden, oder der Dialog wurde abgebrochen. \"Erneut versuchen\" fragt nur nach dem Namen des Access Points.</string>
     <string name="gif_save">Auf WLED speichern</string>
     <string name="gif_save_hint">Das WLED spielt diese Animation dann allein, ohne Handy und ohne Musik.</string>
     <string name="gif_about">Die Animation wird als GIF auf dem WLED gespeichert, dazu ein Preset, das sie abspielt. Deine eigenen Presets und Dateien bleiben unverändert. Das WLED zeigt die Animation danach auf allen LEDs, anstelle seiner jetzigen Segmente.</string>

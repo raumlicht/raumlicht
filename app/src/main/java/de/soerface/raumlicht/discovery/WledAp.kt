@@ -173,9 +173,9 @@ object WledAp {
         Request(ssidMatch(link), passwordFor(link), normalizeBssid(link?.bssid).takeIf { withBssid })
 
     /**
-     * Android found no AP for [request] (or the dialog was cancelled): the request to try once
-     * more, by name only, if it asked for a BSSID (the WLED may now open its AP with another
-     * one); null if the request is over.
+     * [request] by name only, if it asked for a BSSID (the WLED may now open its AP with another
+     * one, or Android does not take the BSSID); null if it did not. Used when Android refuses the
+     * BSSID and when the user retries by name after [WledApConnector.State.Unavailable].
      */
     fun fallback(request: Request): Request? = if (request.bssid != null) request.copy(bssid = null) else null
 

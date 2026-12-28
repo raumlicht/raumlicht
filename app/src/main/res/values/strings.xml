@@ -787,7 +787,7 @@
     <string name="ap_connecting">Android looks for the access point: choose it in the dialog that opens.</string>
     <string name="ap_connected">Connected to %s. Searching for the WLED at 4.3.2.1…</string>
     <string name="ap_connected_unknown">Connected to the WLED access point. Searching for the WLED at 4.3.2.1…</string>
-    <string name="ap_lost">Connection to %s lost (out of range, switched off, or the WLED joined its Wi-Fi). Android connects again when it is back.</string>
+    <string name="ap_lost">Connection to %s lost (out of range, switched off, or the WLED joined its Wi-Fi). Tap \"Connect\" again when it is back.</string>
     <string name="ap_unavailable">No connection: no matching access point found, wrong password, or the dialog was cancelled.</string>
     <string name="ap_old_android">On this Android version the app cannot pick the network itself. Connect the phone to the WLED\'s access point (\"WLED-AP\", password \"wled1234\") in the Wi-Fi settings, allow it to stay connected without internet, then come back and search again: the WLED is found at 4.3.2.1.</string>
     <string name="ap_open_settings">Open Wi-Fi settings</string>
@@ -801,6 +801,10 @@
     <string name="err_wled_ap_other">Another device answers on the WLED access point</string>
     <string name="err_wled_ap_other_hint">The phone is on the access point of a different WLED, so nothing is sent to it. Connect to this strip\'s own access point (WLED-AP) in the Wi-Fi settings, or let the app ask for it, and try again.</string>
     <string name="err_ap_other_device">Another device answers on the WLED access point (%1$s)</string>
+    <string name="finder_use_ap">Use via its access point</string>
+    <string name="finder_web_ui_ap">The browser reaches this WLED only while the phone\'s Wi-Fi is its access point (WLED-AP): connect to it in the Wi-Fi settings first.</string>
+    <string name="msg_no_answer_in_time">the WLED did not answer in time</string>
+    <string name="room_ap_bssid_missed">Android found no access point with the saved address (BSSID) of this strip, or the dialog was cancelled. \"Try again\" asks for the access point by its name only.</string>
     <string name="gif_save">Save on WLED</string>
     <string name="gif_save_hint">The WLED then plays this animation by itself, without the phone and without music.</string>
     <string name="gif_about">The animation is saved as a GIF on the WLED, with a preset that plays it. Your own presets and files stay as they are. The WLED then shows the animation on all its LEDs, in place of the segments it has now.</string>

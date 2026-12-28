@@ -200,24 +200,38 @@ anything for 4.3.2.x through the default routing.
   sweep (mDNS hits, node lists, a sweep Android does not let the app bind: `HttpWledProbe.withAp`).
   These clients use no proxy (one of the default network is not reachable on the AP).
 - **Keeping it**: `discovery/WledApConnector` (one per process) holds the request while someone
-  needs it: the finder (while it shows) and the open room (also while it plays in the
-  background). After the last one lets go it stays 20 s (finder to room without a gap), then it
-  is released. `onLost`: "connection lost", the strips go offline (the room's banner says they
-  are on their own AP; "Try again" asks again), Android reconnects if the AP comes back while the
-  request is held (an `onLost` of an older network after the new one came is ignored).
-  `onUnavailable` (not found, wrong password, dialog cancelled): said so; a request with a BSSID
-  first falls back once to the name only (`WledAp.fallback`: the WLED may now open its AP with
-  another BSSID, or the dialog was cancelled, then it shows once more).
+  needs it: the finder (while it shows), the open room (also while it plays in the background),
+  the room setup (its status polls), a Blink and the camera identify. After the last one lets go
+  it stays 20 s (finder to room without a gap), then it is released. `onLost`: "connection
+  lost", the strips go offline (the room's banner says they are on their own AP). The app does
+  not rely on Android joining the AP again by itself: the next `connect` after `onLost` (the
+  room's "Try again", the finder's "Connect") unregisters the request and asks anew (an `onLost`
+  of an older network after the new one came is ignored). `onUnavailable` (not found, wrong
+  password, dialog cancelled; Android does not tell them apart): said so, and the request is
+  over. A request with a saved BSSID is not asked again by name by itself (after a cancel the
+  dialog would show twice): the room's banner says that no AP with the saved BSSID was found and
+  its "Try again" asks by name only (`Session.apBssidMissed`, `DeviceViewModel.retryAp`, until a
+  strip there answered). The camera identify asks strips on an AP that are not verified on the
+  current network again every 3 s, so they light up once the AP is back.
 - **Remembered per device** (`RoomDevice.ap`: SSID, password, open, BSSID): from WLED's `/json/cfg`
   (`ap.ssid`, `ap.pskl` = 0: open), else what Android tells, else unknown (any "WLED…" AP, password
-  "wled1234"). **BSSID**: several WLEDs may open "WLED-AP" with the same password, and Android
+  "wled1234"). The password is the one of the request whose network is connected
+  (`WledApConnector.connectedRequest`, `WledAp.credentials`), never what was typed for another
+  request; for an AP joined in the settings it is not known, and the saved one stays. The app's
+  backup ZIP leaves AP passwords out (`Backup.withoutApPasswords`; Android's own backup keeps
+  `rooms.json` as it is): after an import the room asks with "wled1234", and the finder's
+  password field connects with the right one and remembers it. **BSSID**: several WLEDs may open "WLED-AP" with the same password, and Android
   picks any of them. When a device confirmed its MAC on an AP whose BSSID Android tells
   (`WifiInfo` in the network's `NetworkCapabilities.transportInfo`; without the location permission,
   which the app does not have, it is redacted to `02:00:00:00:00:00` on most versions, and then
   nothing is stored: `WledAp.normalizeBssid`, `RoomsEditor.setApBssid`), that BSSID is saved and
   later requests for the device add `WifiNetworkSpecifier.Builder.setBssid` to the SSID. It is
   never compared with the MAC from `/json/info` (on an ESP32 the AP's BSSID differs from it); it is
-  kept while the AP keeps its name. Opening a room with such a device asks Android for that AP (by
+  kept while the AP keeps its name. The app has no location permission and asks for none, and
+  without it Android 12+ redacts the BSSID (the network callback has no
+  `FLAG_INCLUDE_LOCATION_INFO` either), so this BSSID check currently only applies where Android
+  reports the BSSID (on most phones: not at all); otherwise only the MAC check below tells WLEDs
+  with the same AP name and password apart. Opening a room with such a device asks Android for that AP (by
   its exact SSID if known, so Android may connect without showing its dialog again) unless an AP
   is already connected, and waits up to 60 s. If another WLED answers on the AP that is connected
   (see below) and none of the room's strips there answered as itself, it asks Android for the
