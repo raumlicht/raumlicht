@@ -56,6 +56,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import de.soerface.raumlicht.wled.OtherDeviceException
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -325,7 +326,10 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Polls the devices of [roomId] while its setup screen shows (until [unwatch]). */
+    /**
+     * Polls the devices of [roomId] while its setup screen shows (until [unwatch]). A WLED access
+     * point that is there is held meanwhile ([WledApConnector.SETUP]) if one of them is on one.
+     */
     fun watch(roomId: String) {
         watchJob?.cancel()
         _statuses.value = emptyMap()
@@ -333,6 +337,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive) {
                 val r = store.room(roomId) ?: break
                 val list = r.devices.filterNot { it.simulated }
+                if (list.any { it.viaAp }) apConnector.hold(WledApConnector.SETUP) else apConnector.release(WledApConnector.SETUP)
                 val saved = store.data()
                 val answers = coroutineScope {
                     list.map { d -> async { d to runCatching { withTimeout(3_000) { WledDevices.create(app, d, taken = saved.macsExcept(d.id)).info() } } } }.awaitAll()
@@ -358,6 +363,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     fun unwatch() {
         watchJob?.cancel()
         watchJob = null
+        apConnector.release(WledApConnector.SETUP)
     }
 
     /**
@@ -365,7 +371,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      * to its own effect after its realtime timeout.
      */
     fun blink(host: String, ledCount: Int, rgbw: Boolean) =
-        blinkWith(host, ledCount) { DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw, route = apRoute(host)) }
+        blinkWith(host, ledCount, onAp = WledAp.isApHost(host)) { DdpOutput.udp(WledClient.parseHost(host).host, ledCount, rgbw = rgbw, route = apRoute(host)) }
 
     /**
      * Blinks the saved device [d] on its own: over the network, the USB cable, or a WLED's access
@@ -373,7 +379,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun blink(d: RoomDevice, ledCount: Int, rgbw: Boolean) {
         if (!d.usb && !d.viaAp) return blink(d.host, ledCount, rgbw)
-        blinkWith(blinkKey(d), ledCount) {
+        blinkWith(blinkKey(d), ledCount, onAp = d.viaAp) {
             val dev = WledDevices.create(app, d, taken = store.data().macsExcept(d.id))
             if (d.viaAp) withTimeout(3_000) { dev.info() }
             dev.openOutput(ledCount, rgbw)
@@ -384,30 +390,45 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     fun blinkUsb(mac: String, ledCount: Int) =
         blinkWith(usbBlinkKey(mac), ledCount) { de.soerface.raumlicht.usb.UsbWledDevice(mac, UsbWled.get(app).hub).openOutput(ledCount) }
 
-    private fun blinkWith(key: String, ledCount: Int, open: suspend () -> de.soerface.raumlicht.wled.LedOutput) {
+    /** [onAp]: the device is on a WLED access point, held while it blinks ([WledApConnector.BLINK]). */
+    private fun blinkWith(key: String, ledCount: Int, onAp: Boolean = false, open: suspend () -> de.soerface.raumlicht.wled.LedOutput) {
         if (_blinking.value != null || ledCount <= 0) return
         _blinking.value = key
+        if (onAp) apConnector.hold(WledApConnector.BLINK)
+        val done = {
+            _blinking.value = null
+            if (onAp) apConnector.release(WledApConnector.BLINK)
+        }
         viewModelScope.launch {
             val out = try {
                 open()
+            } catch (e: TimeoutCancellationException) {
+                // a CancellationException too, but the WLED did not answer in time: say so
+                _message.value = RoomsMessage(app.getString(R.string.msg_blink_failed, app.getString(R.string.msg_no_answer_in_time)))
+                done()
+                return@launch
             } catch (e: CancellationException) {
-                _blinking.value = null
+                done()
                 throw e
             } catch (e: Exception) {
                 val why = (e as? OtherDeviceException)?.let { app.getString(R.string.err_ap_other_device, it.name ?: it.mac ?: "?") }
                 _message.value = RoomsMessage(app.getString(R.string.msg_blink_failed, why ?: e.message ?: e.toString()))
-                _blinking.value = null
+                done()
                 return@launch
             }
             try {
                 Blink.run(ledCount) { out.show(it) }
                 delay(80)
+            } catch (e: TimeoutCancellationException) {
+                _message.value = RoomsMessage(app.getString(R.string.msg_blink_failed, app.getString(R.string.msg_no_answer_in_time)))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _message.value = RoomsMessage(app.getString(R.string.msg_blink_failed, e.message ?: e.toString()))
             } finally {
                 out.release()
                 out.close()
-                _blinking.value = null
+                done()
             }
         }
     }
@@ -711,6 +732,8 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         apJob?.cancel()
         apConnector.release(WledApConnector.FINDER)
+        apConnector.release(WledApConnector.SETUP)
+        apConnector.release(WledApConnector.BLINK)
         scanJob?.cancel()
         watchJob?.cancel()
     }

@@ -27,6 +27,9 @@ interface WledDevice {
     /** The WLED access point (its BSSID) on which the device last confirmed its MAC, if known; see [DeviceIdentity.verifiedBssid]. */
     val verifiedApBssid: String? get() = null
 
+    /** Frames may go out: nothing to check, or the device answered as itself on the network it is reached through now ([DeviceIdentity.verified]). */
+    val identityVerified: Boolean get() = true
+
     /** Its files and presets; null if it has none for us (USB, simulator). */
     val files: WledFiles? get() = null
 
@@ -52,6 +55,8 @@ class RealWledDevice(
     override val label: String = client.baseUrl.host
 
     override val verifiedApBssid: String? get() = identity?.verifiedBssid
+
+    override val identityVerified: Boolean get() = identity?.verified ?: true
 
     override suspend fun info(): WledInfo {
         val generation = route?.generation()
