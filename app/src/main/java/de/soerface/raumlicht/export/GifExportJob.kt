@@ -10,6 +10,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -66,9 +67,11 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
             val gif = withContext(worker) {
                 GifBuilder(r.source, p.layout, colors, p.budget(replace)) {
                     ensureActive()
-                    _state.value = GifExportState.Rendering(it)
+                    // from another thread: must not open the dialog again after close()
+                    _state.update { s -> if (s is GifExportState.Rendering) GifExportState.Rendering(it) else s }
                 }.build()
             } ?: throw GifExportException(GifProblem.NO_SPACE)
+            ensureActive()
             _state.value = GifExportState.Uploading(0f)
             r.stopStream()
             val preset = WledGifInstaller(r.wled).install(p, gif.bytes, name, replace, System.currentTimeMillis()) {
