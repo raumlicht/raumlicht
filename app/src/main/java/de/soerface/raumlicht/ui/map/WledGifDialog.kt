@@ -71,7 +71,8 @@ fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, 
     var name by remember { mutableStateOf("") }
     // a new preset unless the user picks one to replace
     var replace by remember { mutableStateOf<Int?>(null) }
-    val working = state is GifExportState.Rendering || state is GifExportState.Uploading
+    val saving = state is GifExportState.Saving
+    val working = state is GifExportState.Rendering || state is GifExportState.Uploading || saving
     AlertDialog(
         onDismissRequest = { if (!working) onClose() },
         properties = DialogProperties(dismissOnClickOutside = !working, dismissOnBackPress = !working),
@@ -82,11 +83,16 @@ fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, 
                     GifExportState.Checking -> Progress(stringResource(R.string.gif_checking), null)
                     is GifExportState.Rendering -> Progress(stringResource(R.string.gif_rendering), state.progress)
                     is GifExportState.Uploading -> Progress(stringResource(R.string.gif_uploading), state.progress)
+                    GifExportState.Saving -> Progress(stringResource(R.string.gif_uploading), null)
                     is GifExportState.Ready -> {
                         Text(stringResource(R.string.gif_about), style = MaterialTheme.typography.bodyMedium)
                         OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.gif_name)) }, placeholder = { Text(defaultName) }, singleLine = true)
                         if (state.own.isNotEmpty()) {
-                            Choice(stringResource(R.string.gif_new), state.budgets[null], replace == null) { replace = null }
+                            if (state.canAdd) {
+                                Choice(stringResource(R.string.gif_new), state.budgets[null], replace == null) { replace = null }
+                            } else {
+                                Text(stringResource(R.string.gif_err_presets), style = MaterialTheme.typography.bodySmall)
+                            }
                             state.own.forEach { o ->
                                 Choice(stringResource(R.string.gif_replace, o.name), state.budgets[o.id], replace == o.id) { replace = o.id }
                             }
@@ -118,12 +124,12 @@ fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, 
         },
         confirmButton = {
             if (state is GifExportState.Ready) {
-                TextButton(onClick = { onStart(name.ifBlank { defaultName }, replace) }, enabled = (state.budgets[replace] ?: 0) > 0) { Text(stringResource(R.string.action_save)) }
+                TextButton(onClick = { onStart(name.ifBlank { defaultName }, replace) }, enabled = (replace != null || state.canAdd) && (state.budgets[replace] ?: 0) > 0) { Text(stringResource(R.string.action_save)) }
             }
         },
         dismissButton = {
             val open = working || state is GifExportState.Ready || state is GifExportState.Checking
-            TextButton(onClick = onClose) { Text(stringResource(if (open) R.string.action_cancel else R.string.action_close)) }
+            TextButton(onClick = onClose, enabled = !saving) { Text(stringResource(if (open) R.string.action_cancel else R.string.action_close)) }
         },
     )
 }

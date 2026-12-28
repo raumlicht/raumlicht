@@ -18,10 +18,16 @@ import kotlinx.coroutines.withContext
 sealed interface GifExportState {
     data object Checking : GifExportState
 
-    /** Ready to start; [own] are the animations saved earlier, with the space each choice leaves (key null: a new one). */
-    data class Ready(val own: List<WledPresets.Own>, val budgets: Map<Int?, Int>, val whiteLeds: Boolean) : GifExportState
+    /**
+     * Ready to start; [own] are the animations saved earlier, with the space each choice leaves (key null: a new one).
+     * Without [canAdd] every preset number is taken: only replacing works.
+     */
+    data class Ready(val own: List<WledPresets.Own>, val budgets: Map<Int?, Int>, val whiteLeds: Boolean, val canAdd: Boolean) : GifExportState
     data class Rendering(val progress: Float) : GifExportState
     data class Uploading(val progress: Float) : GifExportState
+
+    /** The preset is being saved: that cannot be cancelled. */
+    data object Saving : GifExportState
     data class Done(val preset: Int, val seconds: Double, val fps: Double, val bytes: Int, val exact: Boolean) : GifExportState
 
     /** [problem] null: [detail] is a network error. [oldRemoved]: the animation to replace is gone already. */
@@ -51,8 +57,10 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
         val p = WledGifInstaller(r.wled).inspect(r.source.ledCount)
         plan = p
         ensureActive()
+        val canAdd = p.presets.free != null
+        if (!canAdd && p.presets.own.isEmpty()) throw GifExportException(GifProblem.NO_FREE_PRESET)
         val choices: List<Int?> = p.presets.own.map { it.id } + null
-        _state.value = GifExportState.Ready(p.presets.own, choices.associateWith { p.budget(it) }, p.info.leds.rgbw)
+        _state.value = GifExportState.Ready(p.presets.own, choices.associateWith { p.budget(it) }, p.info.leds.rgbw, canAdd)
     }
 
     fun fail(problem: GifProblem) {
@@ -78,7 +86,8 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
             ensureActive()
             _state.value = GifExportState.Uploading(0f)
             r.stopStream()
-            val preset = installer.install(p, gif.bytes, name, replace, System.currentTimeMillis()) {
+            val saving = { _state.update { s -> if (s is GifExportState.Uploading) GifExportState.Saving else s } }
+            val preset = installer.install(p, gif.bytes, name, replace, System.currentTimeMillis(), saving) {
                 // from another thread, as above
                 _state.update { s -> if (s is GifExportState.Uploading) GifExportState.Uploading(it) else s }
             }
