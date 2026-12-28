@@ -41,6 +41,23 @@ class GifColorsTest {
     }
 
     @Test
+    fun aClearedQuantizerAndLookupStartOver() {
+        val r = Random(6)
+        val used = GifQuantizer()
+        val nearest = NearestColor(IntArray(0))
+        repeat(5) { round ->
+            val px = IntArray(3000) { if (round % 2 == 0 && it == 0) 0 else 1 + r.nextInt(0xFFFFFF) }
+            used.clear()
+            used.add(px)
+            val p = used.palette()
+            assertTrue(GifQuantizer().also { it.add(px) }.palette().contentEquals(p))
+            nearest.reset(p)
+            val fresh = NearestColor(p)
+            for (c in px) assertEquals(fresh.index(c), nearest.index(c))
+        }
+    }
+
+    @Test
     fun thePaletteFollowsTheAnimation() {
         // only warm colours: all entries go there, and the error is far below that of a fixed palette
         val r = Random(4)

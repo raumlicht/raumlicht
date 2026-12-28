@@ -4,6 +4,7 @@ import de.soerface.raumlicht.wled.WledClient
 import de.soerface.raumlicht.wled.WledException
 import de.soerface.raumlicht.wled.WledFiles
 import de.soerface.raumlicht.wled.WledInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -26,6 +27,10 @@ import kotlinx.serialization.json.putJsonArray
  * when the name changes: so every export has a new file name.
  */
 class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (Long) -> Unit = { delay(it) }) {
+    /** True once [install] deleted the file of the preset to replace before the new one was safe. */
+    var oldRemoved = false
+        private set
+
     /** The device as found, for planning and installing. */
     class Plan(
         val info: WledInfo,
@@ -62,40 +67,97 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         }
         val effect = wled.effects().indexOf("Image")
         if (effect < 0) throw GifExportException(GifProblem.NO_IMAGE_EFFECT)
-        val text = if (PRESETS in files) wled.read(PRESETS) else "{}"
-        Plan(info, light, WledPresets.parse(text), text.toByteArray().size, files, effect, layout)
+        val (presets, bytes) = presets(files)
+        Plan(info, light, presets, bytes, files, effect, layout)
+    }
+
+    /** The presets and the size of their file. */
+    private suspend fun presets(files: Map<String, Long>): Pair<WledPresets, Int> {
+        if (PRESETS !in files) return WledPresets.parse("{}") to 2
+        var tries = 0
+        while (true) {
+            val text = wled.read(PRESETS)
+            try {
+                return WledPresets.parse(text) to text.toByteArray().size
+            } catch (e: GifExportException) {
+                // while WLED writes, the file can be incomplete
+                if (++tries >= 3) throw e
+                pause(WAIT)
+            }
+        }
+    }
+
+    /** [plan] with the files, presets and free space of now. */
+    private suspend fun again(plan: Plan): Plan {
+        val files = wled.files()
+        val (presets, bytes) = presets(files)
+        return Plan(wled.info(), plan.light, presets, bytes, files, plan.effect, plan.layout)
+    }
+
+    /** The number to save as: [replace] if it still shows the file it did in [plan], else one that is free [now]. */
+    private fun slot(plan: Plan, now: WledPresets, replace: Int?): Int {
+        if (replace == null) return now.free ?: throw GifExportException(GifProblem.NO_FREE_PRESET)
+        val file = plan.presets.own.firstOrNull { it.id == replace }?.file
+        if (file == null || file !in now.segmentNames(replace)) throw GifExportException(GifProblem.PRESET_CHANGED)
+        return replace
     }
 
     /**
      * Uploads [gif] and saves it as preset [name]; the WLED plays it from then on. Returns the
-     * preset's number. If it fails, the new file is removed again. The old file of [replace] goes
-     * first only if both do not fit.
+     * preset's number. If it fails or is cancelled before the preset is being saved, the new file
+     * is removed again; from then on it is finished. The old file of [replace] goes first only if
+     * both do not fit ([oldRemoved]).
      */
     suspend fun install(plan: Plan, gif: ByteArray, name: String, replace: Int?, id: Long, progress: (Float) -> Unit = {}): Int = talking {
-        val preset = replace ?: plan.presets.free ?: throw GifExportException(GifProblem.NO_FREE_PRESET)
+        // rendering took minutes: someone else may have saved presets or files
+        val now = again(plan)
+        slot(plan, now.presets, replace)
         val file = WledGif.fileName(id)
-        check(file !in plan.files) { "$file exists" }
-        if (gif.size > plan.budget(replace)) throw GifExportException(GifProblem.NO_SPACE)
-        plan.leftovers.let { if (it.isNotEmpty()) remove(it) }
-        val old = plan.oldFile(replace)
-        val both = gif.size <= WledGif.budget(plan.info, plan.presetsBytes, plan.leftovers.sumOf { plan.files.getValue(it) })
-        if (old != null && !both) remove(listOf(old))
-        try {
+        check(file !in now.files) { "$file exists" }
+        if (gif.size > now.budget(replace)) throw GifExportException(GifProblem.NO_SPACE)
+        val refused = if (now.leftovers.isEmpty()) null else attempt { remove(now.leftovers) }
+        val cleared = if (refused == null) now.leftovers.sumOf { now.files.getValue(it) } else 0L
+        val old = now.oldFile(replace)
+        val both = gif.size <= WledGif.budget(now.info, now.presetsBytes, cleared)
+        if (!both) {
+            // leftovers that stay only matter if their space is needed
+            if (refused != null && gif.size > WledGif.budget(now.info, now.presetsBytes, old?.let { now.files.getValue(it) } ?: 0L)) throw refused
+            if (old != null) {
+                remove(listOf(old))
+                oldRemoved = true
+            }
+        }
+        val preset = try {
             wled.upload(file, gif) { progress(it * 0.9f) }
             // WLED answers "ok" even if its storage ran full
             val stored = wled.files()[file]
             if (stored != gif.size.toLong()) throw GifExportException(GifProblem.UPLOAD_FAILED, "$stored / ${gif.size} bytes")
-            play(plan, file)
+            play(now, file)
             progress(0.95f)
-            save(preset, name, file)
+            // right before saving: psave overwrites whatever is there
+            slot(plan, presets(wled.files()).first, replace)
         } catch (e: Throwable) {
             withContext(NonCancellable) { runCatching { remove(listOf(file)) } }
             throw e
         }
-        // the new one is safe: a leftover here is found again by the next export
-        if (old != null && both) runCatching { wled.delete(old) }
+        // once asked, WLED may save the preset at any time: the file must stay, also if the dialog is closed
+        withContext(NonCancellable) {
+            val saved = save(preset, name, file)
+            // the new one is safe: a leftover here is found again by the next export
+            if (old != null && both && !saved.uses(old)) runCatching { wled.delete(old) }
+        }
         progress(1f)
         preset
+    }
+
+    /** Runs [block]; what went wrong, or null. */
+    private suspend fun attempt(block: suspend () -> Unit): Exception? = try {
+        block()
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        e
     }
 
     private suspend fun play(plan: Plan, file: String) {
@@ -158,21 +220,30 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         throw GifExportException(GifProblem.NOT_PLAYING)
     }
 
-    private suspend fun save(preset: Int, name: String, file: String) {
-        wled.post(
-            buildJsonObject {
-                put("psave", preset)
-                put("n", WledGif.presetName(name))
-                // with brightness and segment bounds
-                put("ib", true)
-                put("sb", true)
-            },
-        )
+    /** Saves the running state as [preset]; the presets with it. The [file] only goes if WLED clearly refused. */
+    private suspend fun save(preset: Int, name: String, file: String): WledPresets {
+        try {
+            wled.post(
+                buildJsonObject {
+                    put("psave", preset)
+                    put("n", WledGif.presetName(name))
+                    // with brightness and segment bounds
+                    put("ib", true)
+                    put("sb", true)
+                },
+            )
+        } catch (e: WledException) {
+            if (e.httpCode != null) {
+                runCatching { remove(listOf(file)) }
+                throw e
+            }
+            // only the answer may be lost: look
+        }
         repeat(TRIES) {
             pause(WAIT)
             // while WLED writes, the file can be incomplete
             val now = runCatching { WledPresets.parse(wled.read(PRESETS)) }.getOrNull()
-            if (now != null && file in now.segmentNames(preset)) return
+            if (now != null && file in now.segmentNames(preset)) return now
         }
         throw GifExportException(GifProblem.PRESET_NOT_SAVED)
     }

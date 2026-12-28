@@ -147,16 +147,24 @@ class GifBuilder(
         val writer = GifWriter(layout.width, layout.height, shared?.palette, limit)
         val buf = IntArray(source.ledCount)
         val pixels = IntArray(layout.led.size)
+        // both are large and used for every frame's own palette
+        val quantizer = if (look.local) GifQuantizer() else null
+        val nearest = if (look.local) NearestColor(IntArray(0)) else null
+        // pixels without an LED are black
+        val gaps = layout.led.any { it !in buf.indices }
         var error = 0.0
         var n = 0
         for (k in ks) {
             loop.frame(k, buf)
             colors.perceived(buf)
-            val m = shared ?: Mapped(GifQuantizer().also { q ->
-                q.add(buf)
-                // pixels without an LED are black
-                if (layout.led.any { it !in buf.indices }) q.add(intArrayOf(0))
-            }.palette())
+            val m = shared ?: run {
+                quantizer!!.clear()
+                quantizer.add(buf)
+                if (gaps) quantizer.add(intArrayOf(0))
+                val own = quantizer.palette()
+                nearest!!.reset(own)
+                Mapped(own, nearest)
+            }
             for (i in pixels.indices) pixels[i] = m.index(layout.led[i].let { if (it in buf.indices) buf[it] else 0 })
             error += m.error(buf)
             writer.add(pixels, delay, m.palette)
@@ -167,8 +175,7 @@ class GifBuilder(
     }
 
     /** A palette of perceived colours as it is written, without the entries that become the same. */
-    private inner class Mapped(private val perceived: IntArray) {
-        private val nearest = NearestColor(perceived)
+    private inner class Mapped(private val perceived: IntArray, private val nearest: NearestColor = NearestColor(perceived)) {
         private val written: List<Int> = perceived.map(colors::device)
         private val unique = written.distinct()
         private val slot = IntArray(perceived.size) { unique.indexOf(written[it]) }

@@ -73,10 +73,18 @@ class WledClient(
 
     suspend fun readFile(name: String): String = get(name)
 
-    /** Deletes a file. WLED 16.1 only does so for a request naming its origin (against forged ones from web pages): its own address. */
+    /**
+     * Deletes a file. WLED 16.1 only does so for a request naming its origin (against forged ones from web pages), and only accepts
+     * addresses and names it knows to be local, not e.g. `wled.home`: so the address the connection goes to.
+     */
     suspend fun deleteFile(name: String) {
         val url = baseUrl.newBuilder().addPathSegment("edit").addQueryParameter("func", "delete").addQueryParameter("path", "/$name").build()
-        execute(Request.Builder().url(url).header("Origin", baseUrl.toString().trimEnd('/')).get().build())
+        val named = http.newBuilder().addNetworkInterceptor { chain ->
+            val address = chain.connection()?.route()?.socketAddress?.address?.hostAddress?.substringBefore('%')
+            val origin = HttpUrl.Builder().scheme("http").host(address ?: baseUrl.host).port(baseUrl.port).build()
+            chain.proceed(chain.request().newBuilder().header("Origin", origin.toString().trimEnd('/')).build())
+        }.build()
+        execute(Request.Builder().url(url).get().build(), named)
     }
 
     /** Uploads [bytes] as [name] (WLED overwrites a file of that name), [progress] 0..1. Cancelling breaks it off. */

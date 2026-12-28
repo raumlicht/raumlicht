@@ -834,7 +834,10 @@ custom firmware, and without music. Code: `export/`.
   palette is visibly off; no dithering. The values are gamma-encoded so that WLED's own gamma brings
   back the live look (`GifColors`).
 - **Nothing of the user's is overwritten**: files are named `raumlicht-*.gif`, a free preset number is
-  used, and only presets showing such a file can be replaced. A failed or cancelled upload is removed.
+  used, and only presets showing such a file can be replaced. A new preset
+  is the default. The presets are read again right before saving, so a number taken while rendering is not
+  overwritten. A failed or cancelled upload is removed; once WLED was asked to save the preset, the file stays.
+  If the old and the new animation do not both fit, the old one is deleted first (the dialog says so).
 - The encoder (`GifEncoder`) stays within the limits of WLED's decoder (AnimatedGIF 1.4.7, no frame
   buffer): rows of at most 160 pixels on a strip and 200 on a matrix, disposal 1.
 

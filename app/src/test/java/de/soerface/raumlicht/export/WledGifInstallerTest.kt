@@ -39,6 +39,19 @@ private class FakeWled(
     var playError = 0
     var savesPresets = true
     var onUpload: () -> Unit = {}
+    var onSave: () -> Unit = {}
+
+    /** The answer to a delete: 403 as WLED 16.1 gives it to an origin it does not know. */
+    var refusesDelete = false
+
+    /** What the upload reports to, for calling it late. */
+    var report: (Float) -> Unit = {}
+
+    fun setPreset(id: Int, json: String?) {
+        val old = WledClient.json.parseToJsonElement(stored.getValue("presets.json").decodeToString()).jsonObject
+        val new = if (json == null) old - "$id" else old + ("$id" to WledClient.json.parseToJsonElement(json))
+        stored["presets.json"] = JsonObject(new).toString().toByteArray()
+    }
 
     override suspend fun info() = info
     override suspend fun config() = cfg
@@ -55,6 +68,7 @@ private class FakeWled(
         }
         state["psave"]?.let { id ->
             log.add("save ${id.jsonPrimitive.int}")
+            onSave()
             if (savesPresets) {
                 val old = WledClient.json.parseToJsonElement(read("presets.json")).jsonObject
                 stored["presets.json"] = JsonObject(old + (id.jsonPrimitive.content to JsonObject(mapOf("n" to state["n"]!!, "seg" to JsonArray(segments))))).toString().toByteArray()
@@ -70,11 +84,13 @@ private class FakeWled(
     override suspend fun read(name: String) = stored.getValue(name).decodeToString()
     override suspend fun upload(name: String, bytes: ByteArray, progress: (Float) -> Unit) {
         log.add("upload")
+        report = progress
         stored[name] = bytes.copyOf(minOf(keep, bytes.size))
         onUpload()
     }
 
     override suspend fun delete(name: String) {
+        if (refusesDelete) throw WledException("HTTP 403", httpCode = 403)
         log.add("delete $name")
         assertFalse("$name is playing", segments.any { it["n"]?.jsonPrimitive?.content == name })
         checkNotNull(stored.remove(name))
@@ -156,7 +172,6 @@ class WledGifInstallerTest {
         for ((change, expected) in listOf<Pair<(FakeWled) -> Unit, GifProblem>>(
             { w: FakeWled -> w.keep = 1234 } to GifProblem.UPLOAD_FAILED,
             { w: FakeWled -> w.playError = 8 } to GifProblem.NOT_PLAYING,
-            { w: FakeWled -> w.savesPresets = false } to GifProblem.PRESET_NOT_SAVED,
         )) {
             val w = FakeWled()
             val before = w.stored.toMap()
@@ -175,6 +190,107 @@ class WledGifInstallerTest {
         val e = runCatching { i.install(i.inspect(100), gif, "Sea", null, 1000) }.exceptionOrNull()
         assertTrue("$e", e is CancellationException)
         assertEquals(before, w.stored.toMap())
+    }
+
+    @Test
+    fun aNumberTakenWhileRenderingIsNotOverwritten() = runTest {
+        val w = FakeWled()
+        val i = WledGifInstaller(w) {}
+        val plan = i.inspect(100)
+        w.setPreset(2, """{"n":"Theirs","seg":[]}""")
+        // and another one during the upload
+        w.onUpload = { w.setPreset(3, """{"n":"Late","seg":[]}""") }
+        assertEquals(4, i.install(plan, gif, "Sea", null, 1000))
+        assertTrue(w.stored.getValue("presets.json").decodeToString().let { "Theirs" in it && "Late" in it })
+    }
+
+    @Test
+    fun aPresetChangedMeanwhileIsNotReplaced() = runTest {
+        for (early in listOf(true, false)) for (json in listOf(null, """{"n":"Theirs","seg":[{"id":0,"n":"holiday.gif"}]}""")) {
+            val w = FakeWled()
+            val i = WledGifInstaller(w) {}
+            i.install(i.inspect(100), gif, "Sea", null, 1000)
+            val plan = i.inspect(100)
+            w.log.clear()
+            if (early) w.setPreset(2, json) else w.onUpload = { w.setPreset(2, json) }
+            assertEquals(GifProblem.PRESET_CHANGED, problem(w) { it.install(plan, gif, "Fire", 2, 2000) })
+            assertEquals(!early, "upload" in w.log)
+            assertFalse("save 2" in w.log)
+            assertFalse(WledGif.fileName(2000) in w.stored)
+        }
+    }
+
+    @Test
+    fun aLeftoverThatStaysDoesNotStopTheExport() = runTest {
+        val w = FakeWled()
+        w.stored["raumlicht-old.gif"] = ByteArray(1000)
+        w.refusesDelete = true
+        val i = WledGifInstaller(w) {}
+        assertEquals(2, i.install(i.inspect(100), gif, "Sea", null, 1000))
+        // unless its space is needed: nothing is uploaded then
+        val full = FakeWled(info = FakeWled().info.copy(fs = WledInfo.Fs(700, 983)))
+        full.stored["raumlicht-old.gif"] = ByteArray(300_000)
+        full.refusesDelete = true
+        assertEquals(GifProblem.PIN, problem(full) { it.install(it.inspect(100), ByteArray(400_000), "Sea", null, 1000) })
+        assertFalse("upload" in full.log)
+    }
+
+    @Test
+    fun aFileUsedMeanwhileIsNoLeftover() = runTest {
+        val w = FakeWled()
+        w.stored["raumlicht-old.gif"] = ByteArray(1000)
+        val i = WledGifInstaller(w) {}
+        val plan = i.inspect(100)
+        w.setPreset(7, """{"n":"Other phone","seg":[{"id":0,"n":"raumlicht-old.gif"}]}""")
+        i.install(plan, gif, "Sea", null, 1000)
+        assertTrue("raumlicht-old.gif" in w.stored)
+    }
+
+    @Test
+    fun anUnconfirmedPresetKeepsBothFiles() = runTest {
+        val w = FakeWled()
+        val i = WledGifInstaller(w) {}
+        i.install(i.inspect(100), gif, "Sea", null, 1000)
+        w.savesPresets = false
+        assertEquals(GifProblem.PRESET_NOT_SAVED, problem(w) { it.install(it.inspect(100), gif, "Fire", 2, 2000) })
+        // WLED may still write it
+        assertEquals(setOf(WledGif.fileName(1000), WledGif.fileName(2000)), w.stored.keys.filter { WledGif.OWN_FILE.matches(it) }.toSet())
+    }
+
+    @Test
+    fun aLostAnswerToSavingIsLookedUpAndARefusalTakesTheFileBack() = runTest {
+        val lost = FakeWled()
+        val i = WledGifInstaller(lost) {}
+        // the request arrived, its answer did not
+        lost.onSave = {
+            lost.setPreset(2, """{"n":"Sea","seg":[{"id":0,"n":"${WledGif.fileName(1000)}"}]}""")
+            throw WledException("timeout")
+        }
+        assertEquals(2, i.install(i.inspect(100), gif, "Sea", null, 1000))
+        assertTrue(WledGif.fileName(1000) in lost.stored)
+
+        val busy = FakeWled()
+        val before = busy.stored.toMap()
+        busy.onSave = { throw WledException("HTTP 503", httpCode = 503) }
+        val e = runCatching { WledGifInstaller(busy) {}.let { it.install(it.inspect(100), gif, "Sea", null, 1000) } }.exceptionOrNull()
+        assertEquals(503, (e as WledException).httpCode)
+        assertEquals(before, busy.stored.toMap())
+    }
+
+    @Test
+    fun saysThatTheOldAnimationIsGone() = runTest {
+        for ((used, gone) in listOf(69 to false, 669 to true)) {
+            val w = FakeWled()
+            val first = WledGifInstaller(w) {}
+            first.install(first.inspect(100), ByteArray(600_000), "Sea", null, 1000)
+            w.info = w.info.copy(fs = WledInfo.Fs(used.toLong(), 983))
+            w.keep = 10
+            val i = WledGifInstaller(w) {}
+            val e = runCatching { i.install(i.inspect(100), ByteArray(700_000), "Fire", 2, 2000) }.exceptionOrNull()
+            assertEquals(GifProblem.UPLOAD_FAILED, (e as GifExportException).problem)
+            assertEquals(gone, i.oldRemoved)
+            assertEquals(!gone, WledGif.fileName(1000) in w.stored)
+        }
     }
 
     @Test
@@ -233,5 +349,42 @@ class WledGifInstallerTest {
         assertEquals(null, job.state.value)
         assertTrue("${w.log}", w.log.isEmpty())
         assertTrue("$frames", frames in 300..310)
+    }
+
+    private val short = GifSource(100, 2.0, 1.0) { t, out -> out.fill((t * 100).toInt()) }
+
+    @Test
+    fun closingWhileSavingFinishesThePresetAndStaysClosed() = runTest {
+        for (saves in listOf(true, false)) {
+            val w = FakeWled()
+            val job = GifExportJob(this, StandardTestDispatcher(testScheduler))
+            w.savesPresets = saves
+            w.onSave = job::close
+            job.open(GifExportJob.Request(w, short, true, 1f) {})
+            advanceUntilIdle()
+            job.start("Sea", null)
+            advanceUntilIdle()
+            assertEquals(null, job.state.value)
+            // the file stays either way: the preset shows it, or may soon
+            assertEquals(1, w.stored.keys.count { WledGif.OWN_FILE.matches(it) })
+            assertEquals(if (saves) 1 else 0, w.presets().own.size)
+        }
+    }
+
+    @Test
+    fun aLateUploadReportDoesNotOpenTheDialogAgain() = runTest {
+        val w = FakeWled()
+        val job = GifExportJob(this, StandardTestDispatcher(testScheduler))
+        w.onUpload = {
+            job.close()
+            w.report(0.5f)
+        }
+        job.open(GifExportJob.Request(w, short, true, 1f) {})
+        advanceUntilIdle()
+        job.start("Sea", null)
+        advanceUntilIdle()
+        assertTrue("upload" in w.log)
+        assertEquals(null, job.state.value)
+        assertEquals(0, w.stored.keys.count { WledGif.OWN_FILE.matches(it) })
     }
 }

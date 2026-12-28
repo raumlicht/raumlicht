@@ -161,8 +161,22 @@ class WledClientTest {
         val r = server.takeRequest()
         assertEquals("/raumlicht-1.gif", r.url.queryParameter("path"))
         assertEquals("delete", r.url.queryParameter("func"))
-        // WLED 16.1 compares it with the Host header
-        assertEquals("http://" + r.headers["Host"], r.headers["Origin"])
+        // the address, not the name: WLED 16.1 refuses names it does not know to be local
+        val address = java.net.InetAddress.getByName(server.hostName).hostAddress!!
+        val literal = if (':' in address) "\\[[0-9a-f:]+]" else Regex.escape(address)
+        assertTrue(r.headers["Origin"]!!, Regex("http://$literal:${server.port}").matches(r.headers["Origin"]!!))
+    }
+
+    @Test
+    fun deletesWithTheAddressAsOriginForAnyName() = runTest {
+        server.enqueue(MockResponse.Builder().body("File deleted").build())
+        val dns = object : okhttp3.Dns {
+            override fun lookup(hostname: String) = java.net.InetAddress.getAllByName(server.hostName).toList()
+        }
+        WledClient("wled.home:${server.port}", WledClient.defaultHttpClient.newBuilder().dns(dns).build()).deleteFile("raumlicht-1.gif")
+        val r = server.takeRequest()
+        assertEquals("wled.home:${server.port}", r.headers["Host"])
+        assertFalse("wled" in r.headers["Origin"]!!)
     }
 
     @Test

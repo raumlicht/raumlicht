@@ -27,7 +27,7 @@ enum class GifProblem {
     NOTHING_TO_SHOW,
     /** The room has another number of LEDs than the WLED. */
     LED_COUNT,
-    /** Matrix wider than the decoder manages, or LEDs outside the matrix. */
+    /** Matrix larger than the decoder manages, or LEDs outside the matrix. */
     MATRIX,
     /** WLED's settings for realtime data give the LEDs another order than its own effects. */
     REALTIME_ORDER,
@@ -39,6 +39,8 @@ enum class GifProblem {
     /** WLED did not start the effect or save the preset. */
     NOT_PLAYING,
     PRESET_NOT_SAVED,
+    /** The preset to replace was changed or deleted while the animation was made. */
+    PRESET_CHANGED,
 }
 
 class GifExportException(val problem: GifProblem, val detail: String? = null, cause: Throwable? = null) :
@@ -76,7 +78,7 @@ object WledGif {
         if (n <= 0) throw GifExportException(GifProblem.LED_COUNT, "0")
         // one row or column is a strip to WLED, too
         if (m == null || m.w <= 1 || m.h <= 1) return GifLayout.strip(n)
-        if (m.w > GifLayout.MAX_MATRIX_WIDTH || n > m.w * m.h) throw GifExportException(GifProblem.MATRIX, "${m.w} x ${m.h}, $n LEDs")
+        if (m.w > GifLayout.MAX_MATRIX_WIDTH || m.h > GifLayout.MAX_HEIGHT || n > m.w * m.h) throw GifExportException(GifProblem.MATRIX, "${m.w} x ${m.h}, $n LEDs")
         return GifLayout.matrix(m.w, m.h, n)
     }
 

@@ -24,8 +24,8 @@ sealed interface GifExportState {
     data class Uploading(val progress: Float) : GifExportState
     data class Done(val preset: Int, val seconds: Double, val fps: Double, val bytes: Int, val exact: Boolean) : GifExportState
 
-    /** [problem] null: [detail] is a network error. */
-    data class Failed(val problem: GifProblem?, val detail: String?) : GifExportState
+    /** [problem] null: [detail] is a network error. [oldRemoved]: the animation to replace is gone already. */
+    data class Failed(val problem: GifProblem?, val detail: String?, val oldRemoved: Boolean = false) : GifExportState
 }
 
 /** Runs one export at a time in [scope], computing on [worker]; [state] is null while the dialog is closed. */
@@ -50,6 +50,7 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
         request = r
         val p = WledGifInstaller(r.wled).inspect(r.source.ledCount)
         plan = p
+        ensureActive()
         val choices: List<Int?> = p.presets.own.map { it.id } + null
         _state.value = GifExportState.Ready(p.presets.own, choices.associateWith { p.budget(it) }, p.info.leds.rgbw)
     }
@@ -62,7 +63,10 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
     fun start(name: String, replace: Int?) {
         val r = request ?: return
         val p = plan ?: return
-        run(GifExportState.Rendering(0f)) {
+        val installer = WledGifInstaller(r.wled)
+        run(GifExportState.Rendering(0f), { installer.oldRemoved }) {
+            // known already: do not render for minutes first
+            if (replace == null && p.presets.free == null) throw GifExportException(GifProblem.NO_FREE_PRESET)
             val colors = GifColors(r.colorCorrection, r.brightness, p.light.liveGamma, p.light.gamma)
             val gif = withContext(worker) {
                 GifBuilder(r.source, p.layout, colors, p.budget(replace)) {
@@ -74,20 +78,23 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
             ensureActive()
             _state.value = GifExportState.Uploading(0f)
             r.stopStream()
-            val preset = WledGifInstaller(r.wled).install(p, gif.bytes, name, replace, System.currentTimeMillis()) {
-                if (_state.value is GifExportState.Uploading) _state.value = GifExportState.Uploading(it)
+            val preset = installer.install(p, gif.bytes, name, replace, System.currentTimeMillis()) {
+                // from another thread, as above
+                _state.update { s -> if (s is GifExportState.Uploading) GifExportState.Uploading(it) else s }
             }
+            // closed while the preset was being saved: that is finished, but the dialog stays closed
+            ensureActive()
             _state.value = GifExportState.Done(preset, gif.seconds, gif.fps, gif.bytes.size, gif.exact)
         }
     }
 
-    /** Cancels what runs (an upload is taken back) and closes the dialog. */
+    /** Cancels what runs (an upload is taken back, a preset being saved is finished) and closes the dialog. */
     fun close() {
         job?.cancel()
         _state.value = null
     }
 
-    private fun run(first: GifExportState, block: suspend CoroutineScope.() -> Unit) {
+    private fun run(first: GifExportState, oldRemoved: () -> Boolean = { false }, block: suspend CoroutineScope.() -> Unit) {
         val before = job
         before?.cancel()
         _state.value = first
@@ -98,10 +105,14 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
                 block()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: GifExportException) {
-                _state.value = GifExportState.Failed(e.problem, e.detail)
             } catch (e: Exception) {
-                _state.value = GifExportState.Failed(null, e.message ?: e.toString())
+                // closed meanwhile: nobody to tell
+                ensureActive()
+                _state.value = if (e is GifExportException) {
+                    GifExportState.Failed(e.problem, e.detail, oldRemoved())
+                } else {
+                    GifExportState.Failed(null, e.message ?: e.toString(), oldRemoved())
+                }
             }
         }
     }

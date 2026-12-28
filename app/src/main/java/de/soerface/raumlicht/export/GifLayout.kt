@@ -21,11 +21,14 @@ class GifLayout(val width: Int, val height: Int, val led: IntArray) {
         /** Widest matrix (see [MAX_STRIP_WIDTH]: 4 rows at 12 bits per pixel stay below the refill mark). */
         const val MAX_MATRIX_WIDTH = 200
 
+        /** WLED sets its decoder up for 320 x 320 pixels. */
+        const val MAX_HEIGHT = 320
+
         fun strip(n: Int): GifLayout {
             require(n > 0)
             if (n <= MAX_STRIP_WIDTH) return GifLayout(n, 1, IntArray(n) { it })
             for (total in n..n + 1) {
-                val w = (MAX_STRIP_WIDTH downTo 8).firstOrNull { total % it == 0 } ?: continue
+                val w = (MAX_STRIP_WIDTH downTo 8).firstOrNull { total % it == 0 && total / it <= MAX_HEIGHT } ?: continue
                 return GifLayout(w, total / w, IntArray(total) { if (it < n) it else -1 })
             }
             val w = (MAX_STRIP_WIDTH downTo 64).minByOrNull { (n + it - 1) / it * it }!!

@@ -803,10 +803,12 @@
     <string name="err_ap_other_device">Another device answers on the WLED access point (%1$s)</string>
     <string name="gif_save">Save on WLED</string>
     <string name="gif_save_hint">The WLED then plays this animation by itself, without the phone and without music.</string>
-    <string name="gif_about">The animation is saved as a GIF on the WLED, with a preset that plays it. Your own presets and files stay as they are.</string>
+    <string name="gif_about">The animation is saved as a GIF on the WLED, with a preset that plays it. Your own presets and files stay as they are. The WLED then shows the animation on all its LEDs, in place of the segments it has now.</string>
     <string name="gif_name">Name of the preset</string>
     <string name="gif_replace">Replace \"%1$s\"</string>
-    <string name="gif_new">Keep it and add a new one</string>
+    <string name="gif_new">Add a new preset</string>
+    <string name="gif_replace_note">If there is no room for both, the earlier animation is deleted first. It is then gone even if saving fails.</string>
+    <string name="gif_old_removed">The earlier animation was deleted first to make room and is gone. Its preset shows nothing until you replace it.</string>
     <string name="gif_space">%1$d kB for the animation</string>
     <string name="gif_white">This strip has white LEDs. A GIF only has red, green and blue: how white looks depends on the white setting in WLED\'s LED preferences.</string>
     <string name="gif_checking">Looking at the WLED …</string>
@@ -823,12 +825,13 @@
     <string name="gif_err_music">This effect only shows music, and the WLED plays without it.</string>
     <string name="gif_err_path">There is no path yet. Draw one first.</string>
     <string name="gif_err_led_count">The room has more LEDs than this WLED. Calibrate it again.</string>
-    <string name="gif_err_matrix">This matrix does not work with GIFs: it is wider than 200 LEDs, or there are LEDs outside it.</string>
+    <string name="gif_err_matrix">This matrix does not work with GIFs: it is wider than 200 or higher than 320 LEDs, or there are LEDs outside it.</string>
     <string name="gif_err_realtime">WLED\'s settings under \"Sync\" put realtime data on other LEDs than its own effects. Set \"Use main segment only\" off, \"Respect LED maps\" on and the offset to 0.</string>
     <string name="gif_err_pin">The WLED refused. Its settings are probably locked with a PIN: unlock them in WLED and try again.</string>
     <string name="gif_err_space">Not enough free space on the WLED. Delete files you do not need in WLED\'s file editor (/edit).</string>
     <string name="gif_err_presets">All 250 presets of the WLED are in use.</string>
     <string name="gif_err_upload">The file did not arrive complete. It was removed again.</string>
     <string name="gif_err_play">The WLED could not play the animation, perhaps for lack of memory. The new file was removed.</string>
-    <string name="gif_err_preset">The WLED did not save the preset. The new file was removed.</string>
+    <string name="gif_err_preset">The WLED has not confirmed the preset. The new file stays in case it is still being saved; if not, the next export removes it.</string>
+    <string name="gif_err_preset_changed">The preset to replace was changed or deleted in the meantime. It was not overwritten.</string>
 </resources>

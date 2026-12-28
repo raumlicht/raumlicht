@@ -7,6 +7,8 @@ package de.soerface.raumlicht.export
  * share (square root of the count), so that a small bright light keeps its colour next to a large
  * dark surface. Black stays exactly black: LEDs that are off must not glow.
  *
+ * About 7 MB large: for many palettes use one with [clear].
+ *
  * No dithering: neighbouring LEDs are single visible points, the pattern would show as noise.
  */
 class GifQuantizer {
@@ -16,6 +18,23 @@ class GifQuantizer {
     private val sumB = LongArray(BINS)
     private var black = false
 
+    /** The bins with a count, in the order they came. */
+    private var used = IntArray(1024)
+    private var usedCount = 0
+
+    /** Forgets all colours. */
+    fun clear() {
+        for (k in 0 until usedCount) {
+            val b = used[k]
+            count[b] = 0
+            sumR[b] = 0
+            sumG[b] = 0
+            sumB[b] = 0
+        }
+        usedCount = 0
+        black = false
+    }
+
     fun add(colors: IntArray) {
         for (c in colors) {
             if (c == 0) {
@@ -23,7 +42,10 @@ class GifQuantizer {
                 continue
             }
             val b = bin(c)
-            count[b]++
+            if (count[b]++ == 0) {
+                if (usedCount == used.size) used = used.copyOf(usedCount * 2)
+                used[usedCount++] = b
+            }
             sumR[b] += ((c shr 16) and 0xFF).toLong()
             sumG[b] += ((c shr 8) and 0xFF).toLong()
             sumB[b] += (c and 0xFF).toLong()
@@ -32,7 +54,7 @@ class GifQuantizer {
 
     /** The palette, at most [max] colours. */
     fun palette(max: Int = GifPalette.MAX): IntArray {
-        val used = (0 until BINS).filter { count[it] > 0 }
+        val used = used.copyOf(usedCount).also { it.sort() }
         val room = if (black) max - 1 else max
         val n = used.size
         val ch = Array(3) { FloatArray(n) }
@@ -123,9 +145,15 @@ class GifQuantizer {
 }
 
 /** Looks up the nearest of [colors] for a colour (with a cache: animations repeat colours a lot). */
-class NearestColor(private val colors: IntArray) {
+class NearestColor(private var colors: IntArray) {
     private val keys = IntArray(CACHE) { -1 }
     private val values = IntArray(CACHE)
+
+    /** Starts over with other colours. */
+    fun reset(colors: IntArray) {
+        this.colors = colors
+        keys.fill(-1)
+    }
 
     fun index(c: Int): Int {
         val h = (c * -1640531535) ushr (32 - CACHE_BITS)

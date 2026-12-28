@@ -42,6 +42,7 @@ class WledGifTest {
         fun info(count: Int, w: Int, h: Int) = WledInfo(leds = WledInfo.Leds(count = count, matrix = WledInfo.Matrix(w, h)))
         assertEquals(GifProblem.MATRIX, assertThrows(GifExportException::class.java) { WledGif.layout(info(256 * 8, 256, 8)) }.problem)
         assertEquals(GifProblem.MATRIX, assertThrows(GifExportException::class.java) { WledGif.layout(info(300, 16, 16)) }.problem)
+        assertEquals(GifProblem.MATRIX, assertThrows(GifExportException::class.java) { WledGif.layout(info(16 * 321, 16, 321)) }.problem)
         assertEquals(GifProblem.LED_COUNT, assertThrows(GifExportException::class.java) { WledGif.layout(WledInfo()) }.problem)
         // a matrix of one row is a strip
         assertEquals(GifLayout.strip(500).width, WledGif.layout(info(500, 500, 1)).width)
