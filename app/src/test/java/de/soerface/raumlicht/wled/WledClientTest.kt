@@ -127,4 +127,62 @@ class WledClientTest {
         server.enqueue(MockResponse.Builder().code(500).build())
         client().info()
     }
+
+    @Test
+    fun listsFiles() = runTest {
+        server.enqueue(MockResponse.Builder().body("""[{"name":"cfg.json","type":"file","size":3012},{"name":"/a.gif","type":"file","size":7}]""").build())
+        assertEquals(mapOf("cfg.json" to 3012L, "a.gif" to 7L), client().files())
+        assertEquals("/edit?func=list", server.takeRequest().target)
+    }
+
+    @Test
+    fun uploadsAFile() = runTest {
+        server.enqueue(MockResponse.Builder().body("File Uploaded!").build())
+        val bytes = ByteArray(10_000) { it.toByte() }
+        val progress = ArrayList<Float>()
+        client().upload("raumlicht-1.gif", bytes) { progress.add(it) }
+        val r = server.takeRequest()
+        assertEquals("POST", r.method)
+        assertEquals("/upload", r.target)
+        assertTrue(r.headers["Content-Type"]!!.startsWith("multipart/form-data; boundary="))
+        val body = r.body!!.toByteArray()
+        val text = String(body, Charsets.ISO_8859_1)
+        assertTrue(text, "filename=\"/raumlicht-1.gif\"" in text.substringBefore("\r\n\r\n"))
+        val start = text.indexOf("\r\n\r\n") + 4
+        assertTrue(bytes.contentEquals(body.copyOfRange(start, start + bytes.size)))
+        assertEquals(1f, progress.last())
+        assertEquals(progress.sorted(), progress)
+    }
+
+    @Test
+    fun deletesWithAnOrigin() = runTest {
+        server.enqueue(MockResponse.Builder().body("File deleted").build())
+        client().deleteFile("raumlicht-1.gif")
+        val r = server.takeRequest()
+        assertEquals("/raumlicht-1.gif", r.url.queryParameter("path"))
+        assertEquals("delete", r.url.queryParameter("func"))
+        // the address, not the name: WLED 16.1 refuses names it does not know to be local
+        val address = java.net.InetAddress.getByName(server.hostName).hostAddress!!
+        val literal = if (':' in address) "\\[[0-9a-f:]+]" else Regex.escape(address)
+        assertTrue(r.headers["Origin"]!!, Regex("http://$literal:${server.port}").matches(r.headers["Origin"]!!))
+    }
+
+    @Test
+    fun deletesWithTheAddressAsOriginForAnyName() = runTest {
+        server.enqueue(MockResponse.Builder().body("File deleted").build())
+        val dns = object : okhttp3.Dns {
+            override fun lookup(hostname: String) = java.net.InetAddress.getAllByName(server.hostName).toList()
+        }
+        WledClient("wled.home:${server.port}", WledClient.defaultHttpClient.newBuilder().dns(dns).build()).deleteFile("raumlicht-1.gif")
+        val r = server.takeRequest()
+        assertEquals("wled.home:${server.port}", r.headers["Host"])
+        assertFalse("wled" in r.headers["Origin"]!!)
+    }
+
+    @Test
+    fun aLockedWledSaysSo() = runTest {
+        server.enqueue(MockResponse.Builder().code(401).build())
+        val e = runCatching { client().files() }.exceptionOrNull() as WledException
+        assertEquals(401, e.httpCode)
+    }
 }

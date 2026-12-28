@@ -86,6 +86,7 @@ import de.soerface.raumlicht.map.StrokeStart
 import de.soerface.raumlicht.map.Viewport
 import de.soerface.raumlicht.ui.DeviceUiState
 import de.soerface.raumlicht.ui.DeviceViewModel
+import de.soerface.raumlicht.ui.common.labelRes
 import de.soerface.raumlicht.ui.rooms.OfflineRed
 import de.soerface.raumlicht.ui.rooms.RoomViewBar
 import de.soerface.raumlicht.ui.rooms.StatusDot
@@ -282,7 +283,10 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
         colorActions = colorActions,
         colorCorrection = correction,
         onColorCorrection = viewModel::setColorCorrection,
+        onSaveOnWled = viewModel::openGifExport,
     )
+    val export by viewModel.gifExportState.collectAsStateWithLifecycle()
+    export?.let { WledGifDialog(it, stringResource(effects.kind.labelRes()), viewModel::startGifExport, viewModel::closeGifExport) }
 }
 
 /**

@@ -20,7 +20,16 @@ data class WledInfo(
     val lm: String = "",
     /** IP address the realtime data comes from. */
     val lip: String = "",
+    val fs: Fs = Fs(),
 ) {
+    /** The file system, in units of 1000 bytes: used and total. */
+    @Serializable
+    data class Fs(val u: Long = 0, val t: Long = 0)
+
+    /** Size of a 2D matrix. */
+    @Serializable
+    data class Matrix(val w: Int = 0, val h: Int = 0)
+
     @Serializable
     data class Leds(
         /** Total number of LEDs across all segments. */
@@ -32,6 +41,10 @@ data class WledInfo(
         val pwr: Int = 0,
         /** Configured current limit in mA (0 = disabled). */
         val maxpwr: Int = 0,
+        /** Most segments this WLED can have. */
+        val maxseg: Int = 32,
+        /** Set if WLED is set up as a 2D matrix. */
+        val matrix: Matrix? = null,
     )
 }
 

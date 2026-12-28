@@ -1,6 +1,7 @@
 package de.soerface.raumlicht.wled
 
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.JsonObject
 
 /**
  * A WLED device: the JSON API for info and power, plus a realtime [LedOutput] for the LEDs.
@@ -25,6 +26,9 @@ interface WledDevice {
 
     /** The WLED access point (its BSSID) on which the device last confirmed its MAC, if known; see [DeviceIdentity.verifiedBssid]. */
     val verifiedApBssid: String? get() = null
+
+    /** Its files and presets; null if it has none for us (USB, simulator). */
+    val files: WledFiles? get() = null
 
     fun close() {}
 }
@@ -62,6 +66,24 @@ class RealWledDevice(
     override suspend fun setOn(on: Boolean): WledState {
         checkIdentity()
         return client.setOn(on)
+    }
+
+    /** Like the rest: nothing is read or written before the device proved to be the right one. */
+    override val files: WledFiles = object : WledFiles {
+        override suspend fun info() = this@RealWledDevice.info()
+        override suspend fun config() = checked { config() }
+        override suspend fun effects() = checked { effects() }
+        override suspend fun rawState() = checked { rawState() }
+        override suspend fun post(state: JsonObject) = checked { postState(state) }
+        override suspend fun files() = checked { files() }
+        override suspend fun read(name: String) = checked { readFile(name) }
+        override suspend fun upload(name: String, bytes: ByteArray, progress: (Float) -> Unit) = checked { upload(name, bytes, progress) }
+        override suspend fun delete(name: String) = checked { deleteFile(name) }
+
+        private suspend fun <T> checked(block: suspend WledClient.() -> T): T {
+            checkIdentity()
+            return client.block()
+        }
     }
 
     /** Asks the device who it is first if that is not checked on the current network. */

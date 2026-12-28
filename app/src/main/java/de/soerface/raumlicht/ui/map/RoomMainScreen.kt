@@ -144,6 +144,8 @@ fun MapScreen(
     onColorCorrection: (Boolean) -> Unit = {},
     /** The live stream's diagnostics in words ("Connection & diagnostics"), null: no such entry. */
     diagnostics: (() -> String)? = null,
+    /** "Save on WLED" (see [WledGifDialog]). */
+    onSaveOnWled: (() -> Unit)? = null,
 ) {
     var showDiagnostics by remember { mutableStateOf(false) }
     if (showDiagnostics && diagnostics != null) {
@@ -258,6 +260,7 @@ fun MapScreen(
                     paths = paths, pathActions = pathActions, presets = presets, presetActions = presetActions,
                     music = music, musicActions = musicActions, savedColors = savedColors, colorActions = colorActions,
                     onScenes = { select(RoomTab.SCENES) },
+                    onSaveOnWled = onSaveOnWled,
                     modifier = Modifier.weight(1f),
                 )
                 RoomTab.SCENES -> ScenesPage(
@@ -465,6 +468,7 @@ private fun MapAndControls(
     savedColors: de.soerface.raumlicht.effects.SavedColors,
     colorActions: ColorActions?,
     onScenes: () -> Unit,
+    onSaveOnWled: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     // the stroke size circle shows on the map for a moment after the slider moved
@@ -592,6 +596,8 @@ private fun MapAndControls(
                 colors = savedColors,
                 colorActions = colorActions,
                 onScenes = onScenes,
+                onSaveOnWled = onSaveOnWled,
+                saveOnWledProblem = state.session?.let(::saveOnWledProblem),
                 modifier = Modifier.weight(1f - EFFECTS_MAP_WEIGHT).padding(horizontal = 12.dp),
             )
         } else {

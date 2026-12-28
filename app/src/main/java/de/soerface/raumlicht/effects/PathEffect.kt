@@ -204,6 +204,17 @@ class PathEffect : Effect {
         return if (params.pathMode == PathMode.PING_PONG) 2 * tr.timing.total else tr.timing.total
     }
 
+    /** Seconds the light runs on past the end of an open path until its tail is out. */
+    private fun drainSeconds(tr: PathTrack, params: EffectParams): Double =
+        if (tr.curve.closed && params.pathMode == PathMode.LOOP) 0.0
+        else ((tailM(params.tail) / tr.metresPerUnit + headRadiusM(params.size) / tr.metresPerUnit) / tr.timing.endSpeed).toDouble()
+
+    /** With the pause at the end of an open path, which [cycleSeconds] leaves out. */
+    override fun loopSeconds(space: EffectSpace, params: EffectParams): Double {
+        val tr = track(space) ?: return Double.NaN
+        return if (params.pathMode == PathMode.PING_PONG) 2 * tr.timing.total else tr.timing.total + drainSeconds(tr, params)
+    }
+
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
         val tr = track(space)
         if (tr == null) {
@@ -219,7 +230,7 @@ class PathEffect : Effect {
         val total = tr.timing.total
         val closed = tr.curve.closed
         // past the end of an open path, the light runs on at the end speed until its tail is out
-        val drain = if (closed && params.pathMode == PathMode.LOOP) 0.0 else ((tail + headR) / tr.timing.endSpeed).toDouble()
+        val drain = drainSeconds(tr, params)
         val tau = t - start
         var dir = 1f
         val head: Float = when (params.pathMode) {
