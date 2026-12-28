@@ -193,6 +193,11 @@ Mode **`build`** builds and uploads like a push, to a testing track of your choi
 `upload` (off: only build the signed bundle, kept as a workflow artifact for 30 days). Release
 notes are generated from git as for `main`.
 
+It only runs on `main` or a tag `v*`; on any other branch the job is skipped. A branch can have a
+higher versionCode (commit count) than `main`, so after an upload from it Play would refuse the builds of
+`main` until `main` catches up. Forgejo uses the workflow file of the branch the run is started on:
+branches from before this check (2026-12-28) don't have it until they merge `main`.
+
 ### Versions and the CI checkout
 
 `versionCode` is the commit count, so the checkout has the full history (`fetch-depth: 0`;

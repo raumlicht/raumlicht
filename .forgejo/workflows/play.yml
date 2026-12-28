@@ -7,6 +7,7 @@
 #   tag v*            -> track alpha (closed testing), completed; release notes from
 #                        docs/play/release-notes/<lang>/<tag>.txt (the run fails without them)
 #   Run workflow      -> mode build: like a push, to the chosen testing track
+#                        (only on main or a v* tag; skipped on any other branch)
 #                        mode promote: copy a release (no rebuild) from source_track to
 #                        target_track, e.g. alpha -> production, staged to user_fraction
 #                        mode rollout: change the staged rollout on target_track to user_fraction
@@ -76,7 +77,9 @@ concurrency:
 
 jobs:
   play:
-    if: github.event_name != 'workflow_dispatch' || github.event.inputs.mode == 'build'
+    # Only main and v* tags, also by hand: a branch can have a higher versionCode (commit count), and
+    # once Play has it, it refuses the builds of main until main catches up.
+    if: (github.event_name != 'workflow_dispatch' || github.event.inputs.mode == 'build') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     # RUNNER LABEL: "docker" is the forgejo-runner default for running jobs in containers.
     # Change it to a label your runner has (Settings > Actions > Runners shows the labels).
     runs-on: docker
