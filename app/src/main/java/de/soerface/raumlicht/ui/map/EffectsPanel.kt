@@ -102,6 +102,10 @@ fun EffectsQuickPanel(
     colors: de.soerface.raumlicht.effects.SavedColors = de.soerface.raumlicht.effects.SavedColors(),
     colorActions: ColorActions? = null,
     onScenes: () -> Unit = {},
+    /** "Save on WLED", null: not offered here. */
+    onSaveOnWled: (() -> Unit)? = null,
+    /** Why it is not possible with this WLED (then the button is off). */
+    saveOnWledProblem: de.soerface.raumlicht.export.GifProblem? = null,
     modifier: Modifier = Modifier,
 ) {
     val kind = effects.kind
@@ -139,6 +143,16 @@ fun EffectsQuickPanel(
                 Icon(RlIcons.Bookmark, null, Modifier.size(18.dp))
                 Text(stringResource(R.string.scene_save), Modifier.padding(start = 8.dp), maxLines = 1)
             }
+        }
+        if (onSaveOnWled != null) {
+            FilledTonalButton(onClick = onSaveOnWled, enabled = saveOnWledProblem == null, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.gif_save), maxLines = 1)
+            }
+            Text(
+                stringResource(saveOnWledProblem?.textRes() ?: R.string.gif_save_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
     if (saving && presetActions != null) {

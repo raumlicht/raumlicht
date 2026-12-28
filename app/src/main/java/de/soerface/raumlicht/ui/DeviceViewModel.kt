@@ -2114,6 +2114,38 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         if (!uiOpen) disconnect()
     }
 
+    private val gifExport = de.soerface.raumlicht.export.GifExportJob(viewModelScope)
+
+    /** "Save on WLED": its dialog, null while closed. */
+    val gifExportState: StateFlow<de.soerface.raumlicht.export.GifExportState?> get() = gifExport.state
+
+    /** Opens "Save on WLED" for the selected effect as it is set now: looks at the WLED, changes nothing yet. */
+    fun openGifExport() {
+        val player = effectPlayer ?: return
+        val kind = _effects.value.kind
+        val path = (player.effect as? PathEffect)?.spec
+        val files = devices.singleOrNull()?.files
+        val problem = when {
+            devices.size > 1 -> de.soerface.raumlicht.export.GifProblem.SEVERAL_DEVICES
+            files == null -> de.soerface.raumlicht.export.GifProblem.NO_NETWORK
+            else -> de.soerface.raumlicht.export.EffectGif.problem(kind, path)
+        }
+        if (problem != null || files == null) return gifExport.fail(problem!!)
+        gifExport.open(
+            de.soerface.raumlicht.export.GifExportJob.Request(
+                wled = files,
+                source = de.soerface.raumlicht.export.EffectGif.source(kind, _effects.value.current, player.renderSpace, path),
+                colorCorrection = _colorCorrection.value,
+                brightness = _paint.value.brightness,
+                stopStream = ::stopOutput,
+            ),
+        )
+    }
+
+    fun startGifExport(name: String, replace: Int?) = gifExport.start(name, replace)
+
+    fun closeGifExport() = gifExport.close()
+
     /**
      * Whether the devices of the open view can be reached, for the service's auto-stop
      * ([de.soerface.raumlicht.playlist.AutoStop]): each device's last poll, its stream's back-off

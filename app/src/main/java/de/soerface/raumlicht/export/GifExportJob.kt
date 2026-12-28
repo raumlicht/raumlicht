@@ -1,0 +1,105 @@
+package de.soerface.raumlicht.export
+
+import de.soerface.raumlicht.wled.WledFiles
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** "Save on WLED", as shown in its dialog. */
+sealed interface GifExportState {
+    data object Checking : GifExportState
+
+    /** Ready to start; [own] are the animations saved earlier, with the space each choice leaves (key null: a new one). */
+    data class Ready(val own: List<WledPresets.Own>, val budgets: Map<Int?, Int>, val whiteLeds: Boolean) : GifExportState
+    data class Rendering(val progress: Float) : GifExportState
+    data class Uploading(val progress: Float) : GifExportState
+    data class Done(val preset: Int, val seconds: Double, val fps: Double, val bytes: Int, val exact: Boolean) : GifExportState
+
+    /** [problem] null: [detail] is a network error. */
+    data class Failed(val problem: GifProblem?, val detail: String?) : GifExportState
+}
+
+/** Runs one export at a time in [scope], computing on [worker]; [state] is null while the dialog is closed. */
+class GifExportJob(private val scope: CoroutineScope, private val worker: CoroutineDispatcher = Dispatchers.Default) {
+    /** What to export, fixed when the dialog opens. */
+    class Request(
+        val wled: WledFiles,
+        val source: GifSource,
+        val colorCorrection: Boolean,
+        val brightness: Float,
+        val stopStream: () -> Unit,
+    )
+
+    private val _state = MutableStateFlow<GifExportState?>(null)
+    val state: StateFlow<GifExportState?> = _state.asStateFlow()
+
+    private var job: Job? = null
+    private var request: Request? = null
+    private var plan: WledGifInstaller.Plan? = null
+
+    fun open(r: Request) = run(GifExportState.Checking) {
+        request = r
+        val p = WledGifInstaller(r.wled).inspect(r.source.ledCount)
+        plan = p
+        val choices: List<Int?> = p.presets.own.map { it.id } + null
+        _state.value = GifExportState.Ready(p.presets.own, choices.associateWith { p.budget(it) }, p.info.leds.rgbw)
+    }
+
+    fun fail(problem: GifProblem) {
+        _state.value = GifExportState.Failed(problem, null)
+    }
+
+    /** Renders, uploads and saves as preset [name], in place of our preset [replace] or as a new one. */
+    fun start(name: String, replace: Int?) {
+        val r = request ?: return
+        val p = plan ?: return
+        run(GifExportState.Rendering(0f)) {
+            val colors = GifColors(r.colorCorrection, r.brightness, p.light.liveGamma, p.light.gamma)
+            val gif = withContext(worker) {
+                GifBuilder(r.source, p.layout, colors, p.budget(replace)) {
+                    ensureActive()
+                    _state.value = GifExportState.Rendering(it)
+                }.build()
+            } ?: throw GifExportException(GifProblem.NO_SPACE)
+            _state.value = GifExportState.Uploading(0f)
+            r.stopStream()
+            val preset = WledGifInstaller(r.wled).install(p, gif.bytes, name, replace, System.currentTimeMillis()) {
+                if (_state.value is GifExportState.Uploading) _state.value = GifExportState.Uploading(it)
+            }
+            _state.value = GifExportState.Done(preset, gif.seconds, gif.fps, gif.bytes.size, gif.exact)
+        }
+    }
+
+    /** Cancels what runs (an upload is taken back) and closes the dialog. */
+    fun close() {
+        job?.cancel()
+        _state.value = null
+    }
+
+    private fun run(first: GifExportState, block: suspend CoroutineScope.() -> Unit) {
+        val before = job
+        before?.cancel()
+        _state.value = first
+        job = scope.launch {
+            // a cancelled upload is still being taken back
+            before?.join()
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GifExportException) {
+                _state.value = GifExportState.Failed(e.problem, e.detail)
+            } catch (e: Exception) {
+                _state.value = GifExportState.Failed(null, e.message ?: e.toString())
+            }
+        }
+    }
+}
