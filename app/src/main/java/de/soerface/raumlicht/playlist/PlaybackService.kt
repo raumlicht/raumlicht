@@ -184,10 +184,10 @@ class PlaybackService : Service() {
         }
     }
 
-    /** The app's task (or a new one) when the notification is tapped. */
+    /** The app's task (or a new one) when the notification is tapped, at what plays (2D or 3D). */
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this, 0,
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+        Intent(this, MainActivity::class.java).putExtra(de.soerface.raumlicht.ui.AppRequests.EXTRA_PLAYING, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

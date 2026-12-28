@@ -37,8 +37,8 @@ class SpectrumEffect : Effect {
             level[b] = idle + (maxOf(inputs.bands[b], kick) - idle) * live
             peak[b] = idle + (maxOf(inputs.peaks[b], level[b]) - idle) * live
         }
-        val dx = params.mapDirX()
-        val dy = params.mapDirY()
+        val dx = space.flowX(params)
+        val dy = space.flowY(params)
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE
         if (!params.alongStrip) {

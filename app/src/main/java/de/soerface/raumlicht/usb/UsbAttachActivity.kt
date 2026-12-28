@@ -14,6 +14,7 @@ class UsbAttachActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UsbWled.get(this).attachedIntent(intent)
+        de.soerface.raumlicht.ui.AppRequests.target.value = de.soerface.raumlicht.ui.AppRequests.Target.USB_PLUGGED
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),

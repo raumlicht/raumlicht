@@ -110,7 +110,7 @@ fun InteractiveMap3D(
     brightness: Float,
     input: Map3DInput,
     effects: EffectsUiState? = null,
-    onSetFront: (Double) -> Unit,
+    views: MapViews = remember { MapViews() },
     /** The Path effect's path, drawn (and edited) on the view. */
     pathOverlay: PathOverlay? = null,
     modifier: Modifier = Modifier,
@@ -119,13 +119,14 @@ fun InteractiveMap3D(
     /** A path point being dragged: its index and where the finger is. */
     var drag by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    var camera by remember { mutableStateOf<OrbitCamera?>(null) }
+    val currentViews by rememberUpdatedState(views)
+    val camera = views.camera
     // a new geometry (front set, map saved) keeps the view's angle and zoom
-    LaunchedEffect(geometry, viewSize) {
+    LaunchedEffect(geometry, viewSize, views) {
         if (viewSize == IntSize.Zero) return@LaunchedEffect
         val w = viewSize.width.toFloat()
         val h = viewSize.height.toFloat()
-        camera = camera?.copy(viewWidth = w, viewHeight = h, centerX = geometry.centerX, centerY = geometry.centerY, centerZ = geometry.centerZ, radius = geometry.radius)
+        views.camera = views.camera?.copy(viewWidth = w, viewHeight = h, centerX = geometry.centerX, centerY = geometry.centerY, centerZ = geometry.centerZ, radius = geometry.radius)
             ?: OrbitCamera.front(geometry, w, h)
     }
     val projection = remember(geometry.size) { Projection3D(geometry.size) }
@@ -149,6 +150,9 @@ fun InteractiveMap3D(
             .background(Color(0xFF0A0A0C))
             .onSizeChanged { viewSize = it }
             .pointerInput(projection) {
+                fun change(f: (OrbitCamera) -> OrbitCamera) {
+                    currentViews.camera = currentViews.camera?.let(f)
+                }
                 val hitPx = 28.dp.toPx()
                 val tiePx = 6.dp.toPx()
                 val stepPx = 6.dp.toPx()
@@ -176,7 +180,7 @@ fun InteractiveMap3D(
                             if (pressed >= 2 || transform) {
                                 transform = true
                                 drag = null
-                                if (pressed >= 2) camera = camera?.orbitedBy(event.calculatePan().x, event.calculatePan().y)?.zoomedBy(event.calculateZoom())
+                                if (pressed >= 2) change { it.orbitedBy(event.calculatePan().x, event.calculatePan().y).zoomedBy(event.calculateZoom()) }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 continue
                             }
@@ -185,7 +189,8 @@ fun InteractiveMap3D(
                             if (grab >= 0) {
                                 if (moved) drag = pe.points[grab].stored to ch.position
                             } else if (moved) {
-                                camera = camera?.orbitedBy(ch.position.x - last.x, ch.position.y - last.y)
+                                val by = ch.position - last
+                                change { it.orbitedBy(by.x, by.y) }
                             }
                             last = ch.position
                             ch.consume()
@@ -278,7 +283,7 @@ fun InteractiveMap3D(
                             }
                             if (pressed >= 2) {
                                 val pan = event.calculatePan()
-                                camera = camera?.orbitedBy(pan.x, pan.y)?.zoomedBy(event.calculateZoom())
+                                change { it.orbitedBy(pan.x, pan.y).zoomedBy(event.calculateZoom()) }
                             }
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                             continue
@@ -295,7 +300,8 @@ fun InteractiveMap3D(
                                 currentInput.effectDirection(v[0], v[1], v[2])
                             }
                         } else if (turnOnly) {
-                            if (moved) camera = camera?.orbitedBy(pos.x - last.x, pos.y - last.y)
+                            val by = pos - last
+                            if (moved) change { it.orbitedBy(by.x, by.y) }
                         } else if (pos != last) {
                             stroke(last, pos)
                             finger = pos
@@ -311,7 +317,7 @@ fun InteractiveMap3D(
                         val (prevTime, prevPos) = lastTap
                         if (now - prevTime < viewConfiguration.doubleTapTimeoutMillis && (down.position - prevPos).getDistance() < 40.dp.toPx()) {
                             // double tap: back to the front view
-                            camera = camera?.let { OrbitCamera.front(currentGeometry, it.viewWidth, it.viewHeight) }
+                            change { OrbitCamera.front(currentGeometry, it.viewWidth, it.viewHeight) }
                             lastTap = 0L to Offset.Zero
                         } else {
                             lastTap = now to down.position
@@ -354,19 +360,6 @@ fun InteractiveMap3D(
                     val c = Offset(size.width / 2f, size.height / 2f)
                     if (sphere) drawSphere(c, radiusM * cam.scaleAt(0f)) else drawDisc(c, r, strong = true)
                 }
-            }
-        }
-        val cam = camera
-        if (cam != null) {
-            val front = OrbitCamera.front(geometry, cam.viewWidth, cam.viewHeight)
-            val atFront = abs(MapGeometry3D.wrap(cam.yaw - front.yaw)) < 0.03 && abs(cam.pitch - front.pitch) < 0.03 && cam.zoom == 1f
-            val facingFront = abs(MapGeometry3D.wrap(cam.yaw - geometry.frontYaw)) < Math.toRadians(3.0)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-            ) {
-                if (!atFront) FilterChip(selected = false, onClick = { camera = front }, label = { Text(stringResource(R.string.map3d_front_view)) })
-                if (!facingFront) FilterChip(selected = false, onClick = { onSetFront(cam.yaw) }, label = { Text(stringResource(R.string.map3d_set_front)) })
             }
         }
         if (pathOverlay?.editing == true) Text(

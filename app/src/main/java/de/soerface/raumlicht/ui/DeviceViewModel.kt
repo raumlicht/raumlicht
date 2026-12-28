@@ -44,6 +44,9 @@ import de.soerface.raumlicht.data.SavedPaint
 import de.soerface.raumlicht.effects.EffectKind
 import de.soerface.raumlicht.effects.EffectMigration
 import de.soerface.raumlicht.effects.EffectParams
+import de.soerface.raumlicht.effects.resetTo
+import de.soerface.raumlicht.effects.withMapAngle
+import de.soerface.raumlicht.effects.withRoomDirection
 import de.soerface.raumlicht.effects.EffectPlayer
 import de.soerface.raumlicht.effects.EffectSpace
 import de.soerface.raumlicht.map.MapGeometry
@@ -178,9 +181,28 @@ data class DeviceUiState(
     val blinking: String? = null,
 )
 
-/** Settings and transient state of the map screen. */
-data class PaintUiState(
+/** The paint tools of one area (2D or 3D): each area has its own. */
+data class AreaTools(
     val tool: PaintTool = PaintTool.BRUSH,
+    /** One finger moves the view (2D: pans, 3D: turns it) instead of painting. */
+    val move: Boolean = false,
+    /** Stroke width of Brush and Light, in LED spacings (see [StrokeSize]). */
+    val brushSize: Float = StrokeSize.DEFAULT_BRUSH,
+    val lightSize: Float = StrokeSize.DEFAULT_LIGHT,
+) {
+    /** Stroke size of [tool] (Brush or Light). */
+    fun sizeOf(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) lightSize else brushSize
+
+    /** [size] for the selected tool (Brush or Light). */
+    fun withSize(size: Float): AreaTools = StrokeSize.clamp(size).let { if (tool == PaintTool.LIGHT) copy(lightSize = it) else copy(brushSize = it) }
+}
+
+/** Settings and transient state of the 2D and 3D areas. */
+data class PaintUiState(
+    /** The tools of the 2D area ... */
+    val flat: AreaTools = AreaTools(),
+    /** ... and of the 3D area. */
+    val space: AreaTools = AreaTools(),
     /** Colour to paint with, `0xRRGGBB`; 0 is the eraser. */
     val color: Int = Palette.WARM_WHITE,
     /** True if [color] comes from the hue slider. */
@@ -189,18 +211,28 @@ data class PaintUiState(
     /** Global brightness 0..1, applied when sending. */
     val brightness: Float = 0.7f,
     val showPhoto: Boolean = true,
-    /** Stroke width of Brush and Light, in LED spacings (see [StrokeSize]). */
-    val brushSize: Float = StrokeSize.DEFAULT_BRUSH,
-    val lightSize: Float = StrokeSize.DEFAULT_LIGHT,
-    /** Show the 3D view (if there is a 3D map); null = not chosen yet (3D if there is one). */
+    /** The room is used in the 3D area (true) or the 2D one; null = not chosen yet (3D if there is a 3D map). */
     val view3D: Boolean? = null,
-    /** 3D view: one finger turns the view instead of painting ("View" tool). */
-    val orbit3D: Boolean = false,
     /** What the 3D brush reaches. */
     val brushMode3D: BrushMode3D = BrushMode3D.VISIBLE,
 ) {
-    /** Stroke size of [tool] (Brush or Light). */
-    fun sizeOf(tool: PaintTool): Float = if (tool == PaintTool.LIGHT) lightSize else brushSize
+    fun tools(in3D: Boolean): AreaTools = if (in3D) space else flat
+
+    fun withTools(in3D: Boolean, change: (AreaTools) -> AreaTools): PaintUiState =
+        if (in3D) copy(space = change(space)) else copy(flat = change(flat))
+}
+
+/** The areas' tools as saved: before there were two areas, one set was for both. */
+object SavedTools {
+    fun flat(s: SavedPaint) = AreaTools(
+        tool = PaintTool.fromSaved(s.tool),
+        brushSize = s.brushSize?.let(StrokeSize::clamp) ?: StrokeSize.DEFAULT_BRUSH,
+        lightSize = s.lightSize?.let(StrokeSize::clamp) ?: StrokeSize.DEFAULT_LIGHT,
+    )
+
+    fun space(s: SavedPaint): AreaTools = flat(
+        s.copy(tool = s.tool3D ?: s.tool, brushSize = s.brushSize3D ?: s.brushSize, lightSize = s.lightSize3D ?: s.lightSize),
+    )
 }
 
 /** What the brush reaches in the 3D view. */
@@ -360,6 +392,9 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Painting on the map of the connected device; null without a map. */
     private var paintSession: PaintSession? = null
+    private val _painted = MutableStateFlow(false)
+    /** Something is painted (it can be shown again after a stop). */
+    val painted: StateFlow<Boolean> = _painted.asStateFlow()
     /** Effects on the map of the connected device; null without a map. */
     private var effectPlayer: EffectPlayer? = null
     /** What the map shows: the painted state or the effect (nothing after a hand-back). */
@@ -513,8 +548,15 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Opens [roomId] (all its devices), or only device [soloDeviceId] of it. */
-    fun openRoom(roomId: String, soloDeviceId: String? = null) {
+    fun openRoom(
+        roomId: String,
+        soloDeviceId: String? = null,
+        /** The area it is opened in (3D or 2D); null: where it was used last. */
+        view3D: Boolean? = _paint.value.view3D.takeIf { _state.value.session?.roomId == roomId },
+    ) {
         disconnect()
+        // before the effect player is made, so that not a single frame runs in the other area
+        _paint.update { it.copy(view3D = view3D) }
         de.soerface.raumlicht.diag.AppLog.i("room", "open $roomId" + (soloDeviceId?.let { ", only $it" } ?: ""))
         openJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, openingRoomId = roomId) }
@@ -841,7 +883,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         room = null
         previewSource.value = null
         _state.update { it.copy(session = null, pattern = null, ledMap = null, mapPhoto = null, ledMap3D = null, loading = false, openingRoomId = null, blinking = null) }
-        _paint.update { it.copy(view3D = null, orbit3D = false) }
+        _paint.update { it.copy(view3D = null, flat = it.flat.copy(move = false), space = it.space.copy(move = false)) }
         _effects.value = EffectsUiState()
         flushPathSave()
         pathKey = null
@@ -1217,15 +1259,14 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         }
         _paint.update {
             it.copy(
-                tool = PaintTool.fromSaved(saved.tool),
-                brushSize = saved.brushSize?.let(StrokeSize::clamp) ?: StrokeSize.DEFAULT_BRUSH,
-                lightSize = saved.lightSize?.let(StrokeSize::clamp) ?: StrokeSize.DEFAULT_LIGHT,
+                flat = SavedTools.flat(saved),
+                space = SavedTools.space(saved),
                 color = saved.color ?: it.color,
                 hue = saved.hue ?: it.hue,
                 customSelected = saved.customSelected,
                 brightness = saved.brightness,
                 showPhoto = saved.showPhoto,
-                view3D = saved.view3D,
+                view3D = it.view3D ?: saved.view3D,
                 brushMode3D = BrushMode3D.fromSaved(saved.brushMode3D),
             )
         }
@@ -1248,15 +1289,18 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         scheduleSave()
     }
 
+    /** Paint tool of the current area. */
     fun setTool(tool: PaintTool) {
-        _paint.update { it.copy(tool = tool, orbit3D = false) }
+        _paint.update { st -> st.withTools(runsIn3D) { it.copy(tool = tool, move = false) } }
         scheduleSave()
     }
 
-    /** Stroke width of the selected tool (Brush or Light), in LED spacings. */
+    /** The current area's "Move" (2D) / "Turn" (3D) tool: one finger moves the view. */
+    fun setMoveTool() = _paint.update { st -> st.withTools(runsIn3D) { it.copy(move = true) } }
+
+    /** Stroke width of the current area's selected tool (Brush or Light), in LED spacings. */
     fun setStrokeSize(size: Float) {
-        val s = StrokeSize.clamp(size)
-        _paint.update { if (it.tool == PaintTool.LIGHT) it.copy(lightSize = s) else it.copy(brushSize = s) }
+        _paint.update { st -> st.withTools(runsIn3D) { it.withSize(size) } }
         scheduleSave()
     }
 
@@ -1303,8 +1347,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     // ---- painting on the 3D view ----
 
     /** Brush / Light radius in the 3D view, metres (the size control times twice the LED spacing). */
-    fun radius3D(tool: PaintTool = _paint.value.tool): Float =
-        StrokeSize.radiusM(_paint.value.sizeOf(tool), _geometry3D.value?.spacingM ?: EffectSpace.DEFAULT_SPACING_M)
+    fun radius3D(tool: PaintTool = _paint.value.space.tool): Float =
+        StrokeSize.radiusM(_paint.value.space.sizeOf(tool), _geometry3D.value?.spacingM ?: EffectSpace.DEFAULT_SPACING_M)
 
     /** 3D brush, "Through": paints the spheres around the LEDs [centers] (picked under the finger). */
     fun brush3D(centers: IntArray) {
@@ -1327,22 +1371,22 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         session.lightLeds(indices, intensities, _paint.value.color.takeIf { it != 0 } ?: Palette.WARM_WHITE)
     }
 
+    /** The room is used in the 3D ([on]) or 2D area from now on: what plays goes on there, without a jump. */
     fun setView3D(on: Boolean) {
+        if (_paint.value.view3D == on) return
         _paint.update { it.copy(view3D = on) }
         effectPlayer?.view3D = effects3D()
         scheduleSave()
     }
 
     /**
-     * Effects run in 3D: the room has a 3D map ([g3]) and its view is 3D (the default). The 2D | 3D
-     * switch is the one place that decides, for every effect (see [EffectPlayer.view3D]).
+     * Effects run in 3D: the room has a 3D map ([g3]) and is used in the 3D area (the default). The
+     * area (2D or 3D) is the one place that decides, for every effect (see [EffectPlayer.view3D]).
      */
     private fun effects3D(g3: MapGeometry3D? = _geometry3D.value): Boolean = g3 != null && (_paint.value.view3D ?: true)
 
-    /** "View" tool of the 3D view: one finger turns it. */
-    fun setOrbit3D(on: Boolean) {
-        _paint.update { it.copy(orbit3D = on) }
-    }
+    /** What is on the strips runs in the 3D area (else in the 2D one). */
+    val runsIn3D: Boolean get() = effects3D()
 
     fun setBrushMode3D(mode: BrushMode3D) {
         _paint.update { it.copy(brushMode3D = mode) }
@@ -1408,14 +1452,13 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         scheduleSave()
     }
 
-    /** A tap on LED [i] in the 3D view in effects mode: moves the (2D or 3D) origin there and fires a ripple / shell. */
+    /** A tap on LED [i] in the 3D view in effects mode: moves the 3D origin there and fires a shell. */
     fun effectTapLed(i: Int) {
         val player = effectPlayer ?: return
         val s = player.space
         if (i !in 0 until s.size) return
         val kind = _effects.value.kind
         if (kind.usesOrigin3D) updateEffect { it.copy(origin3X = s.x[i], origin3Y = s.y[i], origin3Z = s.z[i]) }
-        if (kind.usesOrigin) updateEffect { it.copy(originX = s.u[i], originY = s.v[i]) }
         if (!player.playing) startEffects()
         player.tapLed(i)
     }
@@ -1426,15 +1469,17 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun effectDirection3D(x: Float, y: Float, z: Float) {
         if (!_effects.value.kind.usesDirection) return
-        updateEffect { it.copy(inSpace = true, dir3X = x, dir3Y = y, dir3Z = z) }
+        updateEffect { it.withRoomDirection(x, y, z) }
         if (effectPlayer?.playing != true) startEffects()
     }
 
-    /** The 3D origin back to the room's centre. */
-    fun centreOrigin3D() = updateEffect { it.copy(origin3X = 0.5f, origin3Y = 0.5f, origin3Z = 0.5f) }
+    /** The current area's origin back to the middle (of the room, or of the map). */
+    fun centreOrigin() = updateEffect {
+        if (runsIn3D) it.copy(origin3X = 0.5f, origin3Y = 0.5f, origin3Z = 0.5f) else it.copy(originX = 0.5f, originY = 0.5f)
+    }
 
-    /** Resets the selected effect's parameters to its defaults. */
-    fun resetEffect() = updateEffect { _effects.value.kind.defaults }
+    /** Resets the selected effect's parameters to its defaults (the other area keeps its direction and centre). */
+    fun resetEffect() = updateEffect { it.resetTo(_effects.value.kind.defaults, runsIn3D) }
 
     /** A tap on the map (map coordinates) in effects mode: moves the origin and fires a ripple there. */
     fun effectTap(x: Float, y: Float) {
@@ -1442,8 +1487,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val kind = _effects.value.kind
         val u = player.space.toEffectX(x)
         val v = player.space.toEffectY(y)
-        // on the 2D view the effects run on the map: the 2D origin goes where the finger is, the 3D one (for the 3D view) to the LED there
-        moveOrigin3DToLedAt(x, y)
         if (kind.usesOrigin) updateEffect { it.copy(originX = u, originY = v) }
         if (!player.playing) startEffects()
         player.tap(u, v)
@@ -1461,19 +1504,10 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             val dy = y1 - y0
             if (dx * dx + dy * dy < minLength * minLength) return
             val deg = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
-            updateEffect { it.copy(angle = (deg + 360f) % 360f, inSpace = false) }
+            updateEffect { it.withMapAngle(deg) }
         } else if (kind.usesOrigin) {
-            moveOrigin3DToLedAt(x1, y1)
             updateEffect { it.copy(originX = player.space.toEffectX(x1), originY = player.space.toEffectY(y1)) }
         }
-    }
-
-    /** With a 3D map, an effect with a 3D origin: it moves to the LED nearest to (x, y) on the 2D map. */
-    private fun moveOrigin3DToLedAt(x: Float, y: Float) {
-        val s = effectPlayer?.space ?: return
-        if (!_effects.value.kind.usesOrigin3D || !s.is3D) return
-        val i = _geometry.value?.nearest(x, y) ?: return
-        if (i in 0 until s.size) updateEffect { it.copy(origin3X = s.x[i], origin3Y = s.y[i], origin3Z = s.z[i]) }
     }
 
     // ---- light paths (Path effect) ----
@@ -2058,6 +2092,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
      * Starts the service when something starts streaming (the app is in the foreground then).
      */
     private fun syncPlayback() {
+        _painted.value = paintSession?.painter?.painted()?.any { it != 0 } == true
         val room = _state.value.session?.label ?: ""
         val st = _presets.value
         val entry = st.saved.playlist.entries.getOrNull(st.playingEntry)
@@ -2206,13 +2241,16 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         val saved = SavedPaint(
             colors = painter.painted().toList(),
             brightness = p.brightness,
-            tool = p.tool.name,
+            tool = p.flat.tool.name,
             color = p.color,
             hue = p.hue,
             customSelected = p.customSelected,
             showPhoto = p.showPhoto,
-            brushSize = p.brushSize,
-            lightSize = p.lightSize,
+            brushSize = p.flat.brushSize,
+            lightSize = p.flat.lightSize,
+            tool3D = p.space.tool.name,
+            brushSize3D = p.space.brushSize,
+            lightSize3D = p.space.lightSize,
             view3D = p.view3D,
             brushMode3D = p.brushMode3D.name,
             mode = e.mode.name,

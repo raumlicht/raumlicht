@@ -57,6 +57,10 @@ import de.soerface.raumlicht.ui.theme.RlIcons
 import de.soerface.raumlicht.effects.EffectKind
 import de.soerface.raumlicht.effects.EffectPalette
 import de.soerface.raumlicht.effects.EffectParams
+import de.soerface.raumlicht.effects.mapDegrees
+import de.soerface.raumlicht.effects.roomDirection
+import de.soerface.raumlicht.effects.withMapAngle
+import de.soerface.raumlicht.effects.withRoomDirection
 import de.soerface.raumlicht.effects.paletteAt
 import de.soerface.raumlicht.effects.mapDirX
 import de.soerface.raumlicht.effects.mapDirY
@@ -211,8 +215,7 @@ private fun EffectHeader(kind: EffectKind, p: EffectParams, has3D: Boolean, room
 private fun tipText(t: EffectTip, p: EffectParams): String = when (t) {
     EffectTip.MORE_WITH_3D -> stringResource(R.string.fx_more_with_3d)
     EffectTip.DIRECTION_FLAT -> stringResource(R.string.fx_direction_flat_help)
-    EffectTip.DIRECTION_FLAT_3D -> stringResource(R.string.fx_direction_flat_help_3d)
-    EffectTip.DIRECTION_IN_SPACE -> stringResource(R.string.fx_direction_in_space, describeDirection(p.dir3X, p.dir3Y, p.dir3Z))
+    EffectTip.DIRECTION_IN_SPACE -> stringResource(R.string.fx_direction_in_space, p.roomDirection().let { (x, y, z) -> describeDirection(x, y, z) })
     EffectTip.CENTRE -> stringResource(R.string.fx_centre_help)
     EffectTip.AXIS -> stringResource(R.string.fx_axis_help)
     EffectTip.SPECTRUM_BARS -> stringResource(R.string.fx_spectrum_bars_help)
@@ -296,6 +299,17 @@ fun EffectSettings(
                 FilterChip(selected = p.alongStrip, onClick = { onParams { it.copy(alongStrip = true) } }, label = { Text(stringResource(R.string.fx_along_strip)) })
             }
         }
+        if (c.directionsOnMap) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                MAP_DIRECTIONS.forEach { (d, deg) ->
+                    FilterChip(selected = isMapDirection(p, deg), onClick = { onParams { it.withMapAngle(deg) } }, label = { Text(stringResource(d.labelRes())) })
+                }
+            }
+        }
         if (c.directionsInRoom) {
             // directions in the room: the presets (Up = the old Rise) or a swipe on the 3D view
             Row(
@@ -303,12 +317,11 @@ fun EffectSettings(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             ) {
-                FilterChip(selected = !p.inSpace, onClick = { onParams { it.copy(inSpace = false) } }, label = { Text(stringResource(R.string.fx_flat)) })
                 Direction3D.entries.forEach { d ->
-                    val on = p.inSpace && p.dir3X == d.dx && p.dir3Y == d.dy && p.dir3Z == d.dz
+                    val on = d.isRoomDirectionOf(p)
                     FilterChip(
                         selected = on,
-                        onClick = { onParams { it.copy(inSpace = true, dir3X = d.dx, dir3Y = d.dy, dir3Z = d.dz) } },
+                        onClick = { onParams { it.withRoomDirection(d.dx, d.dy, d.dz) } },
                         label = { Text(stringResource(d.labelRes())) },
                     )
                 }
@@ -317,13 +330,14 @@ fun EffectSettings(
         if (c.directionInSpace) {
             // swiped on the 3D view: none of the chips, so say which way
             Text(
-                stringResource(R.string.fx_direction_value, describeDirection(p.dir3X, p.dir3Y, p.dir3Z)),
+                stringResource(R.string.fx_direction_value, p.roomDirection().let { (x, y, z) -> describeDirection(x, y, z) }),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (c.directionSlider) {
-            LabeledSlider(stringResource(R.string.fx_direction), p.angle, { a -> onParams { it.copy(angle = a, inSpace = false) } }, 0f..360f, "${p.angle.roundToInt()}°")
+            val deg = p.mapDegrees()
+            LabeledSlider(stringResource(R.string.fx_direction), deg, { a -> onParams { it.withMapAngle(a) } }, 0f..359f, "${deg.roundToInt()}°")
         }
         if (c.kindDirections) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
@@ -339,7 +353,7 @@ fun EffectSettings(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onCentre) { Text(stringResource(R.string.fx_room_centre)) }
+                TextButton(onClick = onCentre) { Text(stringResource(if (has3D) R.string.fx_room_centre else R.string.fx_map_centre)) }
             }
         }
 

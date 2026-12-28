@@ -60,17 +60,49 @@ internal fun frac(x: Double): Double = x - floor(x)
  * A direction set in space, on the 2D map: as seen from the front (up stays up, right right),
  * if it is not (almost) straight to the front or back; else the map's own angle.
  */
-internal fun EffectParams.spaceOnMap(): Boolean = inSpace && kotlin.math.hypot(dir3X, dir3Y) >= MIN_FRONT_SHARE
+internal fun EffectParams.spaceOnMap(): Boolean = mapAngle == null && inSpace && kotlin.math.hypot(dir3X, dir3Y) >= MIN_FRONT_SHARE
 
 /** Below this share of a direction in space across the front view, the 2D map uses [EffectParams.angle]. */
 const val MIN_FRONT_SHARE = 0.2f
 
-/** The effect's direction on the 2D map (y down): the direction in space seen from the front ([spaceOnMap]), else the angle. */
-fun EffectParams.mapDirX(): Float = if (spaceOnMap()) dir3X / kotlin.math.hypot(dir3X, dir3Y) else dirX(angle)
-fun EffectParams.mapDirY(): Float = if (spaceOnMap()) -dir3Y / kotlin.math.hypot(dir3X, dir3Y) else dirY(angle)
+/**
+ * The effect's direction on the 2D map (y down): the map's own one ([EffectParams.mapAngle]), else
+ * the direction in space seen from the front ([spaceOnMap]), else the angle.
+ */
+fun EffectParams.mapDirX(): Float = if (spaceOnMap()) dir3X / kotlin.math.hypot(dir3X, dir3Y) else dirX(mapAngle ?: angle)
+fun EffectParams.mapDirY(): Float = if (spaceOnMap()) -dir3Y / kotlin.math.hypot(dir3X, dir3Y) else dirY(mapAngle ?: angle)
+
+private fun wrapDegrees(deg: Float): Float = ((deg % 360f) + 360f) % 360f
+
+/** [mapDirX], [mapDirY] as an angle in degrees (0 = right, 90 = up). */
+fun EffectParams.mapDegrees(): Float =
+    if (spaceOnMap()) wrapDegrees(Math.toDegrees(kotlin.math.atan2(dir3Y.toDouble(), dir3X.toDouble())).toFloat()) else mapAngle ?: angle
+
+/** The direction in the 3D view (room frame: right, up, front): the one set in space, else the angle on the front view. */
+fun EffectParams.roomDirection(): FloatArray =
+    if (inSpace) floatArrayOf(dir3X, dir3Y, dir3Z) else floatArrayOf(dirX(angle), -dirY(angle), 0f)
+
+/** The 2D map's direction set to [deg]; the 3D view's stays. */
+fun EffectParams.withMapAngle(deg: Float): EffectParams = copy(mapAngle = wrapDegrees(deg))
+
+/** The 3D view's direction set to ([x], [y], [z]) (a unit vector, room frame); the 2D map's stays what it was. */
+fun EffectParams.withRoomDirection(x: Float, y: Float, z: Float): EffectParams =
+    copy(mapAngle = mapDegrees(), inSpace = true, dir3X = x, dir3Y = y, dir3Z = z)
+
+/** Reset to [defaults] in one view ([in3D] or the 2D map): the other view's direction and centre stay. */
+fun EffectParams.resetTo(defaults: EffectParams, in3D: Boolean): EffectParams =
+    if (in3D) defaults.copy(mapAngle = mapDegrees(), originX = originX, originY = originY)
+    else defaults.copy(
+        mapAngle = defaults.mapDegrees(), angle = angle, inSpace = inSpace, dir3X = dir3X, dir3Y = dir3Y, dir3Z = dir3Z,
+        origin3X = origin3X, origin3Y = origin3Y, origin3Z = origin3Z,
+    )
+
+/** The direction [along] uses besides one set in space: the 2D map's, or in 3D the angle on the front view. */
+internal fun EffectSpace.flowX(params: EffectParams): Float = if (is3D) dirX(params.angle) else params.mapDirX()
+internal fun EffectSpace.flowY(params: EffectParams): Float = if (is3D) dirY(params.angle) else params.mapDirY()
 
 /**
- * Position of LED [i] along the effect's direction ([dx], [dy]: [mapDirX], [mapDirY], y down).
+ * Position of LED [i] along the effect's direction ([dx], [dy]: [flowX], [flowY], y down).
  * On the 2D map along it. In 3D ([EffectSpace.is3D]: the room's view is 3D) always
  * at the LEDs' 3D positions: along the direction set in space, or else along the angle on the
  * front view (x right, y up), so the plane perpendicular to it sweeps through the room.
@@ -124,8 +156,8 @@ class SweepEffect : Effect {
         if (params.waves > 1f + 1e-4f) wavelength(params.waves) / TRAIN_SPEED else PERIOD
 
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
-        val dx = params.mapDirX()
-        val dy = params.mapDirY()
+        val dx = space.flowX(params)
+        val dy = space.flowY(params)
         when {
             params.waves > 1f + 1e-4f -> train(t, space, params, dx, dy, out)
             beatDriven -> beats(t, space, params, dx, dy, out)
@@ -392,8 +424,8 @@ class RainbowEffect : Effect {
     override fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = 1.0 / SCROLL
 
     override fun render(t: Double, space: EffectSpace, params: EffectParams, out: IntArray) {
-        val dx = params.mapDirX()
-        val dy = params.mapDirY()
+        val dx = space.flowX(params)
+        val dy = space.flowY(params)
         var lo = Float.MAX_VALUE
         var hi = -Float.MAX_VALUE
         for (i in 0 until space.size) {

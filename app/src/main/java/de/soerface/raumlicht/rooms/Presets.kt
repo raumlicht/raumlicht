@@ -146,8 +146,9 @@ object Presets {
             preset.origin2D?.let { Anchors.resolve(it, f2) }?.let { fit -> p = p.copy(originX = fit.point[0], originY = fit.point[1]) }
             preset.frame2D?.let { Anchors.resolve(it, f2) }?.let { fit ->
                 // (u, v) has y down: a turn by +a there turns the screen angle by -a
-                val deg = p.angle - Math.toDegrees(fit.angle.toDouble()).toFloat()
-                p = p.copy(angle = ((deg % 360f) + 360f) % 360f)
+                val turn = Math.toDegrees(fit.angle.toDouble()).toFloat()
+                fun turned(deg: Float) = (((deg - turn) % 360f) + 360f) % 360f
+                p = p.copy(angle = turned(p.angle), mapAngle = p.mapAngle?.let(::turned))
             }
         }
         if (f3 != null) {

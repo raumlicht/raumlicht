@@ -22,7 +22,11 @@ data class SavedPaint(
     /** Stroke width of Brush and Light, in LED spacings; null = default. */
     val brushSize: Float? = null,
     val lightSize: Float? = null,
-    /** Map screen shows the 3D view; null = not chosen. */
+    /** The 3D area's own tool and stroke widths; null (older versions: one for both) = those above. */
+    val tool3D: String? = null,
+    val brushSize3D: Float? = null,
+    val lightSize3D: Float? = null,
+    /** The room was last used in the 3D area; null = not chosen. */
     val view3D: Boolean? = null,
     /** 3D brush reach (BrushMode3D name). */
     val brushMode3D: String? = null,

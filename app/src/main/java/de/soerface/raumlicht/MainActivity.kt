@@ -1,5 +1,6 @@
 package de.soerface.raumlicht
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,6 +11,7 @@ import androidx.lifecycle.lifecycleScope
 import de.soerface.raumlicht.data.Backup
 import de.soerface.raumlicht.playlist.PlaybackBridge
 import de.soerface.raumlicht.playlist.PlaybackService
+import de.soerface.raumlicht.ui.AppRequests
 import de.soerface.raumlicht.ui.RaumlichtNavHost
 import de.soerface.raumlicht.ui.theme.RaumlichtTheme
 import kotlinx.coroutines.Dispatchers
@@ -34,11 +36,22 @@ class MainActivity : ComponentActivity() {
         de.soerface.raumlicht.usb.UsbWled.get(this)
         // calibration photos of older versions out of ledmaps/, so Android's backup leaves them out
         lifecycleScope.launch(Dispatchers.IO) { Backup.migratePhotos(filesDir) }
+        if (savedInstanceState == null) takeRequest(intent)
         setContent {
             RaumlichtTheme {
                 RaumlichtNavHost()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeRequest(intent)
+    }
+
+    /** The notification was tapped: to what plays. */
+    private fun takeRequest(intent: Intent?) {
+        if (intent?.getBooleanExtra(AppRequests.EXTRA_PLAYING, false) == true) AppRequests.target.value = AppRequests.Target.PLAYING
     }
 
     override fun onStart() {

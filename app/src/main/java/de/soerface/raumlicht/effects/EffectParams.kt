@@ -64,6 +64,12 @@ data class EffectParams(
     val alongStrip: Boolean = false,
     /** Spectrum: bars (each band's level is a height, measured up) instead of brightness. */
     val bars: Boolean = false,
+    /**
+     * The 2D map's own direction, degrees like [angle]; null (never set there): the direction in
+     * space as seen from the front ([spaceOnMap]), else [angle]. Setting the direction in one
+     * view leaves the other's alone, see [withMapAngle] and [withRoomDirection].
+     */
+    val mapAngle: Float? = null,
 ) {
     /** Effect time runs this much faster than real time: 0.25x .. 4x, 1x in the middle. */
     val speedFactor: Double get() = 4.0.pow(2.0 * speed.coerceIn(0f, 1f) - 1.0)

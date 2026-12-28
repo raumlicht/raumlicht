@@ -120,171 +120,6 @@ interface MapInput {
     fun pathDelete(index: Int) {}
 }
 
-@Composable
-fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () -> Unit = onDisconnect, onCalibrate: () -> Unit, onTests: () -> Unit, onMap3D: () -> Unit = {}, onRoom: () -> Unit = {}, onCalibrate3D: () -> Unit = onMap3D) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val paint by viewModel.paint.collectAsStateWithLifecycle()
-    val geometry by viewModel.geometry.collectAsStateWithLifecycle()
-    val colors by viewModel.mapColors.collectAsStateWithLifecycle()
-    val preview by viewModel.preview.collectAsStateWithLifecycle()
-    val effects by viewModel.effects.collectAsStateWithLifecycle()
-    val geometry3D by viewModel.geometry3D.collectAsStateWithLifecycle()
-    val space by viewModel.effectSpace.collectAsStateWithLifecycle()
-    val paths by viewModel.paths.collectAsStateWithLifecycle()
-    val presets by viewModel.presets.collectAsStateWithLifecycle()
-    val music by viewModel.music.collectAsStateWithLifecycle()
-    val savedColors by viewModel.colors.collectAsStateWithLifecycle()
-    val correction by viewModel.colorCorrection.collectAsStateWithLifecycle()
-    val linkLost by viewModel.linkLost.collectAsStateWithLifecycle()
-    val colorActions = remember(viewModel) {
-        object : ColorActions {
-            override fun picked(rgb: Int) = viewModel.colorPicked(rgb)
-            override fun savePalette(p: de.soerface.raumlicht.effects.CustomPalette) = viewModel.savePalette(p)
-            override fun deletePalette(id: String) = viewModel.deletePalette(id)
-            override fun replaceRecent(old: Int, new: Int) = viewModel.replaceRecentColor(old, new)
-            override fun deleteRecent(rgb: Int) = viewModel.deleteRecentColor(rgb)
-        }
-    }
-    val musicActions = remember(viewModel) {
-        object : MusicActions {
-            override fun setOn(on: Boolean) = viewModel.setMusic(on)
-            override fun demoBeat(on: Boolean) = viewModel.setDemoBeat(on)
-            override fun latency(ms: Int) = viewModel.setMusicLatency(ms)
-            override fun flashTest(on: Boolean) = viewModel.setFlashTest(on)
-        }
-    }
-    val presetActions = remember(viewModel) {
-        object : PresetActions {
-            override fun save(name: String?) = viewModel.savePreset(name)
-            override fun apply(id: String) = viewModel.applyPreset(id)
-            override fun update(id: String) = viewModel.updatePreset(id)
-            override fun rename(id: String, name: String) = viewModel.renamePreset(id, name)
-            override fun delete(id: String) = viewModel.deletePreset(id)
-            override fun addToPlaylist(id: String) = viewModel.addToPlaylist(id)
-            override fun removeFromPlaylist(index: Int) = viewModel.removeFromPlaylist(index)
-            override fun move(index: Int, delta: Int) = viewModel.moveInPlaylist(index, delta)
-            override fun seconds(index: Int, seconds: Float) = viewModel.setEntrySeconds(index, seconds)
-            override fun shuffle(on: Boolean) = viewModel.setShuffle(on)
-            override fun crossfade(seconds: Float) = viewModel.setCrossfade(seconds)
-            override fun hold() = viewModel.toggleHold()
-            override fun bars(bars: Int) = viewModel.setPlaylistBars(bars)
-            override fun play(from: Int) = viewModel.playPlaylist(from)
-            override fun next() = viewModel.nextInPlaylist()
-            override fun stop() = viewModel.stopPlaylist()
-        }
-    }
-    BackHandler(onBack = onBack)
-    val pathActions = remember(viewModel) {
-        object : PathActions {
-            override fun select(id: String) = viewModel.selectPath(id)
-            override fun create() = viewModel.newPath()
-            override fun rename(name: String) = viewModel.renamePath(name)
-            override fun delete() = viewModel.deletePath()
-            override fun setEditing(on: Boolean) = viewModel.setPathEditing(on)
-            override fun setClosed(closed: Boolean) = viewModel.setPathClosed(closed)
-            override fun selectPoint(index: Int) = viewModel.pathSelectPoint(index)
-            override fun deletePoint(index: Int) = viewModel.pathDeletePoint(index)
-            override fun pointColor(color: Int) = viewModel.pathPointColor(color)
-            override fun pointSpeed(speed: Float) = viewModel.pathPointSpeed(speed)
-            override fun pointWidth(width: Float) = viewModel.pathPointWidth(width)
-            override fun nudgeDepth(deltaM: Float) = viewModel.pathNudgeDepth(deltaM)
-        }
-    }
-    val input = remember(viewModel) {
-        object : MapInput {
-            override fun brush(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) = viewModel.brush(x0, y0, x1, y1, radius)
-            override fun tap(x: Float, y: Float, hitRadius: Float) = viewModel.tap(x, y, hitRadius)
-            override fun light(x0: Float, y0: Float, x1: Float, y1: Float, radius: Float) = viewModel.light(x0, y0, x1, y1, radius)
-            override fun lightEnd() = viewModel.lightEnd()
-            override fun effectTap(x: Float, y: Float) = viewModel.effectTap(x, y)
-            override fun effectDrag(x0: Float, y0: Float, x1: Float, y1: Float, minLength: Float) =
-                viewModel.effectDrag(x0, y0, x1, y1, minLength)
-            override fun pathTap(x: Float, y: Float, hitRadius: Float) = viewModel.pathTapMap(x, y, hitRadius)
-            override fun pathMove(index: Int, x: Float, y: Float, hitRadius: Float) = viewModel.pathMoveOnMap(index, x, y, hitRadius)
-            override fun pathSelect(index: Int) = viewModel.pathSelectPoint(index)
-            override fun pathDelete(index: Int) = viewModel.pathDeletePoint(index)
-        }
-    }
-    val input3D = remember(viewModel) {
-        object : Map3DInput {
-            override fun brush(centers: IntArray) = viewModel.brush3D(centers)
-            override fun paintLeds(indices: IntArray) = viewModel.paintLeds(indices)
-            override fun tapLed(i: Int) = viewModel.tapLed(i)
-            override fun light(indices: IntArray, intensities: FloatArray) = viewModel.light3D(indices, intensities)
-            override fun lightEnd() = viewModel.lightEnd()
-            override fun effectTapLed(i: Int) = viewModel.effectTapLed(i)
-            override fun effectDirection(x: Float, y: Float, z: Float) = viewModel.effectDirection3D(x, y, z)
-            override fun pathAddLed(led: Int) = viewModel.pathAddLed(led)
-            override fun pathMoveToLed(index: Int, led: Int) = viewModel.pathMoveToLed(index, led)
-            override fun pathAddFree(x: Float, y: Float, z: Float) = viewModel.pathAddFree3D(x, y, z)
-            override fun pathMoveFree(index: Int, x: Float, y: Float, z: Float) = viewModel.pathMoveFree3D(index, x, y, z)
-            override fun viewCamera(cam: de.soerface.raumlicht.map.OrbitCamera?) = viewModel.setViewCamera(cam)
-            override fun pathSelect(index: Int) = viewModel.pathSelectPoint(index)
-            override fun pathDelete(index: Int) = viewModel.pathDeletePoint(index)
-        }
-    }
-    val map = state.ledMap
-    val g = geometry ?: return
-    // while a test pattern runs the map shows its live colours, otherwise the painted state
-    val shown: IntArray? = if (state.pattern != null) preview?.toIntArray() else colors
-    MapScreen(
-        state = state,
-        map = map,
-        geometry = g,
-        paint = paint,
-        effects = effects,
-        colors = shown,
-        input = input,
-        onMode = viewModel::setMode,
-        onEffect = viewModel::setEffect,
-        onEffectParams = viewModel::updateEffect,
-        onResetEffect = viewModel::resetEffect,
-        onTool = viewModel::setTool,
-        onStrokeSize = viewModel::setStrokeSize,
-        onColor = viewModel::setColor,
-        onHue = viewModel::setHue,
-        onBrightness = viewModel::setBrightness,
-        onShowPhoto = viewModel::setShowPhoto,
-        onFill = viewModel::fillAll,
-        onClear = viewModel::clearAll,
-        onPattern = viewModel::setPattern,
-        onResume = viewModel::resumeMap,
-        onPower = viewModel::setOn,
-        onCalibrate = onCalibrate,
-        onTests = onTests,
-        onDisconnect = onDisconnect,
-        diagnostics = viewModel::streamDiagnostics,
-        onMap3D = onMap3D,
-        onCalibrate3D = onCalibrate3D,
-        onRoom = onRoom,
-        onBack = onBack,
-        onBlink = viewModel::blink,
-        onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
-        onRetryAp = viewModel::retryAp,
-        linkLost = linkLost,
-        canCalibrate = viewModel.canCalibrate,
-        geometry3D = geometry3D,
-        space = space,
-        input3D = input3D,
-        radius3D = viewModel.radius3D(paint.tool),
-        onView3D = viewModel::setView3D,
-        onOrbit3D = viewModel::setOrbit3D,
-        onBrushMode3D = viewModel::setBrushMode3D,
-        onSetFront = viewModel::setFront,
-        onCentre3D = viewModel::centreOrigin3D,
-        paths = paths,
-        pathActions = pathActions,
-        presets = presets,
-        presetActions = presetActions,
-        music = music,
-        musicActions = musicActions,
-        savedColors = savedColors,
-        colorActions = colorActions,
-        colorCorrection = correction,
-        onColorCorrection = viewModel::setColorCorrection,
-    )
-}
-
 /**
  * A slider with its label in front and its value behind. Small type, and both may wrap to two
  * lines, so long labels ("Volume → light") and values ("every 2 beats") fit narrow screens.
@@ -381,6 +216,9 @@ fun InteractiveMap(
     effects: EffectsUiState? = null,
     /** The Path effect's path, drawn (and edited) on the map. */
     pathOverlay: PathOverlay? = null,
+    /** One finger moves the map instead of painting (without [effects]). */
+    move: Boolean = false,
+    views: MapViews = remember { MapViews() },
     modifier: Modifier = Modifier,
 ) {
     val space = remember(geometry) { EffectSpace.of(geometry) }
@@ -390,10 +228,13 @@ fun InteractiveMap(
     var drag by remember { mutableStateOf<Pair<Int, Offset>?>(null) }
     val currentEffects by rememberUpdatedState(effects)
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    // one state object for the whole lifetime: the gesture handler below keeps a reference to it
-    var viewport by remember { mutableStateOf<Viewport?>(null) }
-    LaunchedEffect(geometry, viewSize) {
-        viewport = viewSize.takeIf { it != IntSize.Zero }?.let { Viewport(geometry.bounds, it.width.toFloat(), it.height.toFloat()) }
+    val currentViews by rememberUpdatedState(views)
+    val viewport = views.viewport
+    LaunchedEffect(geometry, viewSize, views) {
+        if (viewSize == IntSize.Zero) return@LaunchedEffect
+        // the same map in the same place (back from the 3D area) keeps its zoom
+        val fitted = Viewport(geometry.bounds, viewSize.width.toFloat(), viewSize.height.toFloat())
+        views.viewport = views.viewport?.takeIf { it.content == fitted.content }?.withView(fitted.viewWidth, fitted.viewHeight) ?: fitted
     }
     var finger by remember { mutableStateOf<Offset?>(null) }
     val image: ImageBitmap? = remember(photo) { photo?.asImageBitmap() }
@@ -401,6 +242,7 @@ fun InteractiveMap(
     val currentSize by rememberUpdatedState(strokeSize)
     val currentInput by rememberUpdatedState(input)
     val currentGeometry by rememberUpdatedState(geometry)
+    val currentMove by rememberUpdatedState(move)
 
     Box(
         modifier
@@ -408,7 +250,10 @@ fun InteractiveMap(
             .background(Color(0xFF0A0A0C))
             .onSizeChanged { viewSize = it }
             .pointerInput(Unit) {
-                fun vp() = viewport
+                fun vp() = currentViews.viewport
+                fun change(f: (Viewport) -> Viewport) {
+                    currentViews.viewport = currentViews.viewport?.let(f)
+                }
                 fun strokeRadius(v: Viewport): Float =
                     v.toMapDistance(strokeRadiusPx(currentTool, currentSize, currentGeometry.spacing * v.scale, density))
                 fun hitRadius(v: Viewport): Float =
@@ -417,6 +262,7 @@ fun InteractiveMap(
                     val down = awaitFirstDown()
                     val t = currentTool
                     val fx = currentEffects
+                    val moving = currentMove && fx == null
                     val pe = currentPath?.takeIf { it.editing && fx != null }
                     if (pe != null) {
                         // edit path: tap adds a point, drag moves one, long press deletes it, two fingers zoom
@@ -438,7 +284,7 @@ fun InteractiveMap(
                                 drag = null
                                 if (pressed >= 2) {
                                     val c = event.calculateCentroid()
-                                    viewport = viewport?.zoomedBy(event.calculateZoom(), c.x, c.y)?.pannedBy(event.calculatePan().x, event.calculatePan().y)
+                                    change { it.zoomedBy(event.calculateZoom(), c.x, c.y).pannedBy(event.calculatePan().x, event.calculatePan().y) }
                                 }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 continue
@@ -469,6 +315,10 @@ fun InteractiveMap(
                     var moved = false
                     var last = down.position
                     fun stroke(a: Offset, b: Offset) {
+                        if (moving) {
+                            if (moved) change { it.pannedBy(b.x - a.x, b.y - a.y) }
+                            return
+                        }
                         val v = vp() ?: return
                         if (fx != null) {
                             if (moved) {
@@ -494,7 +344,7 @@ fun InteractiveMap(
                     val (start, decided) = awaitStrokeStart(down, viewConfiguration.touchSlop)
                     var pending = decided
                     if (start != StrokeStart.Decision.PINCH) {
-                        finger = down.position.takeIf { fx == null }
+                        finger = down.position.takeIf { fx == null && !moving }
                         stroke(last, last)
                     }
                     while (true) {
@@ -512,7 +362,7 @@ fun InteractiveMap(
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
                                 val c = event.calculateCentroid()
-                                viewport = viewport?.zoomedBy(zoom, c.x, c.y)?.pannedBy(pan.x, pan.y)
+                                change { it.zoomedBy(zoom, c.x, c.y).pannedBy(pan.x, pan.y) }
                             }
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                             continue
@@ -522,12 +372,12 @@ fun InteractiveMap(
                         if ((pos - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                         if (pos != last) stroke(last, pos)
                         last = pos
-                        if (fx == null) finger = pos
+                        if (fx == null && !moving) finger = pos
                         change.consume()
                     }
                     finger = null
                     if (t == PaintTool.LIGHT) currentInput.lightEnd()
-                    if (!transform && !moved) {
+                    if (!transform && !moved && !moving) {
                         val v = vp()
                         if (v != null && fx != null) {
                             currentInput.effectTap(v.toMapX(down.position.x), v.toMapY(down.position.y))
@@ -569,7 +419,7 @@ fun InteractiveMap(
                 }
                 drawPathPoints(pathOverlay, pts, drag)
             }
-            if (effects == null && (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT)) {
+            if (effects == null && !move && (tool == PaintTool.BRUSH || tool == PaintTool.LIGHT)) {
                 val r = strokeRadiusPx(tool, strokeSize, geometry.spacing * v.scale, density)
                 finger?.let { f -> drawCircle(Color.White.copy(alpha = 0.25f), radius = r, center = f, style = Stroke(1.dp.toPx())) }
                 if (sizePreview && finger == null) {
@@ -578,14 +428,6 @@ fun InteractiveMap(
                     drawCircle(Amber.copy(alpha = 0.8f), radius = r, center = c, style = Stroke(1.5.dp.toPx()))
                 }
             }
-        }
-        if (viewport?.isFitted == false) {
-            FilterChip(
-                selected = false,
-                onClick = { viewport = viewport?.let { Viewport(geometry.bounds, it.viewWidth, it.viewHeight) } },
-                label = { Text(stringResource(R.string.map_fit)) },
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-            )
         }
     }
 }
