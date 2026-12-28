@@ -44,6 +44,9 @@ private class FakeWled(
     /** The answer to a delete: 403 as WLED 16.1 gives it to an origin it does not know. */
     var refusesDelete = false
 
+    /** Deletes arrive, their answers do not. */
+    var losesDeleteAnswer = false
+
     /** What the upload reports to, for calling it late. */
     var report: (Float) -> Unit = {}
 
@@ -94,6 +97,7 @@ private class FakeWled(
         log.add("delete $name")
         assertFalse("$name is playing", segments.any { it["n"]?.jsonPrimitive?.content == name })
         checkNotNull(stored.remove(name))
+        if (losesDeleteAnswer) throw WledException("timeout")
     }
 
     fun presets() = WledPresets.parse(stored.getValue("presets.json").decodeToString())
@@ -291,6 +295,51 @@ class WledGifInstallerTest {
             assertEquals(gone, i.oldRemoved)
             assertEquals(!gone, WledGif.fileName(1000) in w.stored)
         }
+    }
+
+    @Test
+    fun saysThatTheOldAnimationIsGoneIfOnlyTheAnswerToDeletingIsLost() = runTest {
+        val w = FakeWled()
+        val first = WledGifInstaller(w) {}
+        first.install(first.inspect(100), ByteArray(600_000), "Sea", null, 1000)
+        w.info = w.info.copy(fs = WledInfo.Fs(669, 983))
+        w.losesDeleteAnswer = true
+        val i = WledGifInstaller(w) {}
+        val e = runCatching { i.install(i.inspect(100), ByteArray(700_000), "Fire", 2, 2000) }.exceptionOrNull()
+        assertTrue("$e", e is WledException)
+        assertTrue(i.oldRemoved)
+    }
+
+    @Test
+    fun withEveryNumberTakenOnlyReplacingIsOffered() = runTest {
+        val others = (2..250).joinToString(",") { "\"$it\":{\"n\":\"p\"}" }
+        for (own in listOf(true, false)) {
+            val first = if (own) """{"n":"Sea","seg":[{"id":0,"n":"raumlicht-a.gif"}]}""" else """{"n":"p"}"""
+            val w = FakeWled(presets = """{"1":$first,$others}""")
+            if (own) w.stored["raumlicht-a.gif"] = ByteArray(1000)
+            val job = GifExportJob(this, StandardTestDispatcher(testScheduler))
+            job.open(GifExportJob.Request(w, short, true, 1f) {})
+            advanceUntilIdle()
+            if (own) {
+                assertFalse((job.state.value as GifExportState.Ready).canAdd)
+            } else {
+                assertEquals(GifProblem.NO_FREE_PRESET, (job.state.value as GifExportState.Failed).problem)
+            }
+        }
+    }
+
+    @Test
+    fun theJobSaysWhenThereIsNoWayBack() = runTest {
+        val w = FakeWled()
+        val job = GifExportJob(this, StandardTestDispatcher(testScheduler))
+        var during: GifExportState? = null
+        w.onSave = { during = job.state.value }
+        job.open(GifExportJob.Request(w, short, true, 1f) {})
+        advanceUntilIdle()
+        job.start("Sea", null)
+        advanceUntilIdle()
+        assertEquals(GifExportState.Saving, during)
+        assertTrue(job.state.value is GifExportState.Done)
     }
 
     @Test

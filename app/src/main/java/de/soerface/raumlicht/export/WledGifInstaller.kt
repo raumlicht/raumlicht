@@ -27,7 +27,7 @@ import kotlinx.serialization.json.putJsonArray
  * when the name changes: so every export has a new file name.
  */
 class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (Long) -> Unit = { delay(it) }) {
-    /** True once [install] deleted the file of the preset to replace before the new one was safe. */
+    /** True once [install] deleted (or may have) the file of the preset to replace before the new one was safe. */
     var oldRemoved = false
         private set
 
@@ -106,9 +106,17 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
      * Uploads [gif] and saves it as preset [name]; the WLED plays it from then on. Returns the
      * preset's number. If it fails or is cancelled before the preset is being saved, the new file
      * is removed again; from then on it is finished. The old file of [replace] goes first only if
-     * both do not fit ([oldRemoved]).
+     * both do not fit ([oldRemoved]). [saving] is called when there is no way back any more.
      */
-    suspend fun install(plan: Plan, gif: ByteArray, name: String, replace: Int?, id: Long, progress: (Float) -> Unit = {}): Int = talking {
+    suspend fun install(
+        plan: Plan,
+        gif: ByteArray,
+        name: String,
+        replace: Int?,
+        id: Long,
+        saving: () -> Unit = {},
+        progress: (Float) -> Unit = {},
+    ): Int = talking {
         // rendering took minutes: someone else may have saved presets or files
         val now = again(plan)
         slot(plan, now.presets, replace)
@@ -122,10 +130,7 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         if (!both) {
             // leftovers that stay only matter if their space is needed
             if (refused != null && gif.size > WledGif.budget(now.info, now.presetsBytes, old?.let { now.files.getValue(it) } ?: 0L)) throw refused
-            if (old != null) {
-                remove(listOf(old))
-                oldRemoved = true
-            }
+            if (old != null) removeOld(old)
         }
         val preset = try {
             wled.upload(file, gif) { progress(it * 0.9f) }
@@ -141,6 +146,7 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
             throw e
         }
         // once asked, WLED may save the preset at any time: the file must stay, also if the dialog is closed
+        saving()
         withContext(NonCancellable) {
             val saved = save(preset, name, file)
             // the new one is safe: a leftover here is found again by the next export
@@ -148,6 +154,19 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         }
         progress(1f)
         preset
+    }
+
+    /** Deletes the [old] file to make room and notes it in [oldRemoved]. */
+    private suspend fun removeOld(old: String) {
+        var asked = false
+        try {
+            remove(listOf(old)) { asked = true }
+            oldRemoved = true
+        } catch (e: WledException) {
+            // without an HTTP error only the answer may be lost: look, and if that fails too, expect the worst
+            if (asked && e.httpCode == null) oldRemoved = runCatching { old !in wled.files() }.getOrDefault(true)
+            throw e
+        }
     }
 
     /** Runs [block]; what went wrong, or null. */
@@ -248,8 +267,11 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         throw GifExportException(GifProblem.PRESET_NOT_SAVED)
     }
 
-    /** Deletes our own [files]; one that is playing is stopped first (WLED keeps it open). */
-    private suspend fun remove(files: List<String>) {
+    /**
+     * Deletes our own [files]; one that is playing is stopped first (WLED keeps it open).
+     * [deleting] is called right before the first request to delete.
+     */
+    private suspend fun remove(files: List<String>, deleting: () -> Unit = {}) {
         require(files.all { WledGif.OWN_FILE.matches(it) })
         val segs = wled.rawState()["seg"] as? JsonArray
         val playing = segs.orEmpty().mapNotNull { s ->
@@ -274,7 +296,10 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
             pause(WAIT)
         }
         val there = wled.files().keys
-        files.filter { it in there }.forEach { wled.delete(it) }
+        files.filter { it in there }.forEach {
+            deleting()
+            wled.delete(it)
+        }
     }
 
     private fun parse(text: String): JsonObject =
