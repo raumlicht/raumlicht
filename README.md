@@ -1,21 +1,14 @@
 # Raumlicht
 
-Raumlicht lets you "scan" your WLED strips in space and then play effects on them, in your room.
-An Android app for LED strips running [WLED](https://kno.wled.ge/): point the phone's camera at
-your strips, the app learns where every single LED sits, and then you control the light by its
-real shape.
+Raumlicht erlaubt dir, deinen WLED Streifen "räumlich zu scannen" und darauf Effekte auszuführen.
 
-- **Download** the current dev build right here on GitHub:
-  **[raumlicht-dev-latest.apk](https://github.com/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk)** (Android 8 or newer).
-- **Google Play**: currently in a testing program. Write to us if you'd like to join:
-  <https://play.google.com/apps/testing/de.soerface.raumlicht>
-- **F-Droid**: coming soon.
-- **Source code**: public at <https://github.com/raumlicht/raumlicht>. You're welcome to open [issues](https://github.com/raumlicht/raumlicht/issues), but we develop
-  on an internal Git hosting platform, so please don't send pull requests here
-  (see [docs/github-mirror.md](docs/github-mirror.md)).
+- Sourcecode ist öffentlich unter https://github.com/raumlicht/raumlicht einsehbar
+  - Issues kannst du aufmachen, aber wir entwickeln auf einer internen git Hosting Plattform
+- Es gibt die App auf Google Play, aktuell via internes Testprogramm. Schreib uns, wenn du dort hinein möchtest: https://play.google.com/apps/testing/de.soerface.raumlicht
+- Es wird sie demnächst noch auf Fdroid geben
+- Du kannst den aktuellen Dev Build direkt hier auf GitHub herunterladen: https://github.com/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk
 
-⚠️ This project is completely vibe-coded, using frontier models. Everything below the following
-line is maintained entirely by LLMs.
+⚠️ Dieses Projekt ist komplett gevibecoded, unter Nutzung von Frontier-Modellen. Alles unterhalb der folgenden Linie wird komplett von LLMs maintained.
 
 ---
 
@@ -50,8 +43,8 @@ LED output goes through WLED's realtime **DDP** stream (UDP port 4048), or as
 **Adalight** over a **USB cable** (see "USB cable"); the JSON API is used for info and power only.
 On Android 17+ the app asks for the local network permission.
 
-**License:** not decided yet, see [LICENSE](LICENSE). Third-party components keep their own
-licenses: [docs/third-party-licenses.md](docs/third-party-licenses.md).
+**License:** [MIT](LICENSE). Third-party components keep their own licenses:
+[docs/third-party-licenses.md](docs/third-party-licenses.md).
 
 ## Rooms and several strips
 
@@ -1344,6 +1337,10 @@ repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
 
 Forgejo CI (`.forgejo/workflows/dev-release.yml`) does this for every push to `main` that is not
 docs-only, so running it by hand is rarely needed.
+Then it copies the APK to the public GitHub release
+[`latest`](https://github.com/raumlicht/raumlicht/releases/tag/latest) as `raumlicht-dev-latest.apk`
+(`scripts/publish-apk-github.sh`, with the secret `GH_RELEASE_TOKEN`: a fine-grained GitHub token,
+raumlicht/raumlicht only, Contents: Read and write, expires 2027-12-29; without it the step is skipped).
 
 Google Play goes through Forgejo CI (`.forgejo/workflows/play.yml`): every push to `main`
 uploads to internal testing, a tag `v*` to closed testing, and production is reached only by
@@ -1357,6 +1354,7 @@ flake.nix                      Nix dev shell (JDK, Android SDK)
 gradle/libs.versions.toml      dependency versions
 keystore/debug.keystore        public signing key for local builds (never published ones)
 scripts/publish-apk.sh         build Raumlicht Dev + upload to the "latest" release
+scripts/publish-apk-github.sh  copy that APK to the GitHub release "latest"
 scripts/play-upload.py         Google Play: upload, promote, staged rollout (CI)
 .forgejo/workflows/dev-release.yml  CI: main -> Raumlicht Dev as release "latest"
 .forgejo/workflows/play.yml    CI: main -> internal, tag -> closed testing, promote by hand
