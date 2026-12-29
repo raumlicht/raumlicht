@@ -24,5 +24,6 @@
 - Work on `main`, commit and push small steps; the owner follows along from another machine.
 - Versions are in `gradle/libs.versions.toml`. compileSdk must match a platform in flake.nix
   (nixpkgs androidenv only has `android-37.0` so far; newer Compose 1.13 needs 37.1, hence BOM 2026.09.00).
-- The debug keystore in `keystore/` is intentionally public and signs both build types; do not
-  replace it (installs over existing builds depend on it).
+- The debug keystore in `keystore/` is intentionally public and signs local builds; do not
+  replace it (installs over existing local builds depend on it). Published Raumlicht Dev APKs
+  are signed with a private key from Forgejo secrets (README "Signing"), never with it.

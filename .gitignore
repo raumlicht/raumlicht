@@ -11,4 +11,7 @@ result
 # Google Play upload key: never commit (docs/play-release.md)
 /upload-key.properties
 *.jks
+# Raumlicht Dev key: never commit (README "Signing"); only the public debug key belongs here
+*.keystore
+!/keystore/debug.keystore
 __pycache__/

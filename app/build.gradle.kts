@@ -40,6 +40,18 @@ if (requireUploadKey && !useUploadKey) {
     throw GradleException("No upload key: set RAUMLICHT_UPLOAD_KEYSTORE, _PASSWORD, _KEY_ALIAS, _KEY_PASSWORD (environment or upload-key.properties)")
 }
 
+// Private key of "Raumlicht Dev", the APK published on Forgejo (build type dev, see below and
+// README "Signing"): from the environment, in CI from the Forgejo Actions secrets
+// RAUMLICHT_DEV_* (.forgejo/workflows/dev-release.yml). Without one, dev builds are signed with
+// the public debug key, so anyone can build them locally; such APKs don't install over the
+// published ones. -Praumlicht.requireDevKey=true (publishing) fails without it.
+fun devKeySetting(name: String): String? = providers.environmentVariable(name).orNull?.ifBlank { null }
+val devKeystore = devKeySetting("RAUMLICHT_DEV_KEYSTORE")
+val requireDevKey = providers.gradleProperty("raumlicht.requireDevKey").orNull == "true"
+if (requireDevKey && devKeystore == null) {
+    throw GradleException("No Raumlicht Dev key: set RAUMLICHT_DEV_KEYSTORE, RAUMLICHT_DEV_STORE_PASSWORD, RAUMLICHT_DEV_KEY_ALIAS, RAUMLICHT_DEV_KEY_PASSWORD (in CI: the Forgejo Actions secrets RAUMLICHT_DEV_KEYSTORE_B64, ..., see README \"Signing\")")
+}
+
 android {
     namespace = "de.soerface.raumlicht"
     compileSdk = 37
@@ -54,9 +66,10 @@ android {
     }
 
     signingConfigs {
-        // Public key committed to the repo, so APKs built on any machine install over each
-        // other (and the release build over earlier debug builds). Not a secret: it signs the
-        // builds sideloaded from our own Forgejo release, never what goes to Google Play.
+        // Public key committed to the repo (keystore/README.md), so APKs built on any machine
+        // install over each other (and the release build over earlier debug builds). Not a
+        // secret, and therefore never used for anything published: not for Google Play, and not
+        // for the Raumlicht Dev APK on Forgejo since it was retired for that (dev key above).
         getByName("debug") {
             storeFile = rootProject.file("keystore/debug.keystore")
             storePassword = "android"
@@ -72,6 +85,17 @@ android {
                 storePassword = required("RAUMLICHT_UPLOAD_PASSWORD")
                 keyAlias = required("RAUMLICHT_UPLOAD_KEY_ALIAS")
                 keyPassword = required("RAUMLICHT_UPLOAD_KEY_PASSWORD")
+            }
+        }
+        if (devKeystore != null) {
+            create("devKey") {
+                fun required(name: String) = devKeySetting(name)
+                    ?: throw GradleException("RAUMLICHT_DEV_KEYSTORE is set, but $name is missing")
+                storeFile = File(devKeystore).let { if (it.isAbsolute) it else rootProject.file(devKeystore) }
+                if (!storeFile!!.isFile) throw GradleException("Raumlicht Dev keystore not found: $storeFile")
+                storePassword = required("RAUMLICHT_DEV_STORE_PASSWORD")
+                keyAlias = required("RAUMLICHT_DEV_KEY_ALIAS")
+                keyPassword = required("RAUMLICHT_DEV_KEY_PASSWORD")
             }
         }
     }
@@ -94,12 +118,13 @@ android {
         // "Raumlicht Dev", the APK on our Forgejo release (scripts/publish-apk.sh): the release
         // build as a separate app (de.soerface.raumlicht.dev), so it installs next to the Google
         // Play app with its own data. Label and launcher icon (yellow DEV band) come from
-        // src/dev/res. Always signed with the public key in keystore/, never with the upload key.
-        // The Play bundle (bundleRelease) is not affected by this build type.
+        // src/dev/res. Signed with the private Raumlicht Dev key when one is configured (always
+        // in the publishing CI run), otherwise with the public debug key; never with the upload
+        // key. The Play bundle (bundleRelease) is not affected by this build type.
         create("dev") {
             initWith(getByName("release"))
             applicationIdSuffix = ".dev"
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (devKeystore != null) "devKey" else "debug")
             matchingFallbacks += listOf("release")
         }
     }
