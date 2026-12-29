@@ -77,7 +77,7 @@
     <string name="fx_size_drops">Tropfendichte</string>
     <string name="fx_size_flames">Flammenhöhe</string>
     <string name="fx_size_smoothing">Glättung</string>
-    <string name="fx_more_with_3d">Mit einer 3D-Karte (Einrichtung › 3D) können die Effekte auch durch den Raum laufen: über der Karte zwischen 2D und 3D umschalten.</string>
+    <string name="fx_more_with_3d">Mit einer 3D-Karte laufen Effekte durch den ganzen Raum: im Bereich 3D scannen.</string>
     <string name="fx_section_look">Aussehen</string>
     <string name="fx_section_motion">Bewegung</string>
     <string name="fx_section_music">Musik</string>
@@ -335,7 +335,6 @@
     <string name="identify_hold_still">Stillhalten…</string>
     <string name="identify_blinking">Die Streifen blinken ihre Codes. Halte das Handy still.</string>
     <string name="identify_intro">Alle Streifen leuchten. Richte die Kamera auf die, die du unterscheiden willst (es müssen nicht alle im Bild sein), und halte still.</string>
-    <string name="identify_start">Erkennen</string>
     <string name="identify_none">Keiner der Streifen war im Bild.</string>
     <string name="identify_all">Alle Streifen wurden gefunden.</string>
     <string name="identify_some">%1$d von %2$d Streifen waren im Bild.</string>

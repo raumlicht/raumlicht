@@ -1,13 +1,5 @@
 package de.soerface.raumlicht.ui.rooms
 
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import de.soerface.raumlicht.ui.theme.RlIcons
-import de.soerface.raumlicht.R
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -20,22 +12,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,18 +39,29 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.soerface.raumlicht.R
 import de.soerface.raumlicht.calibration.IdentifiedDevice
 import de.soerface.raumlicht.calibration.IdentifyResult
 import de.soerface.raumlicht.ui.calibration.CameraCapture
 import de.soerface.raumlicht.ui.calibration.CameraPermissionGate
 import de.soerface.raumlicht.ui.calibration.hueColor
 import de.soerface.raumlicht.ui.calibration.toBitmap
+import de.soerface.raumlicht.ui.scan.CaptureOverlay
+import de.soerface.raumlicht.ui.scan.CornerGuides
+import de.soerface.raumlicht.ui.scan.ScanFrame
+import de.soerface.raumlicht.ui.scan.ScanStep
+import de.soerface.raumlicht.ui.scan.ScanTopBar
+import de.soerface.raumlicht.ui.theme.Amber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -74,7 +72,6 @@ import kotlinx.coroutines.withContext
  * own at once, and the picture shows which is where. [actions] are offered per visible device
  * (add it, rename it, open it alone, …).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IdentifyRoute(
     candidates: List<IdentifyCandidate>,
@@ -91,160 +88,144 @@ fun IdentifyRoute(
     BackHandler(onBack = back)
     DisposableEffect(Unit) { onDispose { vm.release() } }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.identify_title))
-                        Text(
-                            pluralStringResource(R.plurals.strips_count, vm.candidates.size, vm.candidates.size) + if (vm.demo) " · " + stringResource(R.string.demo) else "",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                navigationIcon = { IconButton(onClick = back) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
-            )
-        },
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            if (vm.candidates.isEmpty()) {
-                Text(state.error ?: stringResource(if (state.noLedCount) R.string.identify_no_led_count else R.string.identify_nothing), Modifier.padding(24.dp))
-                return@Box
+    if (vm.candidates.isEmpty()) {
+        Scaffold(topBar = { ScanTopBar(stringResource(R.string.identify_title), null, back) }) { padding ->
+            Text(state.error ?: stringResource(if (state.noLedCount) R.string.identify_no_led_count else R.string.identify_nothing), Modifier.padding(padding).padding(24.dp))
+        }
+        return
+    }
+    val subtitle = pluralStringResource(R.plurals.strips_count, vm.candidates.size, vm.candidates.size) + if (vm.demo) " · " + stringResource(R.string.demo) else ""
+    val demo = vm.demoCamera
+    if (state.phase == IdentifyPhase.RESULT) {
+        IdentifyScreen(vm.candidates, state, subtitle, back, onStart = {}, onRetry = vm::retry, actions = actions, camera = {})
+    } else if (demo != null) {
+        var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(demo) {
+            while (isActive) {
+                preview = withContext(Dispatchers.Default) { demo.previewFrame().image.toBitmap() }
+                delay(70)
             }
-            if (state.phase == IdentifyPhase.RESULT) {
-                ResultView(vm.candidates, state, onRetry = vm::retry, actions = actions)
-                return@Box
-            }
-            val demo = vm.demoCamera
-            if (demo != null) {
-                var preview by remember { mutableStateOf<ImageBitmap?>(null) }
-                LaunchedEffect(demo) {
-                    while (isActive) {
-                        preview = withContext(Dispatchers.Default) { demo.previewFrame().image.toBitmap() }
-                        delay(70)
-                    }
-                }
-                CaptureView(state, onStart = { vm.start(demo.source) }) {
-                    preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                }
-            } else {
-                CameraPermissionGate(title = null, onClose = back) {
-                    val context = LocalContext.current
-                    val resources = androidx.compose.ui.platform.LocalResources.current
-                    val owner = LocalLifecycleOwner.current
-                    val capture = remember { CameraCapture(context.applicationContext) }
-                    val previewView = remember {
-                        PreviewView(context).apply {
-                            scaleType = PreviewView.ScaleType.FIT_CENTER
-                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                        }
-                    }
-                    var cameraError by remember { mutableStateOf<String?>(null) }
-                    LaunchedEffect(capture) {
-                        try {
-                            capture.bind(owner, previewView.surfaceProvider)
-                        } catch (e: Exception) {
-                            cameraError = resources.getString(R.string.camera_unavailable, e.message ?: e.toString())
-                        }
-                    }
-                    DisposableEffect(capture) { onDispose { capture.close() } }
-                    CaptureView(
-                        if (cameraError != null) state.copy(error = cameraError) else state,
-                        onStart = {
-                            vm.start(
-                                capture.source,
-                                prepare = { capture.lock() },
-                                finish = { capture.unlock() },
-                            )
-                        },
-                    ) { AndroidView({ previewView }, Modifier.fillMaxSize()) }
+        }
+        IdentifyScreen(vm.candidates, state, subtitle, back, onStart = { vm.start(demo.source) }, onRetry = vm::retry, actions = actions) {
+            preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        }
+    } else {
+        CameraPermissionGate(stringResource(R.string.identify_title), onClose = back) {
+            val context = LocalContext.current
+            val resources = androidx.compose.ui.platform.LocalResources.current
+            val owner = LocalLifecycleOwner.current
+            val capture = remember { CameraCapture(context.applicationContext) }
+            val previewView = remember {
+                PreviewView(context).apply {
+                    scaleType = PreviewView.ScaleType.FIT_CENTER
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                 }
             }
+            var cameraError by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(capture) {
+                try {
+                    capture.bind(owner, previewView.surfaceProvider)
+                } catch (e: Exception) {
+                    cameraError = resources.getString(R.string.camera_unavailable, e.message ?: e.toString())
+                }
+            }
+            DisposableEffect(capture) { onDispose { capture.close() } }
+            IdentifyScreen(
+                vm.candidates,
+                if (cameraError != null) state.copy(error = cameraError) else state,
+                subtitle,
+                back,
+                onStart = { vm.start(capture.source, prepare = { capture.lock() }, finish = { capture.unlock() }) },
+                onRetry = vm::retry,
+                actions = actions,
+            ) { AndroidView({ previewView }, Modifier.fillMaxSize()) }
         }
     }
 }
 
+/** In the frame of the scans ([ScanFrame]): point the camera at the strips, they blink, then who is where. */
 @Composable
-private fun CaptureView(state: IdentifyUiState, onStart: () -> Unit, camera: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) { camera() }
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.phase == IdentifyPhase.CAPTURING) {
-                val p = state.progress
-                LinearProgressIndicator(
-                    progress = { if (p != null && state.totalFrames > 0) p.frame.toFloat() / state.totalFrames else 0f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    if (p?.holdStill == true) stringResource(R.string.identify_hold_still) else stringResource(R.string.identify_blinking),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            } else {
-                Text(
-                    stringResource(R.string.identify_intro),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.identify_start)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ResultView(
+private fun IdentifyScreen(
     candidates: List<IdentifyCandidate>,
     state: IdentifyUiState,
+    subtitle: String,
+    onClose: () -> Unit,
+    onStart: () -> Unit,
     onRetry: () -> Unit,
     actions: @Composable RowScope.(IdentifyCandidate) -> Unit,
+    camera: @Composable () -> Unit,
 ) {
     val result = state.result
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (result?.reference != null && result.visible.isNotEmpty()) ResultPicture(result, candidates.size)
+    val capturing = state.phase == IdentifyPhase.CAPTURING
+    val done = state.phase == IdentifyPhase.RESULT
+    ScanFrame(
+        title = stringResource(R.string.identify_title),
+        subtitle = subtitle,
+        step = if (done) ScanStep.CHECK else if (capturing) ScanStep.CAPTURE else ScanStep.ALIGN,
+        onClose = onClose,
+        preview = {
+            if (done) {
+                if (result?.reference != null) ResultPicture(result, candidates.size)
+            } else {
+                camera()
+                val p = state.progress
+                if (capturing) CaptureOverlay(
+                    progress = if (p != null && state.totalFrames > 0) p.frame.toFloat() / state.totalFrames else 0f,
+                    text = stringResource(if (p?.holdStill == true) R.string.identify_hold_still else R.string.identify_blinking),
+                    problem = p?.holdStill == true,
+                    onCancel = onRetry,
+                ) else CornerGuides()
+            }
+        },
+        buttons = {
+            val full = Modifier.weight(1f).heightIn(min = 48.dp)
+            when {
+                done -> OutlinedButton(onClick = onRetry, modifier = full) { Text(stringResource(R.string.action_try_again)) }
+                capturing -> OutlinedButton(onClick = onRetry, modifier = full) { Text(stringResource(R.string.action_cancel)) }
+                else -> Button(onClick = onStart, modifier = full) { Text(stringResource(R.string.calib_step_capture)) }
+            }
+        },
+    ) {
         state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (result != null && result.success) {
-            Text(
-                when (result.visible.size) {
-                    0 -> stringResource(R.string.identify_none)
-                    candidates.size -> stringResource(R.string.identify_all)
-                    else -> stringResource(R.string.identify_some, result.visible.size, candidates.size)
-                },
-                style = MaterialTheme.typography.titleMedium,
-            )
-            for ((n, v) in result.visible.sortedBy { it.x }.withIndex()) {
-                val c = candidates[v.device]
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(14.dp).background(hueColor(v.device, candidates.size), CircleShape))
-                    Column(Modifier.weight(1f)) {
-                        Text(c.label, fontWeight = FontWeight.Medium)
-                        Text(
-                            "${position(v)} · ${c.host} · " + stringResource(R.string.leds_count, c.ledCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    actions(c)
-                }
-            }
-            if (result.notSeen.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.identify_not_seen, result.notSeen.joinToString { candidates[it].label }),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_try_again)) }
-        if (result != null) {
-            Text(
-                stringResource(R.string.identify_frames, result.frames),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        if (done) ResultList(candidates, state, actions)
+        else Text(stringResource(R.string.identify_intro), style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+@Composable
+private fun ResultList(candidates: List<IdentifyCandidate>, state: IdentifyUiState, actions: @Composable RowScope.(IdentifyCandidate) -> Unit) {
+    val result = state.result ?: return
+    if (result.success) {
+        Text(
+            when (result.visible.size) {
+                0 -> stringResource(R.string.identify_none)
+                candidates.size -> stringResource(R.string.identify_all)
+                else -> stringResource(R.string.identify_some, result.visible.size, candidates.size)
+            },
+            style = MaterialTheme.typography.titleMedium,
+        )
+        for (v in result.visible.sortedBy { it.x }) {
+            val c = candidates[v.device]
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(14.dp).background(hueColor(v.device, candidates.size), CircleShape))
+                Column(Modifier.weight(1f)) {
+                    Text(c.label, fontWeight = FontWeight.Medium)
+                    Text(
+                        "${position(v)} · ${c.host} · " + stringResource(R.string.leds_count, c.ledCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                actions(c)
+            }
+        }
+        if (result.notSeen.isNotEmpty()) Text(
+            stringResource(R.string.identify_not_seen, result.notSeen.joinToString { candidates[it].label }),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Amber,
+        )
+    }
+    Text(stringResource(R.string.identify_frames, result.frames), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** Rough place in the picture, for the list ("left, top"). */
@@ -267,7 +248,7 @@ private fun position(v: IdentifiedDevice): String {
 private fun ResultPicture(result: IdentifyResult, count: Int) {
     val ref = result.reference ?: return
     val bitmap = remember(result) { ref.toBitmap(dim = 0.6f) }
-    Box(Modifier.fillMaxWidth().aspectRatio(ref.width.toFloat() / ref.height)) {
+    Box(Modifier.aspectRatio(ref.width.toFloat() / ref.height)) {
         Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         Canvas(Modifier.fillMaxSize()) {
             for (v in result.visible) {

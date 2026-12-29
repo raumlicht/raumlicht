@@ -6,13 +6,13 @@
 - Leiste unten: Räume, 2D, 3D, Einstellungen
 - 2D und 3D sind gleich gebaut: Malen, Effekte und Szenen oben, Karte darunter immer gleich groß. Richtung, Mittelpunkt, Werkzeug und Blick merkt sich jeder Bereich für sich
 - Streifen finden: mehrere ankreuzen und zusammen hinzufügen, „Nicht dabei?“ zeigt alle anderen Wege
-- Scannen: ein Ablauf für 2D und 3D (Ausrichten, Aufnehmen, Prüfen), Auswahl am Anfang, Knöpfe fest unten, Kamerabild immer gleich groß
+- Scannen: ein Ablauf für 2D und 3D (Ausrichten, Aufnehmen, Prüfen), Auswahl am Anfang, Knöpfe fest unten, Kamerabild immer gleich groß. „Welcher Streifen ist wo?“ sieht genauso aus
 - Raumseite: Streifen, Karten, alle Tests und Raum löschen an einer Stelle. Fehlt ein neuer Streifen in der Karte, steht es dort
 - Mini-Player über der Leiste in Räume und Einstellungen
 - Einstellungen mit Diagnose
 - Aus `main` dabei: „Auf WLED speichern“ (GIF) unter Effekte und alle Korrekturen für den WLED-AP
 
-**Sieht noch alt aus**
-- „Welcher Streifen ist wo?“ (Kamera-Erkennung) hat noch nicht das Gerüst der Scans
+**Noch offen**
+- Alle Seiten sind umgebaut. Offen sind eure Rückmeldungen aus dem Test
 
 **Getestet:** Unit-Tests in der CI. Auf einem Handy oder an echten Streifen ist diese Fassung noch nicht gelaufen.

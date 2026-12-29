@@ -78,7 +78,7 @@
     <string name="fx_size_drops">Drop spread</string>
     <string name="fx_size_flames">Flame height</string>
     <string name="fx_size_smoothing">Smoothing</string>
-    <string name="fx_more_with_3d">With a 3D map (Setup › 3D) the effects can also run through the room: switch 2D | 3D on the map.</string>
+    <string name="fx_more_with_3d">With a 3D map, effects can run through the whole room: scan it in the 3D area.</string>
     <string name="fx_section_look">Look</string>
     <string name="fx_section_motion">Motion</string>
     <string name="fx_section_music">Music</string>
@@ -336,7 +336,6 @@
     <string name="identify_hold_still">Hold still…</string>
     <string name="identify_blinking">The strips blink their codes. Hold the phone still.</string>
     <string name="identify_intro">All strips are lit. Point the camera at the ones you want to tell apart (they don\'t all need to be in the picture), then hold still.</string>
-    <string name="identify_start">Identify</string>
     <string name="identify_none">None of the strips was in the picture.</string>
     <string name="identify_all">All strips were found.</string>
     <string name="identify_some">%1$d of %2$d strips were in the picture.</string>
