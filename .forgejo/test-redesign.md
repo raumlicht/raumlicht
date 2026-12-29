@@ -12,7 +12,10 @@
 - Einstellungen mit Diagnose
 - Aus `main` dabei: „Auf WLED speichern“ (GIF) unter Effekte und alle Korrekturen für den WLED-AP
 
-**Noch offen**
-- Alle Seiten sind umgebaut. Offen sind eure Rückmeldungen aus dem Test
+**Seit 0.1.202**
+- 2D-Scan: Abbrechen beim zweiten Blick beendet ihn sauber, bevor etwas anderes die Streifen ansteuert
 
-**Getestet:** Unit-Tests in der CI. Auf einem Handy oder an echten Streifen ist diese Fassung noch nicht gelaufen.
+**Noch offen**
+- Alle Seiten sind umgebaut. Offen sind eure Rückmeldungen aus dem Test (Testliste in [#17](https://code.soerface.de/raumlicht/raumlicht/issues/17#issuecomment-505))
+
+**Getestet:** Unit-Tests in der CI. Auf einem Handy, im Emulator oder an echten Streifen ist diese Fassung noch nicht gelaufen.
