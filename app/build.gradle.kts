@@ -102,6 +102,16 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
+        // "Raumlicht Vorschau", the test app of the redesign (issue #17): built like dev, as a third
+        // app (de.soerface.raumlicht.preview) next to the other two, with its own data. Label and
+        // icon (purple, TEST band) come from src/preview/res. Only published as the Forgejo
+        // pre-release "test-redesign" (.forgejo/workflows/test-redesign.yml), never on Google Play.
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {

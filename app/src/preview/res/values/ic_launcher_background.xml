@@ -1,0 +1,4 @@
+<resources>
+    <!-- Preview app: purple instead of the Play app's navy (#1B1B2F) and the dev app's teal (#00695C). -->
+    <color name="ic_launcher_background">#6A1B9A</color>
+</resources>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preview app (de.soerface.raumlicht.preview): the LED strip with a white "TEST" band below it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- The strip of the main icon (src/main/res/drawable/ic_launcher_foreground.xml), smaller and higher. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.8"
+        android:scaleY="0.8"
+        android:translateY="-10">
+        <path
+            android:pathData="M30,64 C40,40 50,40 54,54 C58,68 68,68 78,44"
+            android:strokeWidth="5"
+            android:strokeColor="#E1BEE7"
+            android:strokeLineCap="round" />
+        <path android:fillColor="#FF5252" android:pathData="M30,64m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+        <path android:fillColor="#FFB74D" android:pathData="M42,48m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+        <path android:fillColor="#FFF176" android:pathData="M54,54m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+        <path android:fillColor="#69F0AE" android:pathData="M66,62m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+        <path android:fillColor="#40C4FF" android:pathData="M78,44m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    </group>
+    <path android:fillColor="#FFFFFF" android:pathData="M0,63 L108,63 L108,85 L0,85 Z" />
+    <path
+        android:fillColor="#1B1B2F"
+        android:fillType="evenOdd"
+        android:pathData="M34.2,68 L41.4,68 L41.4,70.4 L39,70.4 L39,80 L36.6,80 L36.6,70.4 L34.2,70.4 Z M45,68 L52.2,68 L52.2,70.4 L47.4,70.4 L47.4,72.8 L51,72.8 L51,75.2 L47.4,75.2 L47.4,77.6 L52.2,77.6 L52.2,80 L45,80 Z M55.8,68 L63,68 L63,70.4 L58.2,70.4 L58.2,72.8 L63,72.8 L63,80 L55.8,80 L55.8,77.6 L60.6,77.6 L60.6,75.2 L55.8,75.2 Z M66.6,68 L73.8,68 L73.8,70.4 L71.4,70.4 L71.4,80 L69,80 L69,70.4 L66.6,70.4 Z" />
+</vector>

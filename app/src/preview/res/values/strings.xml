@@ -1,0 +1,4 @@
+<resources>
+    <!-- The preview build type (redesign test app, de.soerface.raumlicht.preview), see app/build.gradle.kts. -->
+    <string name="app_name">Raumlicht Vorschau</string>
+</resources>
