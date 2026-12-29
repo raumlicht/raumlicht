@@ -1,8 +1,8 @@
 # Raumlicht
 
 > **Reading this on GitHub?** That is a read-only mirror. Raumlicht is developed on our own Forgejo
-> server (code.soerface.de), which is not public at the moment. Pull requests on GitHub are not
-> merged, and the mirror is overwritten on every update. See
+> server (code.soerface.de), which is not public at the moment. Pull requests are never merged on
+> GitHub itself: accepted ones are merged in Forgejo and come back through the mirror. See
 > [docs/github-mirror.md](docs/github-mirror.md) and
 > [docs/third-party-licenses.md](docs/third-party-licenses.md).
 

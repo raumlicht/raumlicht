@@ -1,11 +1,22 @@
 # GitHub mirror
 
-A public, **read-only** copy of `main` on GitHub. Everything else (issues, pull requests, CI,
-releases) stays in Forgejo. Forgejo pushes to GitHub by itself with its built-in **push mirror**;
+A public, **read-only** copy of `main` on GitHub. Development, CI and releases stay in Forgejo. Forgejo pushes to GitHub by itself with its built-in **push mirror**;
 nothing in this repository or its CI is involved. Decisions and progress: issue #20.
 
 Checked on 2026-12-29 against the source of Forgejo 15.0.14 (our version), Forgejo's and GitHub's
 documentation, and a local replay of Forgejo's push command. Not tried against GitHub itself.
+
+## Before the first push
+
+What was public once cannot be taken back. Issue #20 has the current state; needed first:
+
+- Sören and Anselm agree to publish, and on a licence (see
+  [third-party-licenses.md](third-party-licenses.md)).
+- The history is checked for secrets and private data.
+- **Raumlicht Dev has a new, private signing key.** `keystore/debug.keystore` is in the history and
+  gets published with it; until the key is changed, anyone could sign an update for installed
+  Dev apps.
+- No tags on unmerged work (next section).
 
 ## What gets published
 
@@ -15,7 +26,8 @@ Forgejo runs `git push -f --mirror` with one refspec per branch in the filter, p
 - **`main`** with its whole history, including author names and email addresses.
 - **All tags, despite the filter** (today `latest` and `ledstrip-final`, both on `main`). There is
   no tag filter. A tag on an unmerged branch publishes that branch's commits: before tagging
-  something like `test-redesign`, remember that the tag is public.
+  something like `test-redesign`, remember that the tag is public. `latest` moves with every dev
+  release, on GitHub too.
 - **Not** other branches, and not pull request refs (`refs/pull/*`).
 - **Not** releases and their APKs: only the tag appears on GitHub. The download links in the
   README lead to Forgejo and need a login while the repository there is private.
@@ -23,14 +35,14 @@ Forgejo runs `git push -f --mirror` with one refspec per branch in the filter, p
   off on GitHub first.
 
 GitHub is **overwritten on every sync**: `main` is force-pushed, and every branch or tag that exists
-only on GitHub is **deleted**. Never work there, and use an empty repository.
+only on GitHub is **deleted**. Never commit or merge there, and start with an empty repository.
 
 ## Set up
 
 **1. GitHub** (Anselm)
 
 1. Create an **empty** repository (no README, licence or .gitignore), **private** at first.
-2. In its settings, switch off Issues, Wiki and Projects.
+2. In its settings, switch off Wiki and Projects. Issues: see "Issues and pull requests on GitHub".
 3. Create the token: profile picture > **Settings** > **Developer settings** > **Personal access
    tokens** > **Fine-grained tokens** > **Generate new token**
    - **Resource owner**: the owner of the new repository. An organization may have to allow or
@@ -73,6 +85,21 @@ Use `git@github.com:<owner>/<repo>.git` as the URL, leave user name and password
 **Use SSH authentication**. After adding, **Copy public key** in the row, and add it on GitHub in the
 repository's settings under **Deploy keys** with **Allow write access**. The option is only there if
 the server has an `ssh` program, and the server must reach GitHub on port 22 (not checked).
+
+## Issues and pull requests on GitHub
+
+Anselm would like to use them; Sören and Anselm still have to settle it in issue #20. If so:
+
+- **Never merge on GitHub.** The next sync would overwrite the merge.
+- Read a pull request's changes before they go anywhere near Forgejo or its CI: it is unreviewed
+  code from outside, including changes to `.forgejo/workflows` and the Gradle files.
+- After approval, fetch it (`git fetch https://github.com/<owner>/<repo>.git pull/<n>/head`), push it
+  to Forgejo as a branch, review it there, and merge with a **merge commit or fast-forward**, not
+  squash or rebase. The original commits then reach GitHub's `main`, and GitHub should mark the pull
+  request as merged by itself; after a squash or rebase it has to be closed by hand.
+- **Numbers differ:** GitHub counts from #1 on its own. A commit on `main` with "Fixes #17" (meaning
+  Forgejo's issue) would close GitHub's number 17. Use the full Forgejo URL without "Fixes".
+- Issues can stay open on GitHub without affecting the mirror; it carries only commits and tags.
 
 ## Is it still in sync?
 

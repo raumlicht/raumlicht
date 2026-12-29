@@ -55,10 +55,10 @@ prove there is none. Places that name a source:
 - **WLED** is **EUPL-1.2 or later** ([LICENSE](https://github.com/wled/WLED/blob/v16.0.0/LICENSE)).
   The app talks to it over the network or USB and contains none of it. `usb/WledSerial.kt` and
   `export/GifLayout.kt` implement its protocol and behaviour in their own code.
-- **To decide:** the test helper `FakeWledEsp.kt` (in `app/src/test`) follows the frame parser in
+- **Closest to WLED's code:** the test helper `FakeWledEsp.kt` (in `app/src/test`) follows the frame parser in
   WLED's `wled_serial.cpp` step by step, though rewritten in Kotlin. Much of that is dictated by the
-  Adalight protocol. To rule out any EUPL question, rewrite that parser from the protocol
-  description. It is not part of the app.
+  Adalight protocol, and it is not part of the app, so we see little risk. Rewriting that parser from
+  the protocol description would rule out any EUPL question.
 - `RealAudio.kt` (tests) uses Paul Kellet's pink noise filter coefficients and the filter formulas of
   Robert Bristow-Johnson's "Audio EQ Cookbook". Both are widely published; **no licence text verified**.
 - FFT, GIF/LZW, colour quantizer, Umeyama and Levenberg-Marquardt are textbook methods without a
@@ -71,7 +71,7 @@ prove there is none. Places that name a source:
   suffix list itself.
 - **Recommendation: Apache-2.0.** It is the licence of nearly everything we use, has clear patent
   terms and leaves others the most freedom. If changed versions should have to stay open,
-  choose **GPL-3.0** instead. With Apache-2.0 or MIT, settle `FakeWledEsp.kt` first.
+  choose **GPL-3.0** instead.
 - Third-party files keep their own licence whichever we choose.
 
 **Missing in the app today:** a screen with these licences. Apache-2.0, MIT and BSD ask for their
