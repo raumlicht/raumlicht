@@ -28,7 +28,9 @@ import de.soerface.raumlicht.wled.rgb
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
@@ -349,8 +351,9 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         } catch (e: Exception) {
             RefineOutcome(before, 0, 0, message = "failed: ${e.message ?: e}", issue = RefineIssue.FAILED)
         } finally {
-            look.cancel()
             looking = null
+            // it still puts the camera and the strip back: nothing else may drive them before that
+            withContext(NonCancellable) { look.cancelAndJoin() }
         }
     }
 
