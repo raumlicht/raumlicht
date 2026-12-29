@@ -1,5 +1,11 @@
 # Raumlicht
 
+> **Reading this on GitHub?** That is a read-only mirror. Raumlicht is developed on our own Forgejo
+> server (code.soerface.de), which is not public at the moment. Pull requests are never merged on
+> GitHub itself: accepted ones are merged in Forgejo and come back through the mirror. See
+> [docs/github-mirror.md](docs/github-mirror.md) and
+> [docs/third-party-licenses.md](docs/third-party-licenses.md).
+
 **Raumlicht** ("room light") is an Android app for LED strips, for [WLED](https://kno.wled.ge/).
 It maps your lights in your room, in 2D or 3D, and plays effects in space on them. Goal: point the phone camera at the strip,
 let the app light LEDs one by one to learn where each LED is in the picture, and then control the
