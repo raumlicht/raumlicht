@@ -1,8 +1,7 @@
 # Third-party licences
 
 What Raumlicht uses from others, checked on 2026-12-29 at `74f332e`. Not legal advice. Raumlicht's
-own licence is **not decided yet** (issue #20); until there is a `LICENSE` file, all rights are
-reserved.
+own licence is **not decided yet** (see `LICENSE`, issue #20); until it is, all rights are reserved.
 
 **How it was checked:** the POM files on Google Maven, Maven Central and JitPack for every library
 and its dependencies; licence files upstream; the contents of the OkHttp and CameraX packages. The

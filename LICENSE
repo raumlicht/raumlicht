@@ -1,0 +1,11 @@
+License: TBD (to be decided)
+
+No license has been chosen for Raumlicht yet. Until one is, all rights are reserved by the
+copyright holders, and this repository is published for reading only.
+
+Why it is not decided yet: the owner is personally fine with any use of this code. But Raumlicht
+has been written largely with the help of large language models (AI coding agents), and it is
+unclear who holds which rights in such code and what can be declared about it. A license will be
+added once that is clearer.
+
+Third-party components keep their own licenses: see docs/third-party-licenses.md.
