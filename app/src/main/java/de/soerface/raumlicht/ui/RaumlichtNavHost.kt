@@ -62,7 +62,7 @@ object Routes {
     const val ROOM = "room/{roomId}"
     /** The WLED finder, adding to a room (`finder?room={id}`, without: a new room called `name`). */
     const val FINDER = "finder?room={roomId}&name={name}"
-    /** Camera identify: the room's devices, or (`finder=true`) the finder's, adding to the room. */
+    /** Camera identify: the room's devices, or (`finder=true`) the finder's, to tick them there. */
     const val IDENTIFY = "identify?room={roomId}&finder={finder}"
     /** The 2D area and the 3D area of the open room. */
     const val FLAT = "2d"
@@ -281,19 +281,14 @@ fun RaumlichtNavHost() {
                     Routes.FINDER,
                     arguments = listOf("roomId", "name").map { navArgument(it) { type = NavType.StringType; nullable = true; defaultValue = null } },
                 ) { e ->
-                    var created by rememberSaveable { mutableStateOf<String?>(null) }
                     FinderRoute(
-                        roomId = e.arguments?.getString("roomId") ?: created,
+                        roomId = e.arguments?.getString("roomId"),
                         newName = e.arguments?.getString("name"),
                         roomsViewModel = roomsViewModel,
                         deviceViewModel = deviceViewModel,
-                        onBack = {
-                            val c = created
-                            if (c != null) navController.navigate(Routes.room(c)) { popUpTo(Routes.ROOMS) }
-                            else navController.popBackStack()
-                        },
-                        onRoomCreated = { created = it },
-                        onIdentify = { target -> navController.navigate(Routes.identify(target, finder = true)) },
+                        onClose = { navController.popBackStack() },
+                        onAdded = { navController.navigate(Routes.room(it)) { popUpTo(Routes.ROOMS) } },
+                        onIdentify = { navController.navigate(Routes.identify(null, finder = true)) },
                     )
                 }
                 composable(Routes.TEST) {

@@ -92,9 +92,13 @@ fun RoomRoute(
     val room = data?.room(roomId) ?: roomsViewModel.room(roomId)
     val session = device.session?.takeIf { it.roomId == roomId }
     DisposableEffect(roomId) {
-        roomsViewModel.clearMessage()
+        // what the finder says about adding to this room stays until the page is left
+        roomsViewModel.clearMessage(keepFor = roomId)
         if (room?.demo != true) gate { roomsViewModel.watch(roomId) }
-        onDispose { roomsViewModel.unwatch() }
+        onDispose {
+            roomsViewModel.unwatch()
+            roomsViewModel.clearMessage()
+        }
     }
     LaunchedEffect(data, session?.id) { roomsViewModel.refreshMaps() }
     if (room == null) {

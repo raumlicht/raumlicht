@@ -4,18 +4,13 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,45 +33,22 @@ import de.soerface.raumlicht.discovery.WledAp
 import de.soerface.raumlicht.discovery.WledApConnector
 import de.soerface.raumlicht.ui.common.keepInViewWithKeyboard
 import de.soerface.raumlicht.ui.theme.Amber
-import de.soerface.raumlicht.ui.theme.RlIcons
 
 /**
- * The finder's "connect directly to a WLED (WLED-AP)": on Android 10+ the app asks Android for
- * the WLED's own access point (Android shows its dialog with the matching ones), then searches
- * again and finds the WLED at 4.3.2.1. Before Android 10: how to join it in the Wi-Fi settings.
- * Behind a button unless nothing was found or a connection is under way.
+ * The finder's "WLED's own Wi-Fi": on Android 10+ the app asks Android for the WLED's access point
+ * (Android shows its dialog with the matching ones), then searches again and finds the WLED at
+ * 4.3.2.1. Before Android 10: how to join it in the Wi-Fi settings.
  */
 @Composable
-fun WledApSection(
+fun WledApForm(
     roomsViewModel: RoomsViewModel,
     /** A WLED access point is among the searched networks (e.g. joined in the settings). */
     joined: Boolean,
-    expandedAtFirst: Boolean,
 ) {
     val st by roomsViewModel.apState.collectAsStateWithLifecycle()
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val active = st !is WledApConnector.State.Idle
-    if (!expanded && !active && !expandedAtFirst) {
-        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-            Icon(RlIcons.Wifi, null, Modifier.size(18.dp))
-            Text(stringResource(R.string.ap_title), Modifier.padding(start = 8.dp))
-        }
-        return
-    }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(RlIcons.Wifi, null, Modifier.size(18.dp))
-                Text(stringResource(R.string.ap_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp))
-            }
-            Text(stringResource(R.string.ap_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (joined && st !is WledApConnector.State.Connected) {
-                Text(stringResource(R.string.ap_joined), style = MaterialTheme.typography.bodySmall)
-            }
-            if (!roomsViewModel.apSupported) OldAndroid(onSearch = roomsViewModel::scan)
-            else ApForm(roomsViewModel, st)
-        }
-    }
+    Text(stringResource(R.string.ap_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (joined && st !is WledApConnector.State.Connected) Text(stringResource(R.string.ap_joined), style = MaterialTheme.typography.bodySmall)
+    if (!roomsViewModel.apSupported) OldAndroid(onSearch = roomsViewModel::scan) else ApForm(roomsViewModel, st)
 }
 
 /** Name, password, "open network", the state of the request, Connect / Disconnect. */

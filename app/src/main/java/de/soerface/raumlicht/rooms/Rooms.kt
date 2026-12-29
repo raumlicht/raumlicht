@@ -273,6 +273,30 @@ object RoomsEditor {
         return updateRoom(data, roomId) { it.copy(devices = it.devices + device) }
     }
 
+    /** A device to add with [addAll]: on the network at [host] (on a WLED access point: [ap]), or on the [usb] cable. */
+    class NewDevice(val host: String, val info: WledInfo, val usb: Boolean = false, val ap: ApLink? = null)
+
+    /** What [addAll] did: [names] were added; [elsewhere] belong to other rooms and stay there. */
+    class Added(val data: RoomsData, val names: List<String>, val elsewhere: List<DeviceInOtherRoom>)
+
+    /**
+     * Adds [devices] in this order (it is the order of their LEDs) to room [roomId], which is
+     * created once as [newName] if there is none. A device of another room is left there and
+     * reported; if nothing is left to add, nothing changes (no empty room either).
+     */
+    fun addAll(data: RoomsData, roomId: String, newName: String?, devices: List<NewDevice>, newId: () -> String): Added {
+        var d = if (data.room(roomId) != null) data else createRoom(data, roomId, newName)
+        val names = ArrayList<String>()
+        val elsewhere = ArrayList<DeviceInOtherRoom>()
+        for (n in devices) try {
+            d = if (n.usb) addUsbDevice(d, roomId, n.info) else addDevice(d, roomId, n.host, n.info, newId, ap = n.ap)
+            names += n.info.name.ifBlank { n.host }
+        } catch (e: DeviceInOtherRoom) {
+            elsewhere += e
+        }
+        return Added(if (names.isEmpty()) data else d, names, elsewhere)
+    }
+
     /**
      * Device [deviceId] is reached the other way from now on: over the network at [host], or over
      * USB (it needs a MAC for that). Its place in the room, map and painting stay. Over the

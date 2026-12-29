@@ -166,6 +166,9 @@ class WledFinder(
         return device
     }
 
+    /** Lists a WLED whose [info] was asked for already (a typed-in address). */
+    fun put(host: String, info: WledInfo, via: FoundVia): FoundDevice = add(FoundDevice(host, info, setOf(via)))
+
     /** Adds or merges [d] by its key; returns the merged entry. */
     private fun add(d: FoundDevice): FoundDevice {
         var result = d

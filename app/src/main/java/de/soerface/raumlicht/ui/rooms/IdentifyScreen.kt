@@ -6,6 +6,8 @@ import de.soerface.raumlicht.ui.theme.RlIcons
 import de.soerface.raumlicht.R
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -25,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -280,8 +283,8 @@ private fun ResultPicture(result: IdentifyResult, count: Int) {
 }
 
 /**
- * The identify screen with its candidates and actions: from the finder (every found device;
- * "Add" adds to [roomId] or a new room), else the room's devices ("Rename", "Open alone").
+ * The identify screen with its candidates and actions: from the finder (every found device,
+ * to tick there), else the devices of room [roomId] ("Rename", "Open alone").
  */
 @Composable
 fun IdentifyDestination(
@@ -292,8 +295,6 @@ fun IdentifyDestination(
     onBack: () -> Unit,
 ) {
     val data by roomsViewModel.rooms.collectAsStateWithLifecycle()
-    val busy by roomsViewModel.busy.collectAsStateWithLifecycle()
-    val message by roomsViewModel.message.collectAsStateWithLifecycle()
     // the room's own session would keep sending its frames: pause it while identifying
     DisposableEffect(Unit) {
         deviceViewModel.pauseStreaming()
@@ -306,20 +307,17 @@ fun IdentifyDestination(
                 IdentifyCandidate(f.key, f.info.name.ifBlank { f.host }, f.host, f.info.leds.count, f.info.leds.rgbw, info = f.info)
             }
         }
-        var target by remember { mutableStateOf(roomId) }
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) {
-                IdentifyRoute(candidates, onBack) { c ->
-                    val f = finder.found.firstOrNull { it.key == c.key }
-                    val saved = f?.let { roomsViewModel.savedAs(data, it) }
-                    if (saved != null) {
-                        Text(stringResource(R.string.finder_in_room, roomLabel(saved.first, data?.rooms?.indexOf(saved.first) ?: 0)), style = MaterialTheme.typography.labelSmall)
-                    } else {
-                        TextButton(onClick = { roomsViewModel.addDevice(target, c.host, c.info) { id -> if (target == null) target = id } }, enabled = !busy) { Text(stringResource(R.string.action_add)) }
-                    }
-                }
+        val picks by roomsViewModel.picks.collectAsStateWithLifecycle()
+        IdentifyRoute(candidates, onBack) { c ->
+            val f = finder.found.firstOrNull { it.key == c.key } ?: return@IdentifyRoute
+            val saved = roomsViewModel.savedAs(data, f)
+            if (saved != null) {
+                Text(stringResource(R.string.finder_in_room, roomLabel(saved.first, data?.rooms?.indexOf(saved.first) ?: 0)), style = MaterialTheme.typography.labelSmall)
+            } else if (roomsViewModel.canPick(f)) {
+                // the same tick as in the finder's list, which adds them all at once
+                val picked = picks.any { it.key == f.key }
+                Checkbox(checked = picked, onCheckedChange = { roomsViewModel.togglePick(FinderPick.of(f)) }, modifier = Modifier.semantics { contentDescription = c.label })
             }
-            message?.let { Text(it.text, Modifier.padding(16.dp), color = if (it.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     } else {
         val room = data?.room(roomId ?: "") ?: roomsViewModel.room(roomId)

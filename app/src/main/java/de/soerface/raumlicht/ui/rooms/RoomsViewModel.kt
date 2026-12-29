@@ -28,6 +28,7 @@ import de.soerface.raumlicht.discovery.WledAp
 import de.soerface.raumlicht.discovery.WledApConnector
 import de.soerface.raumlicht.rooms.ApLink
 import de.soerface.raumlicht.wled.routedThrough
+import de.soerface.raumlicht.rooms.Mac
 import de.soerface.raumlicht.rooms.Room
 import de.soerface.raumlicht.rooms.RoomDevice
 import de.soerface.raumlicht.rooms.RoomsData
@@ -113,10 +114,10 @@ data class FinderState(
     val probed: Int get() = networks.sumOf { it.probed }
 }
 
-/** Backup export/import on the rooms screen. */
 /** The maps a room has, for its card and page. */
 data class MapKinds(val flat: Boolean = false, val space: Boolean = false)
 
+/** Backup export/import in the settings. */
 data class BackupUiState(
     val busy: Boolean = false,
     /** A backup that was read and waits for the user's confirmation to import it. */
@@ -125,8 +126,11 @@ data class BackupUiState(
     val isError: Boolean = false,
 )
 
-/** A message for the rooms screens (errors of adding, blinking ...). */
-data class RoomsMessage(val text: String, val isError: Boolean = true, val retryHost: String? = null)
+/**
+ * A message for the rooms screens (errors of adding, blinking ...).
+ * [roomId]: about what was just added to this room, for its page to show.
+ */
+data class RoomsMessage(val text: String, val isError: Boolean = true, val retryHost: String? = null, val roomId: String? = null)
 
 /**
  * Rooms and their devices: create, rename, delete, add devices (by IP or from the finder),
@@ -248,15 +252,109 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         _backup.update { it.copy(message = null) }
     }
 
-    fun clearMessage() {
-        _message.value = null
-    }
+    /** Forgets the message, unless it is about what was just added to room [keepFor]. */
+    fun clearMessage(keepFor: String? = null) = _message.update { m -> m?.takeIf { keepFor != null && it.roomId == keepFor } }
 
     /** Creates a room and returns its id. */
     suspend fun createRoom(name: String?): String {
         val id = UUID.randomUUID().toString().take(8)
         store.update { RoomsEditor.createRoom(it, id, name) }
         return id
+    }
+
+    private val _picks = MutableStateFlow<List<FinderPick>>(emptyList())
+    /** What is ticked in the finder (also from the camera's result), see [FinderPicks]. */
+    val picks: StateFlow<List<FinderPick>> = _picks.asStateFlow()
+
+    fun togglePick(p: FinderPick) = _picks.update { FinderPicks.toggle(it, p) }
+
+    /** Opens the finder: nothing ticked, a new search. */
+    fun startFinder() {
+        _message.value = null
+        _picks.value = emptyList()
+        scan()
+    }
+
+    /**
+     * Adds [picks] to room [roomId] (null: a new one, [newName]) in one go, with one message at
+     * the end. Calls [onAdded] with the room if at least one was added.
+     */
+    fun addPicks(roomId: String?, picks: List<FinderPick>, newName: String?, onAdded: (String) -> Unit) {
+        if (picks.isEmpty() || _busy.value) return
+        _busy.value = true
+        _message.value = null
+        viewModelScope.launch {
+            try {
+                // on a WLED's own access point: remember which one, to ask Android for it again
+                val devices = picks.map { p -> RoomsEditor.NewDevice(p.host, p.info, p.usb, if (p.onAp) apLinkFor(p.host, p.info.mac) else null) }
+                val target = roomId ?: UUID.randomUUID().toString().take(8)
+                var added: RoomsEditor.Added? = null
+                store.update { d -> RoomsEditor.addAll(d, target, newName, devices) { UUID.randomUUID().toString().take(8) }.also { added = it }.data }
+                val a = added ?: return@launch
+                val elsewhere = a.elsewhere.map { app.getString(R.string.msg_in_other_room, it.device.label, nameOf(it.room, a.data)) }
+                if (elsewhere.isNotEmpty()) {
+                    val n = a.names.size
+                    val done = if (n > 0) app.resources.getQuantityString(R.plurals.msg_strips_added, n, n) else null
+                    _message.value = RoomsMessage((listOfNotNull(done) + elsewhere).joinToString(" "), roomId = target)
+                }
+                _picks.value = emptyList()
+                if (a.names.isNotEmpty()) onAdded(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _message.value = RoomsMessage(e.message ?: e.toString())
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    /** "Kitchen", or "Room 2" for a room without a name. */
+    private fun nameOf(room: Room, data: RoomsData): String =
+        room.name?.takeIf { it.isNotBlank() } ?: app.getString(R.string.room_n, data.rooms.indexOfFirst { it.id == room.id } + 1)
+
+    /**
+     * Asks the address [host] typed into the finder: a WLED there is listed and ticked. One that
+     * is saved in [roomId] gets this address instead; one of another room is reported.
+     */
+    fun lookUp(host: String, roomId: String?, onListed: () -> Unit = {}) {
+        val h = host.trim()
+        if (h.isEmpty() || _busy.value) return
+        _busy.value = true
+        _message.value = null
+        viewModelScope.launch {
+            val info = try {
+                askInfo(h)
+            } finally {
+                _busy.value = false
+            } ?: return@launch
+            val data = store.data()
+            val saved = data.savedAs(Mac.normalize(info.mac), h)
+            when {
+                saved == null -> {
+                    val d = finder.put(h, info, FoundVia.MANUAL)
+                    _finder.update { it.copy(found = finder.found.value) }
+                    if (_picks.value.none { it.key == d.key }) togglePick(FinderPick.of(d))
+                    onListed()
+                }
+                saved.first.id == roomId -> addDevice(roomId, h, info) { onListed() }
+                else -> _message.value = RoomsMessage(app.getString(R.string.msg_in_other_room, saved.second.label, nameOf(saved.first, data)))
+            }
+        }
+    }
+
+    /** The info of the WLED at [h], or null after a message why there is none ("add anyway" if it did not answer). */
+    private suspend fun askInfo(h: String): WledInfo? {
+        val i = try {
+            withTimeout(4_000) { clientFor(h).info() }
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            _message.value = RoomsMessage(app.getString(R.string.msg_cannot_reach, h, (e.message ?: e.toString()).removePrefix("Cannot reach $h: ")), retryHost = h)
+            return null
+        }
+        if (WledFinder.isWled(i)) return i
+        _message.value = RoomsMessage(app.getString(R.string.msg_not_wled, h))
+        return null
     }
 
     fun renameRoom(id: String, name: String?) {
@@ -290,30 +388,19 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Adds the WLED at [host] to room [roomId] (null: a new room is created first). Asks the
-     * device for its info first; if it does not answer, nothing is added unless [evenIfOffline].
+     * Adds the WLED at [host] to room [roomId] (null: a new room is created first), with what it
+     * says about itself; [info] null: "add anyway", also if it still does not answer.
      * Calls [onAdded] with the room id.
      */
-    fun addDevice(roomId: String?, host: String, info: WledInfo? = null, evenIfOffline: Boolean = false, newName: String? = null, onAdded: (String) -> Unit = {}) {
+    fun addDevice(roomId: String?, host: String, info: WledInfo? = null, newName: String? = null, onAdded: (String) -> Unit = {}) {
         val h = host.trim()
         if (h.isEmpty()) return
         viewModelScope.launch {
             _busy.value = true
             _message.value = null
             try {
-                val i = info ?: try {
-                    withTimeout(4_000) { clientFor(h).info() }
-                } catch (e: Exception) {
-                    if (!evenIfOffline) {
-                        _message.value = RoomsMessage(app.getString(R.string.msg_cannot_reach, h, (e.message ?: e.toString()).removePrefix("Cannot reach $h: ")), retryHost = h)
-                        return@launch
-                    }
-                    null
-                }
-                if (i != null && !WledFinder.isWled(i)) {
-                    _message.value = RoomsMessage(app.getString(R.string.msg_not_wled, h))
-                    return@launch
-                }
+                // it may answer by now
+                val i = info ?: runCatching { withTimeout(4_000) { clientFor(h).info() } }.getOrNull()?.takeIf(WledFinder::isWled)
                 // on a WLED's own access point: remember which one, to ask Android for it again
                 val ap = if (WledAp.isApHost(h)) apLinkFor(h, i?.mac) else null
                 val target = roomId ?: createRoom(newName)
@@ -321,7 +408,7 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
                 _message.value = RoomsMessage(app.getString(R.string.msg_added, i?.name?.ifBlank { null } ?: h), isError = false)
                 onAdded(target)
             } catch (e: RoomsEditor.DeviceInOtherRoom) {
-                _message.value = RoomsMessage(e.message ?: app.getString(R.string.msg_other_room))
+                _message.value = RoomsMessage(app.getString(R.string.msg_in_other_room, e.device.label, nameOf(e.room, store.data())))
             } catch (e: Exception) {
                 _message.value = RoomsMessage(e.message ?: e.toString())
             } finally {
@@ -451,20 +538,13 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun usbRetry(key: String) = usbWled.hub.retry(key)
 
-    /**
-     * Adds the WLED on the USB cable to [roomId] (null: a new room), or switches the device with
-     * its MAC in that room to USB. Calls [onAdded] with the room id.
-     */
-    fun addUsbDevice(roomId: String?, info: WledInfo, newName: String? = null, onAdded: (String) -> Unit = {}) {
+    /** The saved device that is the WLED on the USB cable ([info]) in [roomId] is reached over the cable from now on. */
+    fun useUsb(roomId: String, info: WledInfo) {
         viewModelScope.launch {
             _message.value = null
             try {
-                val target = roomId ?: createRoom(newName)
-                store.update { RoomsEditor.addUsbDevice(it, target, info) }
+                store.update { RoomsEditor.addUsbDevice(it, roomId, info) }
                 _message.value = RoomsMessage(app.getString(R.string.msg_added_usb, info.name.ifBlank { "WLED" }), isError = false)
-                onAdded(target)
-            } catch (e: RoomsEditor.DeviceInOtherRoom) {
-                _message.value = RoomsMessage(e.message ?: app.getString(R.string.msg_other_room))
             } catch (e: Exception) {
                 _message.value = RoomsMessage(e.message ?: e.toString())
             }
@@ -548,8 +628,14 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
      * Whether the web page of [f] opens in the browser (4.3.2.x only while the phone's default
      * network is that WLED access point, [WledAp.webUiReachable]).
      */
-    fun webUiReachable(f: FoundDevice): Boolean =
-        !WledAp.isApHost(f.host) || WledAp.webUiReachable(f.host, f.network, apConnector.defaultApHandle())
+    fun webUiReachable(f: FoundDevice): Boolean = !WledAp.isApHost(f.host) || onDefaultAp(f)
+
+    /** Whether [f] can be added now: one on a WLED access point only while the phone is connected to it. */
+    fun canPick(f: FoundDevice): Boolean =
+        !WledAp.isApHost(f.host) || apConnector.state.value is WledApConnector.State.Connected || onDefaultAp(f)
+
+    private fun onDefaultAp(f: FoundDevice): Boolean =
+        WledAp.webUiReachable(f.host, f.network, apConnector.defaultApHandle())
 
     // ---- finder ----
 

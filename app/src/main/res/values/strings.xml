@@ -322,7 +322,6 @@
     <string name="roomsetup_remove_text">It is removed from this room (the WLED device itself is not changed). The room\'s map keeps the other strips.</string>
     <string name="roomsetup_remove">Remove from room</string>
     <string name="action_done">Done</string>
-    <string name="finder_adding_to">Adding to %s</string>
     <string name="finder_new_room">a new room</string>
     <string name="finder_scan_again">Search again</string>
     <plurals name="finder_searching">
@@ -339,8 +338,6 @@
     <string name="finder_via_scan">scan</string>
     <string name="finder_via_nodes">WLED node list</string>
     <string name="finder_via_address">address</string>
-    <string name="finder_which_help">Not sure which is which? Tap Blink and watch the strips, or let the camera tell them apart.</string>
-    <string name="finder_enter_address">Or enter an address</string>
     <string name="finder_no_wifi">Not connected to a Wi-Fi, Ethernet or hotspot: searching by mDNS only.</string>
     <string name="finder_no_ipv4">Connected, but this network gives the phone no IPv4 address (IPv6 only?). WLED needs IPv4, so it cannot be found or controlled over this network. Plug the ESP in by USB, or put the phone and the WLED on a network with IPv4: the phone\'s hotspot, another Wi-Fi or the WLED\'s own access point (WLED-AP).</string>
     <string name="finder_net">%1$s %2$s</string>
@@ -352,8 +349,6 @@
     <string name="finder_kind_hotspot">Hotspot</string>
     <string name="finder_kind_tethering">Tethering</string>
     <string name="finder_kind_custom">Range</string>
-    <string name="finder_more_open">Search other networks or ranges</string>
-    <string name="finder_more_title">Search further</string>
     <string name="finder_more_help">Large networks are searched only near the phone\'s own address. Search the rest, or a range of your own (mobile data is never searched).</string>
     <plurals name="finder_more_network">
         <item quantity="one">%1$s: %2$d more address</item>
@@ -364,7 +359,7 @@
     <string name="finder_range_invalid">Enter a range such as 192.168.2.0/24, 10.0.0.20-10.0.0.80 or 10.0.0.20-80.</string>
     <string name="finder_range_too_large">That is %1$d addresses; at most %2$d at a time.</string>
     <string name="finder_range_no_network">Only reachable over mobile data, which is never searched. Connect to a Wi-Fi first.</string>
-    <string name="finder_vpn_enter_range">Only a single address or all traffic: nothing to search automatically. Enter the range of the strips under \"Search further\".</string>
+    <string name="finder_vpn_enter_range">Only a single address or all traffic: nothing to search automatically. Enter the range of the strips under "Search another range".</string>
     <string name="finder_vpn_mobile">Not searched without a Wi-Fi or Ethernet (it could run over mobile data).</string>
     <string name="finder_found_on">on %s</string>
     <string name="finder_other_devices">Found elsewhere</string>
@@ -403,7 +398,6 @@
     <string name="msg_cannot_reach">%1$s is not reachable: %2$s</string>
     <string name="msg_not_wled">%s answers, but it is not a WLED device</string>
     <string name="msg_added">Added %s</string>
-    <string name="msg_other_room">Already in another room</string>
     <string name="msg_blink_failed">Blink failed: %s</string>
     <string name="color">Colour</string>
     <string name="color_n">Colour %d</string>
@@ -773,7 +767,6 @@
     <string name="walk_all_located">Every LED is located.</string>
     <!-- WLED's own access point (finder section, room) -->
     <string name="finder_kind_wled_ap">WLED access point</string>
-    <string name="ap_title">Connect directly to a WLED (WLED-AP)</string>
     <string name="ap_help">A WLED without Wi-Fi (or that cannot reach it) opens its own access point, \"WLED-AP\" by default, password \"wled1234\". Raumlicht can connect to it and control the WLED directly. That network has no internet: the phone may leave your Wi-Fi meanwhile, other apps keep using mobile data.</string>
     <string name="ap_ssid">Access point name</string>
     <string name="ap_ssid_hint">Empty: any whose name starts with \"WLED\". A renamed one: its name (or the start of it followed by *).</string>
@@ -870,4 +863,27 @@
     <string name="gif_err_play">The WLED could not play the animation, perhaps for lack of memory. The new file was removed.</string>
     <string name="gif_err_preset">The WLED has not confirmed the preset. The new file stays in case it is still being saved; if not, the next export removes it.</string>
     <string name="gif_err_preset_changed">The preset to replace was changed or deleted in the meantime. It was not overwritten.</string>
+    <plurals name="finder_add_strips">
+        <item quantity="one">Add %d strip</item>
+        <item quantity="other">Add %d strips</item>
+    </plurals>
+    <plurals name="msg_strips_added">
+        <item quantity="one">%d strip added.</item>
+        <item quantity="other">%d strips added.</item>
+    </plurals>
+    <string name="finder_title">Find strips</string>
+    <string name="finder_for_room">for %s</string>
+    <string name="finder_choose">Tick strips</string>
+    <string name="finder_not_listed">Not listed?</string>
+    <string name="finder_way_camera">Which strip is where? (camera)</string>
+    <string name="finder_way_usb">USB cable</string>
+    <string name="finder_way_ap">WLED\'s own Wi-Fi (WLED-AP)</string>
+    <string name="finder_way_address">Enter an address</string>
+    <string name="finder_way_range">Search another range</string>
+    <string name="finder_details_of">Details of %s</string>
+    <string name="finder_picked_before">Ticked before, not found now</string>
+    <string name="finder_ap_gone">its access point is not connected</string>
+    <string name="msg_in_other_room">%1$s is already in %2$s.</string>
+    <string name="state_open">unfolded</string>
+    <string name="state_closed">folded</string>
 </resources>

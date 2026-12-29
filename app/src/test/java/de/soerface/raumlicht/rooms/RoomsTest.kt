@@ -227,4 +227,36 @@ class RoomsTest {
         assertEquals(listOf(3f, 4f), sub.leds.map { it.x })
         assertEquals(listOf(0, 1), sub.leds.map { it.index })
     }
+
+    private fun device(host: String, mac: String, usb: Boolean = false) = RoomsEditor.NewDevice(host, info(mac), usb)
+
+    @Test
+    fun `adding several strips creates the room once and keeps their order`() {
+        val a = RoomsEditor.addAll(RoomsData(), "r9", "Attic", listOf(device("192.168.1.31", "a8032a000031"), device("192.168.1.30", "a8032a000030"), device("USB", "a8032a000032", usb = true)), newId)
+        val room = a.data.rooms.single()
+        assertEquals("Attic", room.name)
+        assertEquals(listOf("a8032a000031", "a8032a000030", "a8032a000032"), room.devices.map { it.id })
+        assertEquals(listOf(false, false, true), room.devices.map { it.usb })
+        assertEquals(3, a.names.size)
+        assertTrue(a.elsewhere.isEmpty())
+    }
+
+    @Test
+    fun `a strip of another room is reported, the others are added`() {
+        var data = RoomsEditor.createRoom(RoomsData(), "r1", "Kitchen")
+        data = RoomsEditor.addDevice(data, "r1", "192.168.1.30", info("a8032a000030"), newId)
+        val a = RoomsEditor.addAll(data, "r2", null, listOf(device("192.168.1.30", "a8032a000030"), device("192.168.1.31", "a8032a000031")), newId)
+        assertEquals(listOf("Kitchen"), a.elsewhere.map { it.room.name })
+        assertEquals(listOf("a8032a000031"), a.data.room("r2")!!.devices.map { it.id })
+        assertEquals(1, a.data.room("r1")!!.devices.size)
+    }
+
+    @Test
+    fun `nothing to add leaves no empty room behind`() {
+        var data = RoomsEditor.createRoom(RoomsData(), "r1", "Kitchen")
+        data = RoomsEditor.addDevice(data, "r1", "192.168.1.30", info("a8032a000030"), newId)
+        val a = RoomsEditor.addAll(data, "r2", "Attic", listOf(device("192.168.1.30", "a8032a000030")), newId)
+        assertEquals(data, a.data)
+        assertTrue(a.names.isEmpty())
+    }
 }

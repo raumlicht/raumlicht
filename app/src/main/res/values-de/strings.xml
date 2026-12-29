@@ -321,8 +321,7 @@
     <string name="roomsetup_remove_text">Er wird aus diesem Raum entfernt (das WLED-Gerät selbst bleibt unverändert). Die Karte behält die anderen Streifen.</string>
     <string name="roomsetup_remove">Aus dem Raum entfernen</string>
     <string name="action_done">Fertig</string>
-    <string name="finder_adding_to">Hinzufügen zu: %s</string>
-    <string name="finder_new_room">neuer Raum</string>
+    <string name="finder_new_room">einen neuen Raum</string>
     <string name="finder_scan_again">Erneut suchen</string>
     <plurals name="finder_searching">
         <item quantity="one">Suche per mDNS und in %d Adresse…</item>
@@ -338,8 +337,6 @@
     <string name="finder_via_scan">Suche</string>
     <string name="finder_via_nodes">WLED-Knotenliste</string>
     <string name="finder_via_address">Adresse</string>
-    <string name="finder_which_help">Nicht sicher, welcher Streifen wo ist? Tippe auf Blinken und schau auf die Streifen, oder lass die Kamera sie unterscheiden.</string>
-    <string name="finder_enter_address">Oder eine Adresse eingeben</string>
     <string name="finder_no_wifi">Nicht mit einem WLAN, Ethernet oder Hotspot verbunden: Suche nur per mDNS.</string>
     <string name="finder_no_ipv4">Verbunden, aber dieses Netz gibt dem Handy keine IPv4-Adresse (nur IPv6?). WLED braucht IPv4 und ist über dieses Netz weder zu finden noch zu steuern. Schließ den ESP per USB an oder bring Handy und WLED in ein Netz mit IPv4: den Hotspot des Handys, ein anderes WLAN oder den Access Point des WLED (WLED-AP).</string>
     <string name="finder_net">%1$s %2$s</string>
@@ -351,8 +348,6 @@
     <string name="finder_kind_hotspot">Hotspot</string>
     <string name="finder_kind_tethering">Tethering</string>
     <string name="finder_kind_custom">Bereich</string>
-    <string name="finder_more_open">Andere Netze oder Bereiche durchsuchen</string>
-    <string name="finder_more_title">Weiter suchen</string>
     <string name="finder_more_help">Große Netze werden nur nahe der eigenen Adresse durchsucht. Durchsuche den Rest oder einen eigenen Bereich (mobile Daten werden nie durchsucht).</string>
     <plurals name="finder_more_network">
         <item quantity="one">%1$s: %2$d weitere Adresse</item>
@@ -363,7 +358,7 @@
     <string name="finder_range_invalid">Gib einen Bereich ein, z. B. 192.168.2.0/24, 10.0.0.20-10.0.0.80 oder 10.0.0.20-80.</string>
     <string name="finder_range_too_large">Das sind %1$d Adressen; höchstens %2$d auf einmal.</string>
     <string name="finder_range_no_network">Nur über mobile Daten erreichbar, die werden nie durchsucht. Verbinde dich zuerst mit einem WLAN.</string>
-    <string name="finder_vpn_enter_range">Nur eine einzelne Adresse oder der ganze Verkehr: nichts automatisch zu durchsuchen. Trag den Bereich der Streifen unter „Weiter suchen“ ein.</string>
+    <string name="finder_vpn_enter_range">Nur eine einzelne Adresse oder der ganze Verkehr: nichts automatisch zu durchsuchen. Trag den Bereich der Streifen unter „Anderen Bereich durchsuchen“ ein.</string>
     <string name="finder_vpn_mobile">Ohne WLAN oder Ethernet nicht durchsucht (es könnte über mobile Daten laufen).</string>
     <string name="finder_found_on">in %s</string>
     <string name="finder_other_devices">Anderswo gefunden</string>
@@ -402,7 +397,6 @@
     <string name="msg_cannot_reach">%1$s nicht erreichbar: %2$s</string>
     <string name="msg_not_wled">%s antwortet, ist aber kein WLED-Gerät</string>
     <string name="msg_added">%s hinzugefügt</string>
-    <string name="msg_other_room">Schon in einem anderen Raum</string>
     <string name="msg_blink_failed">Blinken fehlgeschlagen: %s</string>
     <string name="color">Farbe</string>
     <string name="color_n">Farbe %d</string>
@@ -772,7 +766,6 @@
     <string name="walk_all_located">Alle LEDs sind verortet.</string>
     <!-- Eigener Access Point des WLED (Suche, Raum) -->
     <string name="finder_kind_wled_ap">WLED-Access-Point</string>
-    <string name="ap_title">Direkt mit einem WLED verbinden (WLED-AP)</string>
     <string name="ap_help">Ein WLED ohne WLAN (oder das sein WLAN nicht erreicht) öffnet einen eigenen Access Point, standardmäßig \"WLED-AP\" mit dem Passwort \"wled1234\". Raumlicht kann sich damit verbinden und das WLED direkt steuern. Dieses Netz hat kein Internet: Das Handy verlässt dabei eventuell dein WLAN, andere Apps nutzen weiter mobile Daten.</string>
     <string name="ap_ssid">Name des Access Points</string>
     <string name="ap_ssid_hint">Leer: jeder, dessen Name mit \"WLED\" beginnt. Umbenannt: sein Name (oder sein Anfang mit * dahinter).</string>
@@ -869,4 +862,27 @@
     <string name="gif_err_play">Das WLED konnte die Animation nicht abspielen, vielleicht aus Speichermangel. Die neue Datei wurde entfernt.</string>
     <string name="gif_err_preset">Das WLED hat das Preset nicht bestätigt. Die neue Datei bleibt, falls es noch gespeichert wird; sonst entfernt sie der nächste Export.</string>
     <string name="gif_err_preset_changed">Das Preset, das ersetzt werden sollte, wurde inzwischen geändert oder gelöscht. Es wurde nicht überschrieben.</string>
+    <plurals name="finder_add_strips">
+        <item quantity="one">%d Streifen hinzufügen</item>
+        <item quantity="other">%d Streifen hinzufügen</item>
+    </plurals>
+    <plurals name="msg_strips_added">
+        <item quantity="one">%d Streifen hinzugefügt.</item>
+        <item quantity="other">%d Streifen hinzugefügt.</item>
+    </plurals>
+    <string name="finder_title">Streifen finden</string>
+    <string name="finder_for_room">für %s</string>
+    <string name="finder_choose">Streifen ankreuzen</string>
+    <string name="finder_not_listed">Nicht dabei?</string>
+    <string name="finder_way_camera">Welcher Streifen ist wo? (Kamera)</string>
+    <string name="finder_way_usb">USB-Kabel</string>
+    <string name="finder_way_ap">Eigenes WLAN des WLED (WLED-AP)</string>
+    <string name="finder_way_address">Adresse eingeben</string>
+    <string name="finder_way_range">Anderen Bereich durchsuchen</string>
+    <string name="finder_details_of">Details zu %s</string>
+    <string name="finder_picked_before">Vorhin angekreuzt, gerade nicht gefunden</string>
+    <string name="finder_ap_gone">Access Point nicht verbunden</string>
+    <string name="msg_in_other_room">%1$s ist schon in %2$s.</string>
+    <string name="state_open">aufgeklappt</string>
+    <string name="state_closed">zugeklappt</string>
 </resources>
