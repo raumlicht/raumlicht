@@ -1188,8 +1188,11 @@ Play: internal testing gets every build of `main`, closed testing the tagged ver
   both directions).
 - It is the same code as the Play build of that commit: a **release build** (R8 optimized, not
   debuggable; debuggable builds run largely interpreted on recent Android versions, which made
-  the calibration ~50x slower on a Pixel 8a), signed with the public key in `keystore/`, so
+  the calibration ~50x slower on a Pixel 8a), signed with the private Raumlicht Dev key, so
   newer Dev builds install over older ones.
+- **Installed Raumlicht Dev before 2026-12-29?** Those builds were signed with the old, public
+  key and cannot be updated by the new ones: **⋮ > Export backup…** in the old one, uninstall
+  it, install the new APK, **⋮ > Import backup…**. Once; later Dev builds update normally.
 - The version shown at the bottom of the app (`0.1.<commit count>-<sha>`) tells which commit it is.
 - It can **export its log** (room **⋮ > Export log**, or in the settings): a text file through the
   share sheet with what the app did recently (stream statistics once a second, send errors, link
@@ -1246,10 +1249,37 @@ compile/targetSdk 37. All dependency versions live in `gradle/libs.versions.toml
 
 ### Signing
 
-Debug, dev and (without an upload key) release builds are signed with `keystore/debug.keystore`
-(passwords `android`, alias `androiddebugkey`). **This key is public** (it is in this repo); it exists so that APKs built
-on any machine install over each other, and the release build over earlier debug builds. Fine for
-an app sideloaded from our own release page.
+Debug builds, and dev and release builds without a private key, are signed with
+`keystore/debug.keystore` (passwords `android`, alias `androiddebugkey`). **This key is public**
+(it is in this repo, see `keystore/README.md`); it exists so that APKs built on any machine install
+over each other, and the release build over earlier debug builds. It never signs anything we
+publish.
+
+**Raumlicht Dev** (the APK on our Forgejo release) is signed with its own **private Dev key**
+(`CN=Raumlicht Dev`, certificate SHA-256
+`20a73b025c84ecb9574043d19fa7f4f72bd084eb7bb5d8d7c87ac8382e05281a`). Gradle takes it from the
+environment: `RAUMLICHT_DEV_KEYSTORE` (path), `RAUMLICHT_DEV_STORE_PASSWORD`,
+`RAUMLICHT_DEV_KEY_ALIAS`, `RAUMLICHT_DEV_KEY_PASSWORD`; without them `assembleDev` falls back to
+the public key, and `-Praumlicht.requireDevKey=true` makes it fail instead. In Forgejo CI
+(`dev-release.yml`) they come from the repository secrets (Settings > Actions > Secrets):
+
+| Secret | Value |
+|---|---|
+| `RAUMLICHT_DEV_KEYSTORE_B64` | the PKCS12 keystore, base64 in one line (`base64 -w0`) |
+| `RAUMLICHT_DEV_STORE_PASSWORD` | keystore password |
+| `RAUMLICHT_DEV_KEY_ALIAS` | key alias |
+| `RAUMLICHT_DEV_KEY_PASSWORD` | key password |
+
+The job decodes the keystore to a temporary file outside the checkout and deletes it at the end.
+On `main` (publishing) a missing secret fails the run; on other branches it only warns and builds
+with the public key. `scripts/publish-apk.sh` publishes only an APK signed with exactly the
+certificate above. Keep a backup of the keystore and its passwords outside the repo (a lost Dev
+key means every tester reinstalls once more; nothing on Google Play depends on it).
+
+Until 2026-12-29, Raumlicht Dev was signed with the public `keystore/debug.keystore` (certificate
+SHA-256 `5d548db9…9e7c`). That key is in the history, so it is **retired**: Dev APKs signed with it
+cannot be updated by the new ones. Export a backup in the old app, uninstall it, install the new
+Dev APK and import the backup (once).
 
 For **Google Play**, release builds (`bundleRelease`, `assembleRelease`) are signed with a private
 **upload key** when one is configured (`RAUMLICHT_UPLOAD_KEYSTORE`, `RAUMLICHT_UPLOAD_PASSWORD`,
@@ -1270,7 +1300,8 @@ compiler cannot drop it).
 Build types: `debug` (development, `de.soerface.raumlicht`, debuggable), `release` (the Play app,
 `de.soerface.raumlicht`; `bundleRelease` is what goes to Google Play) and `dev` (the release
 build as the separate app `de.soerface.raumlicht.dev`, "Raumlicht Dev": `applicationIdSuffix`,
-always the public key; its label and launcher icon are in `app/src/dev/res`).
+the private Dev key when configured, otherwise the public key; its label and launcher icon are
+in `app/src/dev/res`).
 
 ## Publish
 
@@ -1280,8 +1311,9 @@ scripts/publish-apk.sh
 
 Builds Raumlicht Dev (`assembleDev`) of the current (clean, pushed) `HEAD`, deletes the previous
 `latest` release and tag on code.soerface.de, recreates them at `HEAD` and uploads the APK as
-`raumlicht-dev-<sha>.apk` and `raumlicht-dev-latest.apk`. It always signs with the public debug
-key, even if a Play upload key is configured. Needs a Forgejo token with write access to the
+`raumlicht-dev-<sha>.apk` and `raumlicht-dev-latest.apk`. It signs with the private Dev key (see
+"Signing", needs the `RAUMLICHT_DEV_*` environment variables), never with the public debug key or
+the Play upload key, and checks the APK's certificate before uploading. Needs a Forgejo token with write access to the
 repo, from `$FORGEJO_TOKEN` or the file `$FORGEJO_TOKEN_FILE`
 (default `/run/secrets/soerface_forgejo_token`).
 
@@ -1298,7 +1330,7 @@ in [docs/play-release.md](docs/play-release.md) and `docs/play/`.
 ```
 flake.nix                      Nix dev shell (JDK, Android SDK)
 gradle/libs.versions.toml      dependency versions
-keystore/debug.keystore        public signing key (debug and release)
+keystore/debug.keystore        public signing key for local builds (never published ones)
 scripts/publish-apk.sh         build Raumlicht Dev + upload to the "latest" release
 scripts/play-upload.py         Google Play: upload, promote, staged rollout (CI)
 .forgejo/workflows/dev-release.yml  CI: main -> Raumlicht Dev as release "latest"

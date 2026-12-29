@@ -15,7 +15,9 @@ What was public once cannot be taken back. Issue #20 has the current state; need
 - The history is checked for secrets and private data.
 - **Raumlicht Dev has a new, private signing key.** `keystore/debug.keystore` is in the history and
   gets published with it; until the key is changed, anyone could sign an update for installed
-  Dev apps.
+  Dev apps. Done in the build and CI (README "Signing"): the history stays as it is, the old key
+  counts as public and is retired; needs the `RAUMLICHT_DEV_*` secrets in Forgejo and the first
+  Dev release signed with the new key before the mirror goes public.
 - No tags on unmerged work (next section).
 
 ## What gets published

@@ -4,7 +4,12 @@
 #   push to main      -> build + publish (skipped if only docs/** or *.md changed)
 #   Run workflow      -> on main: build + publish; on another branch: only build
 #
-# Uses the automatic job token and no repository secrets. Google Play is separate: play.yml.
+# Signed with the private Raumlicht Dev key from the repository secrets RAUMLICHT_DEV_KEYSTORE_B64
+# (the keystore, base64 in one line), RAUMLICHT_DEV_STORE_PASSWORD, RAUMLICHT_DEV_KEY_ALIAS and
+# RAUMLICHT_DEV_KEY_PASSWORD (README "Signing"). Without them a run on main fails, so no Dev APK
+# signed with the public keystore/debug.keystore is ever published again; a run on another branch
+# then builds with the public key and only warns. Publishing uses the automatic job token.
+# Google Play is separate: play.yml.
 name: Dev release
 
 on:
@@ -67,10 +72,37 @@ jobs:
           echo "versionCode will be $(git rev-list --count HEAD)"
 
       - name: Build Raumlicht Dev
+        env:
+          RAUMLICHT_DEV_KEYSTORE_B64: ${{ secrets.RAUMLICHT_DEV_KEYSTORE_B64 }}
+          RAUMLICHT_DEV_STORE_PASSWORD: ${{ secrets.RAUMLICHT_DEV_STORE_PASSWORD }}
+          RAUMLICHT_DEV_KEY_ALIAS: ${{ secrets.RAUMLICHT_DEV_KEY_ALIAS }}
+          RAUMLICHT_DEV_KEY_PASSWORD: ${{ secrets.RAUMLICHT_DEV_KEY_PASSWORD }}
+          PUBLISH: ${{ github.ref == 'refs/heads/main' }}
         run: |
           set -eu
-          ./gradlew --console=plain -Praumlicht.debugSigning=true assembleDev
+          missing=""
+          for name in RAUMLICHT_DEV_KEYSTORE_B64 RAUMLICHT_DEV_STORE_PASSWORD RAUMLICHT_DEV_KEY_ALIAS RAUMLICHT_DEV_KEY_PASSWORD; do
+            [ -n "$(printenv "$name" || true)" ] || missing="$missing $name"
+          done
+          if [ -z "$missing" ]; then
+            keydir="$(mktemp -d)"   # outside the checkout, so the tree stays clean
+            chmod 700 "$keydir"
+            echo "$keydir" > /tmp/raumlicht-dev-keydir
+            printf '%s' "$RAUMLICHT_DEV_KEYSTORE_B64" | base64 -d > "$keydir/dev.keystore"
+            unset RAUMLICHT_DEV_KEYSTORE_B64
+            export RAUMLICHT_DEV_KEYSTORE="$keydir/dev.keystore"
+            ./gradlew --console=plain -Praumlicht.debugSigning=true -Praumlicht.requireDevKey=true assembleDev
+          elif [ "$PUBLISH" = "true" ]; then
+            echo "::error::Missing repository secrets:$missing (Settings > Actions > Secrets; see README \"Signing\"). Not building: a Raumlicht Dev APK for publishing must be signed with the private Dev key, never with the public keystore/debug.keystore."
+            exit 1
+          else
+            echo "::warning::Missing repository secrets:$missing. Build only, signed with the public keystore/debug.keystore (does not install over published Raumlicht Dev APKs)."
+            unset RAUMLICHT_DEV_KEYSTORE_B64 RAUMLICHT_DEV_STORE_PASSWORD RAUMLICHT_DEV_KEY_ALIAS RAUMLICHT_DEV_KEY_PASSWORD
+            ./gradlew --console=plain -Praumlicht.debugSigning=true assembleDev
+          fi
           jq '{applicationId, version: .elements[0].versionName}' app/build/outputs/apk/dev/output-metadata.json
+          # The signing certificate (public): publish-apk.sh checks it against the expected one.
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs app/build/outputs/apk/dev/app-dev.apk | grep -i 'SHA-256'
 
       - name: Publish as release "latest"
         if: github.ref == 'refs/heads/main'
@@ -79,3 +111,8 @@ jobs:
           RAUMLICHT_NO_NIX: "1"
           SKIP_BUILD: "1"
         run: scripts/publish-apk.sh
+
+      - name: Remove the Dev key
+        if: always()
+        run: |
+          if [ -f /tmp/raumlicht-dev-keydir ]; then rm -rf "$(cat /tmp/raumlicht-dev-keydir)" /tmp/raumlicht-dev-keydir; fi

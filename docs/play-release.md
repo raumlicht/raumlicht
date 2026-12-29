@@ -6,8 +6,8 @@ keeps (Play App Signing); the upload key only proves to Play that a bundle comes
 lost upload key can be reset through Play support.
 
 The APK on our Forgejo release (`scripts/publish-apk.sh`) is a separate app, **Raumlicht Dev**
-(`de.soerface.raumlicht.dev`, build type `dev`, signed with the public key in `keystore/`, icon
-with a yellow DEV band). It installs next to the Play app with its own data; move rooms between
+(`de.soerface.raumlicht.dev`, build type `dev`, signed with its own private Raumlicht Dev key, see
+README "Signing"; icon with a yellow DEV band). It installs next to the Play app with its own data; move rooms between
 the two with **Export backup** / **Import backup**. See "Release flow" below.
 
 ## The upload key (once)
