@@ -1,5 +1,17 @@
 # Raumlicht
 
+Raumlicht erlaubt dir, deinen WLED Streifen "räumlich zu scannen" und darauf Effekte auszuführen.
+
+- Sourcecode ist öffentlich unter https://github.com/raumlicht/raumlicht einsehbar
+  - Issues kannst du aufmachen, aber wir entwickeln auf einer internen git Hosting Plattform
+- Es gibt die App auf Google Play, aktuell via internes Testprogramm. Schreib uns, wenn du dort hinein möchtest: https://play.google.com/apps/testing/de.soerface.raumlicht
+- Es wird sie demnächst noch auf Fdroid geben
+- Du kannst den aktuellen Dev Build direkt hier auf GitHub herunterladen: <PUT URL HERE>
+
+⚠️ Dieses Projekt ist komplett gevibecoded, unter Nutzung von Frontier-Modellen. Alles unterhalb der folgenden Linie wird komplett von LLMs maintained.
+
+---
+
 > **Reading this on GitHub?** That is a read-only mirror. Raumlicht is developed on our own Forgejo
 > server (code.soerface.de), which is not public at the moment. Issues here on GitHub are welcome;
 > please open an issue instead of a pull request. See
