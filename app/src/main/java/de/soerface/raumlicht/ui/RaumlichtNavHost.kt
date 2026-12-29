@@ -50,7 +50,6 @@ import de.soerface.raumlicht.ui.rooms.RoomsRoute
 import de.soerface.raumlicht.ui.rooms.RoomsViewModel
 import de.soerface.raumlicht.ui.rooms.SettingsRoute
 import de.soerface.raumlicht.ui.rooms.rememberNetworkGate
-import de.soerface.raumlicht.ui.test.TestRoute
 
 object Routes {
     /** Start: the rooms. */
@@ -65,8 +64,6 @@ object Routes {
     /** The 2D area and the 3D area of the open room. */
     const val FLAT = "2d"
     const val SPACE = "3d"
-    /** Device info and test patterns, opened from the room's page. */
-    const val TEST = "test"
     const val CALIBRATE = "calibrate"
     /** The 3D scan; what of a saved 3D map goes on is chosen there. */
     const val CALIBRATE_3D = "calibrate3d"
@@ -246,7 +243,6 @@ fun RaumlichtNavHost() {
                         onArea = { in3D -> enterArea(in3D, id) },
                         onScan = { in3D -> scan(id, in3D) },
                         onMap3D = { navController.navigate(Routes.MAP_3D) },
-                        onTest = { navController.navigate(Routes.TEST) },
                     )
                 }
                 composable(
@@ -277,9 +273,6 @@ fun RaumlichtNavHost() {
                         onAdded = { navController.navigate(Routes.room(it)) { popUpTo(Routes.ROOMS) } },
                         onIdentify = { navController.navigate(Routes.identify(null, finder = true)) },
                     )
-                }
-                composable(Routes.TEST) {
-                    TestRoute(viewModel = deviceViewModel, onBack = { navController.popBackStack() }, onCalibrate = { scan(session?.roomId ?: return@TestRoute, false) }, closes = false, onCalibrate3D = null)
                 }
                 composable(Routes.CALIBRATE_3D) {
                     Calibration3DRoute(deviceViewModel = deviceViewModel, onDone = { saved -> scanned(saved, true) })

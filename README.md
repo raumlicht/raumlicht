@@ -9,7 +9,7 @@ effects).
 Current state: group WLED devices into **rooms** (found on the Wi-Fi by the **WLED finder** or
 entered by IP; or try the built-in **demo rooms** with one or two simulated strips, no hardware
 needed), see each device's status, blink it, switch the room on and off, stream test patterns
-(off, dim white, rainbow, chase), **calibrate** (the camera watches the strips while the app
+(off, dim white, rainbow, chase), **scan** in 2D or 3D (the camera watches the strips while the app
 blinks LED patterns, and the app learns where every LED is) and **paint the strips by touch** on
 the resulting map or play **effects in space** on it.
 
@@ -17,13 +17,28 @@ LED output goes through WLED's realtime **DDP** stream (UDP port 4048), or as **
 **USB cable** (see "USB cable"); the JSON API is used for info and power only. On Android 17+ the
 app asks for the local network permission.
 
+## The screens
+
+The bar at the bottom has the highest level: **Rooms · 2D · 3D · Settings** (`ui/RaumlichtNavHost`,
+`ui/MainBar`). It is there on all main screens; only flows with an end (find strips, which strip
+is where, scan) fill the screen, with an X at the top left.
+
+- **Rooms**: the list; a room's page has its strips, its two maps (figures, scan, delete), the
+  tests (power, what is sent, test patterns) and "Delete room". Nothing connects by itself here:
+  "Connect" does, and so do scanning and going to 2D or 3D.
+- **2D** and **3D** are built alike (`ui/map/AreaScreen`): the room, Paint / Effects / Scenes, the map at
+  one size and what belongs to the tab. Each area keeps its own direction, centre, tool and view;
+  the area alone decides which map is used.
+- **Settings**: backup, colour correction, language, auto-stop, diagnostics.
+- In the code a scan is still called calibration (`ui/calibration`, `ui/calibration3d`).
+
 ## Rooms and several strips
 
 The start screen lists the **rooms** (setups such as "Living room"; the name is optional). A room
 holds any number of WLED devices, each with an optional name; a device belongs to exactly one
-room. Tap a room to open it: all its strips are used together, with **one map** for the whole
-room, and painting, effects and test patterns span all strips. The chips above the map switch
-between **All strips** and **one strip on its own** (its part of the room map, its own painting;
+room. In 2D and 3D all its strips are used together, with **one map** for the whole
+room, and painting, effects and test patterns span all strips. There one can also choose
+**one strip on its own** (its part of the room map, its own painting;
 the other strips go back to WLED). If a strip does not answer, the room opens with the others
 and says which one is missing ("Reconnect" tries again). If **none** answers, a room that has
 been connected before (its LED counts are saved) still opens, **offline**: the map, painting,
@@ -31,11 +46,11 @@ effects (live on the 2D and 3D map), scenes, playlist and paths all work, and on
 answers again (the 4 s status poll) it takes over whatever runs, without a tap. Only a room
 whose devices never answered cannot open.
 
-- **Room screen** (room menu "Strips", or "Strips & room" in the map menu): every device with a
-  status dot (green answers, red not reachable), LED count, RGB/RGBW, whether WLED shows our
-  stream (live), its address and MAC; **Blink** flashes it three times (through the room's stream
+- **Room page** (tap a room): every device with its state and LED count, unfolded RGB/RGBW,
+  whether WLED shows our stream (live), its address and MAC; **Blink** flashes it three times (through the room's stream
   if the room is open, else with a short stream of its own) and hands it back; rename, move
-  up/down, remove; add a device by host/IP or with the finder.
+  up/down, remove; add devices with the finder. If a map lacks a strip that was added later (or
+  whose LED count changed), its card says which (`rooms/MapSummary`).
 - **LED addressing**: the room's LEDs are numbered over its devices in list order (first strip
   0..n-1, then the second ...; `rooms/RoomAddressing`). The map, the 3D map and the painting store
   which devices they were made for, so reordering or removing a device keeps them; a new device
@@ -68,7 +83,7 @@ whose devices never answered cannot open.
   path; the capture measures the spread, see "Devices: largest switch time spread" in Details).
   Simulated with three strips and Wi-Fi lags of 20-180 ms: 100 % of the LEDs found, none wrong,
   4.8 s (without waiting: 45 %, 21 wrong).
-- **One strip again** (it moved, or it was added): the calibration screen offers "Whole room"
+- **One strip again** (it moved, or it was added): the 2D scan offers "Everything"
   or "Only <strip>" / "Add <strip>" when the room has a saved map. The whole room is captured
   as usual, and the other strips' LEDs that both pictures have place the new picture into the
   saved map (`calibration/MapMerge`: robust homography; a similarity with fewer than 10 such
@@ -78,9 +93,9 @@ whose devices never answered cannot open.
 - **Which strip is where?** (room screen, and in the finder): every device blinks a code of its
   own at the same time (all its LEDs at once: all-on, all-off, then ceil(log2(n + 1)) Gray-code
   frames, 4-6 frames for up to 7 devices, 2-3 s), captured like a calibration. The picture marks
-  each device that was in view; per device "Rename" / "Open alone" (room) or "Add" (finder).
+  each device that was in view; per device "Rename" / "Open alone" (room) or a tick box (finder).
   Devices out of view are listed as not seen. (`calibration/DeviceIdentifier`.)
-- In the single-strip view calibration is not offered.
+- Scanning always opens the whole room, never one strip on its own.
 - **Upgrade**: the device of the single-device app becomes the first room ("Room 1"); its map,
   photo, 3D map and painting keep their files (the room's storage key is the old host).
 
@@ -126,7 +141,7 @@ is, and shows the room it is already in. Sources, all at once:
   network is not swept and its row says "the VPN redirects the traffic". Blinking and streaming
   to a device there fail the same way while the VPN is up. A VPN with
   nothing to sweep (a /32 no route covers, a public or CGNAT address) is not left out but shown
-  with its address and the hint to enter a range under "Search further", prefilled with its /24
+  with its address and the hint to enter a range under "Search another range", prefilled with its /24
   (`ScanPlan.vpnHints`). **Mobile data is never swept**: cellular networks and interfaces
   (`rmnet*`, `ccmni*`, clat's `v4-*` …) are left out, and a VPN only counts while a Wi-Fi or
   Ethernet network is connected. A Wi-Fi or Ethernet without IPv4 (IPv6-only, or IPv6-mostly
@@ -272,6 +287,15 @@ anything for 4.3.2.x through the default routing.
   shows the dialog itself); without location Android does not tell the app the SSID it chose,
   which is why the name is asked from WLED. The request has to come from the foreground (it does:
   the finder, or opening a room).
+
+## Scanning
+
+2D and 3D share one flow (`ui/scan/ScanFrame`): **Align**, **Capture**, **Check**. The picture has one
+size through all of it, the main buttons are fixed at the bottom, the ring's X stops a capture,
+"Advanced" (experimental detection) and "Details" are folded. What to scan can be chosen in the
+first step if there is a saved map (2D: everything, only one strip; 3D: add views, only one strip,
+start fresh) and is fixed from the first capture. The saved map stays until "Save map"; leaving
+with captures that are not saved asks first.
 
 ## Calibration
 
@@ -631,22 +655,23 @@ indicator to shake it).
 
 ## 3D calibration
 
-For strips that are not flat (a tree, a shelf corner): "3D calibration" on the device screen,
-or "3D map" in the map screen's menu. Walk around the setup with the phone; between captures
+For strips that are not flat (a tree, a shelf corner): "Scan in 3D" on the room's page or in the
+3D area. Walk around the setup with the phone; between captures
 **the strip shows where work is left**: red blinking = not seen yet, amber pulsing = seen from
 one angle only, dim green = located. When the phone is steady for a second at a new spot
 (at least 15° from earlier views) with at least 3 blinking/pulsing LEDs in view, a short
-countdown runs and the view is captured by itself (toggle "Auto-capture", or "Capture now").
+countdown runs and the view is captured by itself (toggle "Auto-capture", or "Capture now"); this
+begins only after "Capture" in the first step.
 The camera keeps running; the next spot can be chosen while the view is analysed. After a
 capture the next one waits until the phone has moved to a new spot. The X in the capture
 progress ring cancels a running capture (no view is added). Finish when
-everything is located (or "Finish anyway"), check the 3D model (drag to orbit, pinch to zoom)
+everything is located (or before; the rest is guessed), check the 3D model (drag to orbit, pinch to zoom)
 and save. In demo mode a virtual camera walks around a simulated tree: drag around the ring
 under the preview. Details: `docs/3d-mapping.md`, "As built: phase 2a".
 
 **Several strips** (a room): the walk covers the whole room with one map; a view need not show
 all strips, it only has to share LEDs with views before it, so walk from one strip to the next
-with both in the picture for a few views. If a strip moved, "Redo <strip>" on the 3D map screen
+with both in the picture for a few views. If a strip moved, "Only <strip>" in the first step
 forgets where it was seen and continues the walk: capture it from a few angles, with a
 neighbouring strip in view. See `docs/3d-mapping.md`, "Several strips".
 
@@ -669,19 +694,17 @@ resets).
   saturation and brightness sliders or a hex code) and the eraser. The same row picks the colour of
   the single-colour effects and of path points. **Brightness** scales what is sent (the slider is
   squared, so low levels are usable).
-- **Fill all**, **Clear all**, **Recalibrate**. The overflow menu runs the test patterns (the map
-  shows their live colours; "Stop" returns to the painting), hands the strip back to WLED (the
-  map then shows the LEDs unlit, as WLED's own effect is on them, until you paint or start an
-  effect again; the painting is kept), switches power, and opens the device & test screen.
+- **Fill all**, **Clear all**. After handing the strips back to WLED the map shows the LEDs unlit
+  (WLED's own effect is on them) until you paint or start an effect again; the painting is kept.
+  Test patterns and power are on the room's page.
 - Every change is streamed over DDP (at most ~60 fps, with keep-alive). The painted state and the
   screen's settings are saved per room (`paint/<room key>.json`; one strip on its own:
   `paint/<room key>~<device>.json`) and sent again on the next connect (if anything is lit).
 
 ### 3D view
 
-With a 3D map the map screen has a **2D | 3D** switch over the map (the 3D view is the default;
-the choice is saved). A room with only a 3D map (no 2D calibration) opens the map screen too: its
-2D view is the 3D map seen from the front.
+The 3D area shows the 3D map. A room with only a 3D map has a 2D area too: the 3D map seen from
+the front.
 
 - The model: LEDs depth-sorted, nearer ones bigger and brighter, guessed (unseen) ones as rings,
   a floor ring with a small amber arrow on the room's **front**.
@@ -1307,16 +1330,18 @@ app/src/main/java/de/soerface/raumlicht/
   calibration/sim/             virtual camera (tests and demo mode)
   data/                        rooms (JSON), LED maps and paint (JSON files), old host setting (DataStore)
   ui/                          Compose screens, navigation, theme; DeviceViewModel owns the open room
-  ui/rooms/                    rooms list, room screen (devices), finder, identify screen
-  ui/test/                     LED test screen and patterns
-  ui/calibration/              calibration screen, CameraX capture
+  ui/rooms/                    rooms list, room page, finder, identify screen, settings
+  ui/test/                     test patterns and what the strips show
+  ui/scan/                     the frame both scans share
+  ui/calibration/              2D scan, CameraX capture
+  ui/calibration3d/            3D scan, the 3D model view
   map/                         map painting logic: geometry (2D and 3D), viewport, 3D camera and
                                picking, tools, light trail, streaming
   effects/                     effects in space: normalized positions (2D and 3D), effects, palettes
                                (built-in and custom), colour correction for the LEDs, player
   music/                       microphone, analysis (beat triggers, tempo, bands), reactions
   playlist/                    playlist runner, the foreground service for playing in the background
-  ui/map/                      map screen (touch painting, 2D and 3D view) and the small LED map view
+  ui/map/                      the 2D and 3D areas (touch painting, effects, scenes)
 app/src/test/                  JVM unit tests (WledClient, DDP bytes and timing, simulator incl.
                                DDP over loopback UDP, layouts, patterns, calibration end to end
                                against the virtual camera)

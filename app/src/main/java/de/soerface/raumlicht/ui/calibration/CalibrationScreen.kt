@@ -561,7 +561,7 @@ private fun CheckPanel(state: CalibrationUiState, onSave: (de.soerface.raumlicht
         if (notes.isNotEmpty()) Text(notes.joinToString(" "), style = MaterialTheme.typography.bodyMedium, color = Amber)
     }
     onLookAgain?.let {
-        OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.scan_look_again)) }
+        OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.calib_look_again)) }
     }
     // one strip was scanned, but the picture shows the others too
     if (merge != null && map != null && map.foundCount > 0) {

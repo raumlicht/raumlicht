@@ -18,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -26,8 +25,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -38,26 +39,26 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.soerface.raumlicht.BuildConfig
 import de.soerface.raumlicht.R
-import de.soerface.raumlicht.calibration.ExperimentalDetection
 import de.soerface.raumlicht.data.SettingsRepository
 import de.soerface.raumlicht.playlist.AutoStop
 import de.soerface.raumlicht.ui.DeviceViewModel
-import de.soerface.raumlicht.ui.calibration.ExperimentalDetectionSettings
 import de.soerface.raumlicht.ui.common.BannerKind
 import de.soerface.raumlicht.ui.common.StatusBanner
+import de.soerface.raumlicht.ui.common.StreamDiagnosticsDialog
 import de.soerface.raumlicht.ui.map.SectionHeader
 import de.soerface.raumlicht.ui.map.SwitchRow
 import de.soerface.raumlicht.ui.theme.RlIcons
 import kotlinx.coroutines.launch
 
-/** App settings: backup, LED colour correction, language, auto-stop, Labs (experimental detection), version. */
+/** App settings: backup, LED colour correction, language, auto-stop, version and diagnostics. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = remember { SettingsRepository(context.applicationContext) }
-    val detection by settings.experimentalDetection.collectAsState(initial = ExperimentalDetection())
+    val device by deviceViewModel.state.collectAsStateWithLifecycle()
+    var diagnostics by remember { mutableStateOf(false) }
     val colorCorrection by deviceViewModel.colorCorrection.collectAsStateWithLifecycle()
     val autoStop by settings.autoStop.collectAsState(initial = true)
     val backup by roomsViewModel.backup.collectAsStateWithLifecycle()
@@ -113,12 +114,10 @@ fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewMod
                 autoStop,
             ) { on -> scope.launch { settings.setAutoStop(on) } }
 
-            SectionHeader(stringResource(R.string.settings_labs))
-            Text(stringResource(R.string.settings_labs_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ExperimentalDetectionSettings(detection, { d -> scope.launch { settings.setExperimentalDetection(d) } }, Modifier.padding(vertical = 8.dp))
-
             SectionHeader(stringResource(R.string.settings_about))
             Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium)
+            // what the live stream to the open room does
+            if (device.session != null) SettingsItem(RlIcons.Info, stringResource(R.string.diag_title), null) { diagnostics = true }
             if (de.soerface.raumlicht.ui.common.LogExport.available) {
                 SettingsItem(RlIcons.Share, stringResource(R.string.log_export), stringResource(R.string.log_export_help)) {
                     de.soerface.raumlicht.ui.common.LogExport.share(context, deviceViewModel.streamDiagnostics())
@@ -133,6 +132,7 @@ fun SettingsRoute(roomsViewModel: RoomsViewModel, deviceViewModel: DeviceViewMod
         }
     }
 
+    if (diagnostics && device.session != null) StreamDiagnosticsDialog(deviceViewModel::streamDiagnostics) { diagnostics = false }
     backup.pending?.let { b ->
         val names = b.rooms?.rooms.orEmpty().mapIndexed { i, r -> roomLabel(r, i) }
         val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(b.manifest.createdAt))

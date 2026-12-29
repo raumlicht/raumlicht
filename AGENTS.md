@@ -9,6 +9,11 @@
   touch serialization, reflection or new libraries, check the release build too (R8 keep rules
   in `app/proguard-rules.pro`).
 - Unit tests: `nix develop -c ./gradlew testDebugUnitTest` (no WLED device needed)
+- Redesign test app (issue #17, until the redesign is merged): build type `preview`
+  (`de.soerface.raumlicht.preview`, "Raumlicht Vorschau"), built and published only by
+  `.forgejo/workflows/test-redesign.yml` on `clanker/redesign-overview` as the pre-release
+  `test-redesign` (approved by the owner); a push that changes `.forgejo/test-redesign.md` (the
+  release text) starts it. Before merging, remove the workflow and that file.
 - Dev release for the owner's phone: Forgejo CI (`.forgejo/workflows/dev-release.yml`) publishes
   every push to `main` (except docs-only) as the rolling release `latest` on code.soerface.de,
   asset `raumlicht-dev-latest.apk`. After a push, check that `latest` is at that commit; by hand

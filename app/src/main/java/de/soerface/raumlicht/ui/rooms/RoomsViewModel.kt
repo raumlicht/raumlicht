@@ -29,6 +29,7 @@ import de.soerface.raumlicht.discovery.WledApConnector
 import de.soerface.raumlicht.rooms.ApLink
 import de.soerface.raumlicht.wled.routedThrough
 import de.soerface.raumlicht.rooms.Mac
+import de.soerface.raumlicht.rooms.RoomMapSummaries
 import de.soerface.raumlicht.rooms.Room
 import de.soerface.raumlicht.rooms.RoomDevice
 import de.soerface.raumlicht.rooms.RoomsData
@@ -189,11 +190,33 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _summaries = MutableStateFlow<RoomMapSummaries?>(null)
+    /** The saved maps of the room whose page shows (see [loadSummaries]). */
+    val summaries: StateFlow<RoomMapSummaries?> = _summaries.asStateFlow()
+    private var summaryJob: Job? = null
+
+    fun loadSummaries(roomId: String) {
+        summaryJob?.cancel()
+        summaryJob = viewModelScope.launch {
+            val r = store.room(roomId) ?: return@launch
+            val flat = mapRepo.load(r.storageKey)
+            val space = mapRepo.load3D(r.storageKey)
+            _summaries.value = withContext(Dispatchers.Default) { RoomMapSummaries.of(r, flat, space) }
+        }
+    }
+
+    /** The map is being deleted (its file goes a moment later). */
+    fun forgetSummary(in3D: Boolean) {
+        summaryJob?.cancel()
+        _summaries.update { s -> if (in3D) s?.copy(space = null) else s?.copy(flat = null) }
+    }
+
     /** Deletes the 2D or 3D map of [room], which is not open. */
     fun deleteMap(room: Room, in3D: Boolean) {
         viewModelScope.launch {
             if (in3D) mapRepo.delete3D(room.storageKey) else mapRepo.delete(room.storageKey)
             refreshMaps()
+            loadSummaries(room.id)
         }
     }
 
@@ -418,16 +441,17 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Polls the devices of [roomId] while its setup screen shows (until [unwatch]). A WLED access
+     * Polls the devices of [roomId] while its page shows (until [unwatch]), without those of
+     * [except]: the open room polls its devices itself. A WLED access
      * point that is there is held meanwhile ([WledApConnector.SETUP]) if one of them is on one.
      */
-    fun watch(roomId: String) {
+    fun watch(roomId: String, except: Set<String> = emptySet()) {
         watchJob?.cancel()
-        _statuses.value = emptyMap()
+        _statuses.value = _statuses.value - except
         watchJob = viewModelScope.launch {
             while (isActive) {
                 val r = store.room(roomId) ?: break
-                val list = r.devices.filterNot { it.simulated }
+                val list = r.devices.filterNot { it.simulated || it.id in except }
                 if (list.any { it.viaAp }) apConnector.hold(WledApConnector.SETUP) else apConnector.release(WledApConnector.SETUP)
                 val saved = store.data()
                 val answers = coroutineScope {

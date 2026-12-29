@@ -67,7 +67,13 @@ jobs:
           echo "versionCode will be $(git rev-list --count HEAD)"
 
       - name: Unit tests
-        run: ./gradlew --console=plain testDebugUnitTest
+        # The capture simulations take long one after the other: several test classes side by side.
+        run: |
+          cat > /tmp/forks.gradle <<'E'
+          allprojects { tasks.withType(Test).configureEach { maxParallelForks = Math.max(1, Math.min(4, Runtime.runtime.availableProcessors().intdiv(2))) } }
+          E
+          nproc; free -m | head -2
+          ./gradlew --console=plain --init-script /tmp/forks.gradle testDebugUnitTest
 
       - name: Build Raumlicht Vorschau
         run: |

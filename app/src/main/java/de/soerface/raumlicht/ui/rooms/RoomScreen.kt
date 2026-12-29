@@ -4,12 +4,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -23,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,23 +42,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.soerface.raumlicht.R
 import de.soerface.raumlicht.rooms.Mac
+import de.soerface.raumlicht.rooms.MapSummary
+import de.soerface.raumlicht.rooms.RoomAddressing
 import de.soerface.raumlicht.rooms.RoomDevice
 import de.soerface.raumlicht.ui.DeviceStatus
+import de.soerface.raumlicht.ui.DeviceUiState
 import de.soerface.raumlicht.ui.DeviceViewModel
+import de.soerface.raumlicht.ui.Session
 import de.soerface.raumlicht.ui.common.BannerKind
 import de.soerface.raumlicht.ui.common.StatusBanner
 import de.soerface.raumlicht.ui.common.friendlyError
 import de.soerface.raumlicht.ui.common.labelRes
-import de.soerface.raumlicht.ui.map.MapQuality
 import de.soerface.raumlicht.ui.map.OnlineBadge
 import de.soerface.raumlicht.ui.map.QualityBadge
 import de.soerface.raumlicht.ui.map.SectionHeader
-import de.soerface.raumlicht.ui.map.quality
+import de.soerface.raumlicht.ui.map.qualityOf
+import de.soerface.raumlicht.ui.scan.ScanFold
+import de.soerface.raumlicht.ui.test.LayoutPreview
+import de.soerface.raumlicht.ui.test.StripPreview
 import de.soerface.raumlicht.ui.test.TestPattern
 import de.soerface.raumlicht.ui.theme.Amber
 import de.soerface.raumlicht.ui.theme.RlIcons
@@ -80,12 +91,10 @@ fun RoomRoute(
     onScan: (in3D: Boolean) -> Unit,
     /** The saved 3D map with its figures. */
     onMap3D: () -> Unit,
-    /** Test patterns and what the strips show. */
-    onTest: () -> Unit,
 ) {
     val data by roomsViewModel.rooms.collectAsStateWithLifecycle()
     val statuses by roomsViewModel.statuses.collectAsStateWithLifecycle()
-    val maps by roomsViewModel.maps.collectAsStateWithLifecycle()
+    val summaries by roomsViewModel.summaries.collectAsStateWithLifecycle()
     val message by roomsViewModel.message.collectAsStateWithLifecycle()
     val blinkingHost by roomsViewModel.blinking.collectAsStateWithLifecycle()
     val device by deviceViewModel.state.collectAsStateWithLifecycle()
@@ -94,13 +103,14 @@ fun RoomRoute(
     DisposableEffect(roomId) {
         // what the finder says about adding to this room stays until the page is left
         roomsViewModel.clearMessage(keepFor = roomId)
-        if (room?.demo != true) gate { roomsViewModel.watch(roomId) }
-        onDispose {
-            roomsViewModel.unwatch()
-            roomsViewModel.clearMessage()
-        }
+        onDispose { roomsViewModel.clearMessage() }
     }
-    LaunchedEffect(data, session?.id) { roomsViewModel.refreshMaps() }
+    val live = session?.devices.orEmpty().map { it.deviceId }.toSet()
+    DisposableEffect(roomId, live) {
+        if (room?.demo != true) gate { roomsViewModel.watch(roomId, except = live) }
+        onDispose { roomsViewModel.unwatch() }
+    }
+    LaunchedEffect(room, session?.id) { roomsViewModel.loadSummaries(roomId) }
     if (room == null) {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -184,35 +194,31 @@ fun RoomRoute(
             if (room.devices.isNotEmpty()) {
                 SectionHeader(stringResource(R.string.room_maps))
                 val whole = session != null && session.soloDeviceId == null
-                val kinds = if (whole) MapKinds(device.ledMap != null, device.ledMap3D != null) else maps[room.id] ?: MapKinds()
-                listOf(false, true).forEach { in3D ->
-                    val m2 = device.ledMap?.takeIf { whole && !in3D }
-                    val m3 = device.ledMap3D?.takeIf { whole && in3D }
+                val saved = summaries?.takeIf { it.roomId == room.id }
+                val now = RoomAddressing.of(room.devices.filter { it.ledCount > 0 })
+                // the open room's maps are newer than what was read from the files
+                val flat = device.ledMap?.takeIf { whole }?.let { MapSummary.of(it, now) } ?: saved?.flat
+                val space = device.ledMap3D?.takeIf { whole }?.let { MapSummary.of(it, now) } ?: saved?.space
+                // (not drawn before the files are read: nothing jumps)
+                if (whole || saved != null) listOf(false to flat, true to space).forEach { (in3D, map) ->
                     MapCard(
                         in3D = in3D,
-                        scanned = if (in3D) kinds.space else kinds.flat,
-                        next = !kinds.flat && !kinds.space,
-                        figures = m2?.let { stringResource(R.string.setup_map_found, it.foundCount, it.ledCount) }
-                            ?: m3?.let { stringResource(R.string.setup_map_found, it.locatedCount, it.ledCount) + " · " + pluralStringResource(R.plurals.map3d_views, it.views.size, it.views.size) },
-                        quality = m2?.quality() ?: m3?.quality(),
+                        map = map,
+                        // no map at all: scanning is the next step
+                        next = flat == null && space == null,
+                        nameOf = { id -> room.device(id)?.label ?: id },
                         onOpen = { onArea(in3D) },
                         onScan = { onScan(in3D) },
-                        onShow = if (m3 != null) onMap3D else null,
+                        onShow = if (in3D && whole && device.ledMap3D != null) onMap3D else null,
                         onDelete = { deletingMap = in3D },
                     )
                 }
             }
 
-            if (session != null) {
+            if (room.devices.isNotEmpty()) {
                 SectionHeader(stringResource(R.string.room_test))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                        listOf(TestPattern.RAINBOW, TestPattern.CHASE, TestPattern.WHITE, TestPattern.OFF).forEach { p ->
-                            FilterChip(selected = device.pattern == p, onClick = { deviceViewModel.setPattern(p.takeIf { device.pattern != p }) }, label = { Text(stringResource(p.labelRes())) })
-                        }
-                    }
-                    TextButton(onClick = onTest) { Text(stringResource(R.string.action_more)) }
-                }
+                if (session == null) OutlinedButton(onClick = onConnect, enabled = !device.loading, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.room_connect)) }
+                else TestSection(device, session, deviceViewModel)
             }
             if (!room.demo) TextButton(onClick = { deletingRoom = true }, modifier = Modifier.padding(top = 16.dp)) {
                 Icon(RlIcons.Delete, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
@@ -267,6 +273,7 @@ fun RoomRoute(
             onDismiss = { deletingMap = null },
             onConfirm = {
                 deletingMap = null
+                roomsViewModel.forgetSummary(in3D)
                 when {
                     session == null || session.soloDeviceId != null -> {
                         if (session != null) deviceViewModel.disconnect()
@@ -336,16 +343,44 @@ private fun StripItem(
     }
 }
 
+/** What shows that the strips work: power, what is sent right now, the test patterns. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TestSection(device: DeviceUiState, session: Session, viewModel: DeviceViewModel) {
+    val frame by viewModel.preview.collectAsStateWithLifecycle()
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().toggleable(session.on == true, enabled = session.on != null, role = Role.Switch, onValueChange = viewModel::setOn),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.test_power), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(checked = session.on == true, onCheckedChange = null, enabled = session.on != null)
+            }
+            Text(stringResource(if (session.demo) R.string.test_preview_demo else R.string.test_preview_sent), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            StripPreview(frame)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TestPattern.entries.forEach { p ->
+                    FilterChip(selected = device.pattern == p, onClick = { viewModel.setPattern(p.takeIf { device.pattern != p }) }, label = { Text(stringResource(p.labelRes())) })
+                }
+            }
+            OutlinedButton(onClick = { viewModel.setPattern(null) }, enabled = device.pattern != null, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.test_stop_streaming)) }
+            session.layout?.let { layout ->
+                ScanFold(stringResource(R.string.test_layout)) { LayoutPreview(layout, frame) }
+            }
+        }
+    }
+}
+
 /** The 2D or the 3D map: the scan as the next step while there is none, else open, scan again, delete. */
 @Composable
 private fun MapCard(
     in3D: Boolean,
-    scanned: Boolean,
+    /** Null: not scanned. */
+    map: MapSummary?,
     /** The room has no map at all: scanning is the next step. */
     next: Boolean,
-    /** "389 of 389 LEDs", known while the room is connected. */
-    figures: String?,
-    quality: MapQuality?,
+    nameOf: (deviceId: String) -> String,
     onOpen: () -> Unit,
     onScan: () -> Unit,
     onShow: (() -> Unit)?,
@@ -353,20 +388,26 @@ private fun MapCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = if (next) androidx.compose.foundation.BorderStroke(1.dp, Amber) else null,
+        border = if (next || map?.fits == false) androidx.compose.foundation.BorderStroke(1.dp, Amber) else null,
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (in3D) RlIcons.Cube else RlIcons.Image, null, tint = if (next) Amber else MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Text(stringResource(if (in3D) R.string.nav_3d else R.string.nav_2d), style = MaterialTheme.typography.titleMedium)
-                    val text = if (scanned) figures else stringResource(if (in3D) R.string.scan_what_3d else R.string.scan_what_2d)
-                    text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    val text = when {
+                        map == null -> stringResource(if (in3D) R.string.scan_what_3d else R.string.scan_what_2d)
+                        map.missing.isNotEmpty() -> stringResource(R.string.map_missing, map.missing.joinToString { nameOf(it) })
+                        !map.fits -> stringResource(R.string.map_other_strips)
+                        else -> stringResource(R.string.setup_map_found, map.found, map.total) +
+                            if (map.views > 0) " · " + pluralStringResource(R.plurals.map3d_views, map.views, map.views) else ""
+                    }
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = if (map?.fits == false) Amber else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                quality?.let { QualityBadge(it) }
-                if (scanned) IconButton(onClick = onDelete) { Icon(RlIcons.Delete, contentDescription = stringResource(if (in3D) R.string.map_delete_3d else R.string.map_delete_2d), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (map?.fits == true) QualityBadge(qualityOf(map.found, map.total))
+                if (map != null) IconButton(onClick = onDelete) { Icon(RlIcons.Delete, contentDescription = stringResource(if (in3D) R.string.map_delete_3d else R.string.map_delete_2d), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            if (scanned) {
+            if (map?.fits == true) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(onClick = onOpen, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_open), maxLines = 1) }
                     OutlinedButton(onClick = onScan, modifier = Modifier.weight(1f)) { Text(stringResource(if (in3D) R.string.scan_more_3d else R.string.scan_again_2d), maxLines = 1) }
@@ -377,7 +418,7 @@ private fun MapCard(
                     Icon(RlIcons.Camera, null, Modifier.size(18.dp))
                     Text(stringResource(if (in3D) R.string.scan_3d else R.string.scan_2d), Modifier.padding(start = 8.dp))
                 }
-                if (next) Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) { label() }
+                if (next || map != null) Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) { label() }
                 else OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth()) { label() }
             }
         }

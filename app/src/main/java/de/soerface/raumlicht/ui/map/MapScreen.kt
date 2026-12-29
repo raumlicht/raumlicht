@@ -88,7 +88,6 @@ import de.soerface.raumlicht.ui.DeviceUiState
 import de.soerface.raumlicht.ui.DeviceViewModel
 import de.soerface.raumlicht.ui.common.labelRes
 import de.soerface.raumlicht.ui.rooms.OfflineRed
-import de.soerface.raumlicht.ui.rooms.RoomViewBar
 import de.soerface.raumlicht.ui.rooms.StatusDot
 import de.soerface.raumlicht.ui.EffectsUiState
 import de.soerface.raumlicht.ui.MapMode
