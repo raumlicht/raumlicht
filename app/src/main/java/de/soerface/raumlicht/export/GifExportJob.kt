@@ -21,14 +21,23 @@ sealed interface GifExportState {
     /**
      * Ready to start; [own] are the animations saved earlier, with the space each choice leaves (key null: a new one).
      * Without [canAdd] every preset number is taken: only replacing works.
+     * The WLED starts with preset [boot] (0: none, null: unknown) named [bootName]; [bootFree]: it may become ours by default.
      */
-    data class Ready(val own: List<WledPresets.Own>, val budgets: Map<Int?, Int>, val whiteLeds: Boolean, val canAdd: Boolean) : GifExportState
+    data class Ready(
+        val own: List<WledPresets.Own>,
+        val budgets: Map<Int?, Int>,
+        val whiteLeds: Boolean,
+        val canAdd: Boolean,
+        val boot: Int?,
+        val bootName: String?,
+        val bootFree: Boolean,
+    ) : GifExportState
     data class Rendering(val progress: Float) : GifExportState
     data class Uploading(val progress: Float) : GifExportState
 
     /** The preset is being saved: that cannot be cancelled. */
     data object Saving : GifExportState
-    data class Done(val preset: Int, val seconds: Double, val fps: Double, val bytes: Int, val exact: Boolean) : GifExportState
+    data class Done(val preset: Int, val seconds: Double, val fps: Double, val bytes: Int, val exact: Boolean, val start: StartPreset) : GifExportState
 
     /** [problem] null: [detail] is a network error. [oldRemoved]: the animation to replace is gone already. */
     data class Failed(val problem: GifProblem?, val detail: String?, val oldRemoved: Boolean = false) : GifExportState
@@ -60,15 +69,15 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
         val canAdd = p.presets.free != null
         if (!canAdd && p.presets.own.isEmpty()) throw GifExportException(GifProblem.NO_FREE_PRESET)
         val choices: List<Int?> = p.presets.own.map { it.id } + null
-        _state.value = GifExportState.Ready(p.presets.own, choices.associateWith { p.budget(it) }, p.info.leds.rgbw, canAdd)
+        _state.value = GifExportState.Ready(p.presets.own, choices.associateWith { p.budget(it) }, p.info.leds.rgbw, canAdd, p.boot, p.boot?.let { p.presets.name(it) }, p.bootFree)
     }
 
     fun fail(problem: GifProblem) {
         _state.value = GifExportState.Failed(problem, null)
     }
 
-    /** Renders, uploads and saves as preset [name], in place of our preset [replace] or as a new one. */
-    fun start(name: String, replace: Int?) {
+    /** Renders, uploads and saves as preset [name], in place of our preset [replace] or as a new one; with [boot] as the start preset. */
+    fun start(name: String, replace: Int?, boot: Boolean) {
         val r = request ?: return
         val p = plan ?: return
         val installer = WledGifInstaller(r.wled)
@@ -87,13 +96,13 @@ class GifExportJob(private val scope: CoroutineScope, private val worker: Corout
             _state.value = GifExportState.Uploading(0f)
             r.stopStream()
             val saving = { _state.update { s -> if (s is GifExportState.Uploading) GifExportState.Saving else s } }
-            val preset = installer.install(p, gif.bytes, name, replace, System.currentTimeMillis(), saving) {
+            val saved = installer.install(p, gif.bytes, name, replace, System.currentTimeMillis(), boot, saving) {
                 // from another thread, as above
                 _state.update { s -> if (s is GifExportState.Uploading) GifExportState.Uploading(it) else s }
             }
             // closed while the preset was being saved: that is finished, but the dialog stays closed
             ensureActive()
-            _state.value = GifExportState.Done(preset, gif.seconds, gif.fps, gif.bytes.size, gif.exact)
+            _state.value = GifExportState.Done(saved.preset, gif.seconds, gif.fps, gif.bytes.size, gif.exact, saved.start)
         }
     }
 

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +29,7 @@ import androidx.compose.ui.window.DialogProperties
 import de.soerface.raumlicht.R
 import de.soerface.raumlicht.export.GifExportState
 import de.soerface.raumlicht.export.GifProblem
+import de.soerface.raumlicht.export.StartPreset
 import de.soerface.raumlicht.export.WledGif
 import de.soerface.raumlicht.rooms.RoomDevice
 import de.soerface.raumlicht.ui.Session
@@ -67,10 +69,13 @@ internal fun GifProblem.textRes(): Int = when (this) {
 
 /** "Save on WLED": what is saved where, the progress (can be cancelled) and the result. */
 @Composable
-fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, Int?) -> Unit, onClose: () -> Unit) {
+fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, Int?, Boolean) -> Unit, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     // a new preset unless the user picks one to replace
     var replace by remember { mutableStateOf<Int?>(null) }
+    // on unless the WLED starts with a preset of the user's own: that is only replaced if asked to
+    val bootFree = (state as? GifExportState.Ready)?.bootFree
+    var boot by remember(bootFree) { mutableStateOf(bootFree ?: true) }
     val saving = state is GifExportState.Saving
     val working = state is GifExportState.Rendering || state is GifExportState.Uploading || saving
     AlertDialog(
@@ -98,6 +103,14 @@ fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, 
                             }
                             if (replace != null) Text(stringResource(R.string.gif_replace_note), style = MaterialTheme.typography.bodySmall)
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { boot = !boot }) {
+                            Checkbox(checked = boot, onCheckedChange = { boot = it })
+                            Text(stringResource(R.string.gif_boot), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        val current = state.boot
+                        if (!state.bootFree && current != null && current > 0) {
+                            Text(stringResource(R.string.gif_boot_current, current, state.bootName ?: ""), style = MaterialTheme.typography.bodySmall)
+                        }
                         if (state.whiteLeds) Text(stringResource(R.string.gif_white), style = MaterialTheme.typography.bodySmall)
                     }
                     is GifExportState.Done -> {
@@ -106,6 +119,7 @@ fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, 
                             stringResource(if (state.exact) R.string.gif_result_loop else R.string.gif_result_fade, "%.1f".format(state.seconds), state.fps.roundToInt(), (state.bytes + 999) / 1000),
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        Text(startText(state.start), style = MaterialTheme.typography.bodySmall)
                     }
                     is GifExportState.Failed -> {
                         val p = state.problem
@@ -124,7 +138,7 @@ fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, 
         },
         confirmButton = {
             if (state is GifExportState.Ready) {
-                TextButton(onClick = { onStart(name.ifBlank { defaultName }, replace) }, enabled = (replace != null || state.canAdd) && (state.budgets[replace] ?: 0) > 0) { Text(stringResource(R.string.action_save)) }
+                TextButton(onClick = { onStart(name.ifBlank { defaultName }, replace, boot) }, enabled = (replace != null || state.canAdd) && (state.budgets[replace] ?: 0) > 0) { Text(stringResource(R.string.action_save)) }
             }
         },
         dismissButton = {
@@ -132,6 +146,20 @@ fun WledGifDialog(state: GifExportState, defaultName: String, onStart: (String, 
             TextButton(onClick = onClose, enabled = !saving) { Text(stringResource(if (open) R.string.action_cancel else R.string.action_close)) }
         },
     )
+}
+
+/** Whether the saved animation plays when the WLED starts. */
+@Composable
+private fun startText(start: StartPreset): String = when (start) {
+    StartPreset.Set -> stringResource(R.string.gif_boot_set)
+    is StartPreset.Other -> when {
+        start.boot == null -> stringResource(R.string.gif_boot_not_set)
+        start.name == null -> stringResource(R.string.gif_boot_none)
+        else -> stringResource(R.string.gif_boot_other, start.boot, start.name)
+    }
+    is StartPreset.Kept ->
+        if (start.name == null) stringResource(R.string.gif_boot_refused) else stringResource(R.string.gif_boot_kept, start.boot, start.name)
+    is StartPreset.Failed -> stringResource(R.string.gif_boot_failed, start.detail)
 }
 
 @Composable

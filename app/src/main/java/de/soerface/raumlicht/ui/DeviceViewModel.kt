@@ -2208,7 +2208,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun startGifExport(name: String, replace: Int?) = gifExport.start(name, replace)
+    fun startGifExport(name: String, replace: Int?, boot: Boolean) = gifExport.start(name, replace, boot)
 
     fun closeGifExport() = gifExport.close()
 
