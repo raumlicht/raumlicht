@@ -31,8 +31,9 @@ Forgejo runs `git push -f --mirror` with one refspec per branch in the filter, p
   something like `test-redesign`, remember that the tag is public. `latest` moves with every dev
   release, on GitHub too.
 - **Not** other branches, and not pull request refs (`refs/pull/*`).
-- **Not** releases and their APKs: only the tag appears on GitHub. The download links in the
-  README lead to Forgejo and need a login while the repository there is private.
+- **Not** releases and their APKs: only the tag appears on GitHub. The GitHub release `latest`
+  with `raumlicht-dev-latest.apk` (the README's download link) is updated by Forgejo CI instead
+  (`scripts/publish-apk-github.sh`, README "Publish").
 - **The wiki**, if ours has pages and GitHub's is switched on when the mirror is added. Switch it
   off on GitHub first.
 

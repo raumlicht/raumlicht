@@ -97,7 +97,7 @@ changes there are reviewed.
 
 | What | Where it goes | Who sees it |
 |---|---|---|
-| push to `main` (not docs-only), `.forgejo/workflows/dev-release.yml`; or `scripts/publish-apk.sh` by hand | Forgejo release `latest`: `raumlicht-dev-latest.apk` | anyone with the link; devices without Google, or Dev next to Play |
+| push to `main` (not docs-only), `.forgejo/workflows/dev-release.yml`; or `scripts/publish-apk.sh` by hand | Forgejo release `latest`: `raumlicht-dev-latest.apk`, copied to the GitHub release `latest` | anyone with the link; devices without Google, or Dev next to Play |
 | push to `main` | Play **internal testing**, rolled out | internal testers (up to 100, instant, no review) |
 | tag `v*` | Play **closed testing** (track `alpha`), rolled out | closed testers (opt-in link; Google reviews it) |
 | "Google Play" workflow, mode `promote` | Play **production**, staged | everyone, after Google's review |
@@ -112,6 +112,8 @@ the workflow offers only testing tracks, and `scripts/play-upload.py upload` ref
 ".dev"`, label "Raumlicht Dev", icon from `app/src/dev/res`) and replaces the rolling release
 `latest` with `raumlicht-dev-latest.apk` and `raumlicht-dev-<sha>.apk`. It is for devices
 without Google and for running the newest build next to the Play version; testers use Play.
+In CI, `scripts/publish-apk-github.sh` then copies it to the public GitHub release `latest` as
+`raumlicht-dev-latest.apk` (secret `GH_RELEASE_TOKEN`, README "Publish").
 The Play bundle is not affected: `bundleRelease` is still `de.soerface.raumlicht` (never change
 that, Play identifies the app by it).
 

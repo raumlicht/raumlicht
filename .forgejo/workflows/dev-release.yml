@@ -1,5 +1,6 @@
 # Raumlicht Dev: build the dev APK and publish it as the rolling Forgejo release "latest"
-# (scripts/publish-apk.sh), so testers don't have to wait for Google Play.
+# (scripts/publish-apk.sh), so testers don't have to wait for Google Play, and copy the APK to the
+# public GitHub release "latest" (scripts/publish-apk-github.sh), the download link in the README.
 #
 #   push to main      -> build + publish (skipped if only docs/** or *.md changed)
 #   Run workflow      -> on main: build + publish; on another branch: only build
@@ -8,7 +9,10 @@
 # (the keystore, base64 in one line), RAUMLICHT_DEV_STORE_PASSWORD, RAUMLICHT_DEV_KEY_ALIAS and
 # RAUMLICHT_DEV_KEY_PASSWORD (README "Signing"). Without them a run on main fails, so no Dev APK
 # signed with the public keystore/debug.keystore is ever published again; a run on another branch
-# then builds with the public key and only warns. Publishing uses the automatic job token.
+# then builds with the public key and only warns. Publishing on Forgejo uses the automatic job
+# token; GitHub uses the secret GH_RELEASE_TOKEN (fine-grained token of soerface-agent,
+# raumlicht/raumlicht only, Contents: Read and write; expires 2027-12-29). Without it that step is
+# skipped with a warning; if it fails, the Forgejo release is already published.
 # Google Play is separate: play.yml.
 name: Dev release
 
@@ -111,6 +115,13 @@ jobs:
           RAUMLICHT_NO_NIX: "1"
           SKIP_BUILD: "1"
         run: scripts/publish-apk.sh
+
+      - name: Publish on GitHub as release "latest"
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_RELEASE_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: scripts/publish-apk-github.sh
 
       - name: Remove the Dev key
         if: always()
