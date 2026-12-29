@@ -51,6 +51,8 @@ class MainActivity : ComponentActivity() {
 
     /** The notification was tapped: to what plays. */
     private fun takeRequest(intent: Intent?) {
+        // opened from the recent apps: Android repeats the intent the app was started with back then
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (intent?.getBooleanExtra(AppRequests.EXTRA_PLAYING, false) == true) AppRequests.target.value = AppRequests.Target.PLAYING
     }
 

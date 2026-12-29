@@ -35,6 +35,7 @@ import de.soerface.raumlicht.rooms.RoomDevice
 import de.soerface.raumlicht.rooms.RoomsData
 import de.soerface.raumlicht.rooms.RoomsEditor
 import de.soerface.raumlicht.ui.DeviceStatus
+import de.soerface.raumlicht.ui.map.MapViews
 import de.soerface.raumlicht.wled.Blink
 import de.soerface.raumlicht.wled.DdpOutput
 import de.soerface.raumlicht.wled.WledClient
@@ -52,6 +53,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
@@ -180,6 +183,9 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     private val _maps = MutableStateFlow<Map<String, MapKinds>>(emptyMap())
     /** The kind of map of each saved room, by room id (refreshed by [refreshMaps]). */
     val maps: StateFlow<Map<String, MapKinds>> = _maps.asStateFlow()
+
+    /** How each room's maps are looked at (zoom, camera), by room and single strip: kept when the phone is turned. */
+    val mapViews = HashMap<String, MapViews>()
 
     fun refreshMaps() {
         viewModelScope.launch {
@@ -555,6 +561,16 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
     val usbEntries: StateFlow<List<UsbEntry>> = usbWled.hub.entries
     val usbSupported: Boolean get() = usbWled.supported
 
+    /**
+     * Whether what was just plugged in is not one of the rooms' USB strips; waits a while for it to
+     * answer (it may still boot). Without USB strips anything plugged in is new.
+     */
+    suspend fun newStripPluggedIn(): Boolean {
+        val data = store.data()
+        if (data.rooms.none { r -> r.devices.any { it.usb } }) return true
+        return withTimeoutOrNull(PLUGGED_IN_MILLIS) { usbEntries.mapNotNull { UsbPlugged.isNew(it, data) }.first() } ?: false
+    }
+
     /** Looks for plugged-in devices now (the finder does it every few seconds, in case a broadcast was missed). */
     fun usbRefresh() = usbWled.refresh()
 
@@ -569,6 +585,8 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 store.update { RoomsEditor.addUsbDevice(it, roomId, info) }
                 _message.value = RoomsMessage(app.getString(R.string.msg_added_usb, info.name.ifBlank { "WLED" }), isError = false)
+            } catch (e: RoomsEditor.DeviceInOtherRoom) {
+                _message.value = RoomsMessage(app.getString(R.string.msg_in_other_room, e.device.label, nameOf(e.room, store.data())))
             } catch (e: Exception) {
                 _message.value = RoomsMessage(e.message ?: e.toString())
             }
@@ -854,6 +872,9 @@ class RoomsViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         const val MDNS_MILLIS = 8_000L
+
+        /** How long a WLED that was plugged in may take to boot and answer. */
+        const val PLUGGED_IN_MILLIS = 10_000L
 
         /** How long the finder waits for Android's AP dialog and the connection. */
         const val AP_WAIT_MILLIS = 120_000L

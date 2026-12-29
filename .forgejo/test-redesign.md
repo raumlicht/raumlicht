@@ -14,6 +14,10 @@
 
 **Seit 0.1.202**
 - 2D-Scan: Abbrechen beim zweiten Blick beendet ihn sauber, bevor etwas anderes die Streifen ansteuert
+- Raumseite: „Verbinden“ öffnet den Raum im zuletzt benutzten Bereich, nicht mehr immer in 2D
+- USB: Ein zweites, neues WLED am Kabel öffnet „Streifen finden“ auch dann, wenn schon ein USB-Streifen eingerichtet ist
+- Räume: Hat ein Raum nur eine 3D-Karte, zeigt „2D“ sie von vorn, statt gleich einen Scan zu starten
+- Zoom und Blick bleiben beim Drehen des Handys erhalten
 
 **Noch offen**
 - Alle Seiten sind umgebaut. Offen sind eure Rückmeldungen aus dem Test (Testliste in [#17](https://code.soerface.de/raumlicht/raumlicht/issues/17#issuecomment-505))

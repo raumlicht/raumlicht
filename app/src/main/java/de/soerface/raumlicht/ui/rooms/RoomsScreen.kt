@@ -244,7 +244,8 @@ private fun RoomCard(
                 Icon(RlIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
             }
             if (room.devices.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                AreaButton(false, maps.flat, maps.flat || maps.space, onArea, onScan, Modifier.weight(1f))
+                // (with only a 3D map, 2D shows that one from the front)
+                AreaButton(false, maps.flat || maps.space, maps.flat || maps.space, onArea, onScan, Modifier.weight(1f))
                 AreaButton(true, maps.space, maps.flat || maps.space, onArea, onScan, Modifier.weight(1f))
             }
         }

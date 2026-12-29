@@ -148,7 +148,8 @@ object Presets {
                 // (u, v) has y down: a turn by +a there turns the screen angle by -a
                 val turn = Math.toDegrees(fit.angle.toDouble()).toFloat()
                 fun turned(deg: Float) = (((deg - turn) % 360f) + 360f) % 360f
-                p = p.copy(angle = turned(p.angle), mapAngle = p.mapAngle?.let(::turned))
+                // with a direction of the map's own, [EffectParams.angle] is only the 3D view's: it stays
+                p = if (p.mapAngle == null) p.copy(angle = turned(p.angle)) else p.copy(mapAngle = turned(p.mapAngle))
             }
         }
         if (f3 != null) {

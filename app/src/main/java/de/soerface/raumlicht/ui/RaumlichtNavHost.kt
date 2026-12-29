@@ -114,8 +114,7 @@ fun RaumlichtNavHost() {
         } else if (effects.mode == MapMode.EFFECTS && tab == AreaTab.PAINT) tab = AreaTab.EFFECTS
     }
     // zoom and camera of each room (and single strip), as long as the app shows
-    val viewsOf = remember { HashMap<String, MapViews>() }
-    val views = viewsOf.getOrPut("${session?.roomId}~${session?.soloDeviceId}") { MapViews() }
+    val views = roomsViewModel.mapViews.getOrPut("${session?.roomId}~${session?.soloDeviceId}") { MapViews() }
     var newRoom by rememberSaveable { mutableStateOf(false) }
     var pendingScan by remember { mutableStateOf<PendingScan?>(null) }
 
@@ -124,7 +123,8 @@ fun RaumlichtNavHost() {
         else navController.navigate(route) { popUpTo(Routes.ROOMS); launchSingleTop = true }
     }
 
-    fun open(roomId: String, solo: String?, in3D: Boolean) {
+    /** [in3D] null: in the area it was used in last. */
+    fun open(roomId: String, solo: String?, in3D: Boolean?) {
         pendingScan = null
         val demo = roomsViewModel.room(roomId)?.demo == true
         if (demo) deviceViewModel.openRoom(roomId, solo, in3D) else gate { deviceViewModel.openRoom(roomId, solo, in3D) }
@@ -170,15 +170,18 @@ fun RaumlichtNavHost() {
     // asked for from outside: the notification, a WLED plugged in with a USB cable
     LaunchedEffect(request, data != null) {
         val r = request ?: return@LaunchedEffect
-        val d = data ?: return@LaunchedEffect
+        if (data == null) return@LaunchedEffect
+        // the cable of a strip that is used over USB already asks for nothing; which WLED it is shows once it answers
+        val newStrip = r == AppRequests.Target.USB_PLUGGED && roomsViewModel.newStripPluggedIn()
+        val d = roomsViewModel.rooms.value ?: return@LaunchedEffect
         AppRequests.target.value = null
         val inFlow = navController.currentDestination?.route?.let { MainTab.of(it) == null } == true
         when (r) {
             AppRequests.Target.PLAYING -> if (session != null && !inFlow) enterArea(deviceViewModel.runsIn3D)
             AppRequests.Target.USB_PLUGGED -> {
-                val room = session?.roomId?.let { d.room(it) } ?: d.room(d.currentRoomId) ?: d.rooms.firstOrNull()
+                val room = deviceViewModel.state.value.session?.roomId?.let { d.room(it) } ?: d.room(d.currentRoomId) ?: d.rooms.firstOrNull()
                 when {
-                    inFlow || d.rooms.any { x -> x.devices.any { it.usb } } -> {}
+                    inFlow || !newStrip -> {}
                     room == null -> newRoom = true
                     else -> navController.navigate(Routes.finder(room.id))
                 }
@@ -239,7 +242,7 @@ fun RaumlichtNavHost() {
                         onBack = { navController.popBackStack() },
                         onFinder = { gate { navController.navigate(Routes.finder(it)) } },
                         onIdentify = { navController.navigate(Routes.identify(it, finder = false)) },
-                        onConnect = { open(id, null, deviceViewModel.state.value.ledMap3D != null) },
+                        onConnect = { open(id, null, null) },
                         onArea = { in3D -> enterArea(in3D, id) },
                         onScan = { in3D -> scan(id, in3D) },
                         onMap3D = { navController.navigate(Routes.MAP_3D) },

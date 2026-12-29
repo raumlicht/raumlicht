@@ -1,6 +1,7 @@
 package de.soerface.raumlicht.presets
 
 import de.soerface.raumlicht.effects.EffectKind
+import de.soerface.raumlicht.effects.withMapAngle
 import de.soerface.raumlicht.effects.EffectSpace
 import de.soerface.raumlicht.effects.Scenes3D
 import de.soerface.raumlicht.map.MapGeometry
@@ -154,6 +155,11 @@ class AnchorsTest {
         val preset = Presets.capture("p", "Sweep", EffectKind.SWEEP, EffectKind.SWEEP.defaults.copy(angle = 0f), old, addressing)
         val resolved = Presets.resolve(preset, new, addressing)
         assertEquals(340f, resolved.angle, 1.5f)
+        // one set on the 2D map turns, too; the 3D view's flat direction beside it stays
+        val params = EffectKind.SWEEP.defaults.copy(angle = 0f).withMapAngle(90f)
+        val both = Presets.resolve(Presets.capture("b", "Sweep", EffectKind.SWEEP, params, old, addressing), new, addressing)
+        assertEquals(70f, both.mapAngle!!, 1.5f)
+        assertEquals(0f, both.angle, 0f)
     }
 
     @Test

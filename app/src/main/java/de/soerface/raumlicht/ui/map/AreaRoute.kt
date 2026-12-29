@@ -222,7 +222,8 @@ fun AreaRoute(
     val savedColors by viewModel.colors.collectAsStateWithLifecycle()
     // while a test pattern runs the map shows its live colours, otherwise the painted state
     val shown: IntArray? = if (state.pattern != null) preview?.toIntArray() else colors
-    val tools = paint.tools(in3D)
+    // (a 3D map that no longer fits the strips shows as the 2D one: with that one's tools)
+    val tools = paint.tools(show3D)
     val (sizePreview, sizeMoved) = rememberSizePreview()
     val sizeShown = sizePreview && !tools.move && tools.tool != PaintTool.TAP
     // in Scenes a finger only looks around: nothing there changes the scene or paints over it
