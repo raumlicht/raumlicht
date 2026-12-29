@@ -113,11 +113,35 @@ jobs:
           api -X POST -F "attachment=@$apk;type=application/vnd.android.package-archive" "$api_url/releases/$id/assets?name=raumlicht-vorschau.apk" >/dev/null
           echo "Published $version as https://code.soerface.de/raumlicht/raumlicht/releases/tag/$tag"
 
-      # For the pull request: what lint says, without holding back the test app.
+      # For the pull request: what lint says, without holding back the test app. The logs cannot be
+      # read through the API, so the figures go to the commit as a status.
       - name: Lint
         if: always()
         continue-on-error: true
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
         run: |
           rc=0; ./gradlew --console=plain lintDebug || rc=$?
-          cat app/build/reports/lint-results-debug.txt 2>/dev/null | tail -300 || true
+          cat > /tmp/lint-status.js <<'E'
+          const fs = require('fs'), [file, rc] = process.argv.slice(2);
+          let state = 'error', text = `no lint report (exit code ${rc})`;
+          if (fs.existsSync(file)) {
+            const n = { Error: {}, Warning: {} }, places = [];
+            for (const [, body] of fs.readFileSync(file, 'utf8').matchAll(/<issue\b([\s\S]*?)<\/issue>/g)) {
+              const get = (k) => (body.match(new RegExp(`\\b${k}="([^"]*)"`)) || [])[1] || '';
+              const s = get('severity') === 'Fatal' ? 'Error' : get('severity');
+              if (!n[s]) continue;
+              n[s][get('id')] = (n[s][get('id')] || 0) + 1;
+              if (s === 'Error') places.push(`${get('file').split('/').pop()}:${get('line')}`);
+            }
+            const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+            const list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([id, c]) => `${id} ${c}`).join(', ');
+            state = sum(n.Error) || rc !== '0' ? 'failure' : 'success';
+            text = `${sum(n.Error)} errors${sum(n.Error) ? ` (${list(n.Error)}; ${places.slice(0, 3).join(', ')})` : ''}, ${sum(n.Warning)} warnings: ${list(n.Warning)}`;
+          }
+          console.log(JSON.stringify({ state, context: 'redesign lint', description: text.slice(0, 250) }));
+          E
+          node /tmp/lint-status.js app/build/reports/lint-results-debug.xml "$rc" | tee /tmp/lint-status.json
+          printf 'Authorization: token %s\n' "$FORGEJO_TOKEN" | curl -sS -o /dev/null -w 'status: HTTP %{http_code}\n' -H @- -H 'Content-Type: application/json' \
+            -X POST -d @/tmp/lint-status.json "https://code.soerface.de/api/v1/repos/raumlicht/raumlicht/statuses/$(git rev-parse HEAD)"
           exit $rc
