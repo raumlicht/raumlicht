@@ -45,6 +45,8 @@ data class WledInfo(
         val maxseg: Int = 32,
         /** Set if WLED is set up as a 2D matrix. */
         val matrix: Matrix? = null,
+        /** The preset WLED applies when it starts (0: none); WLED 0.14 and newer. */
+        val bootps: Int? = null,
     )
 }
 

@@ -41,6 +41,11 @@ private class FakeWled(
     var onUpload: () -> Unit = {}
     var onSave: () -> Unit = {}
 
+    /** WLED's start preset (`bootps` in `/json/info`, `def.ps` in `/json/cfg`); null: not in `/json/info`. */
+    var boot: Int? = 0
+    var infoFails = false
+    var ignoresBoot = false
+
     /** The answer to a delete: 403 as WLED 16.1 gives it to an origin it does not know. */
     var refusesDelete = false
 
@@ -56,7 +61,11 @@ private class FakeWled(
         stored["presets.json"] = JsonObject(new).toString().toByteArray()
     }
 
-    override suspend fun info() = info
+    override suspend fun info(): WledInfo {
+        if (infoFails) throw WledException("Cannot reach 10.0.0.2")
+        return info.copy(leds = info.leds.copy(bootps = boot))
+    }
+
     override suspend fun config() = cfg
     override suspend fun effects() = effects
     override suspend fun rawState() = buildJsonObject {
@@ -71,6 +80,11 @@ private class FakeWled(
         }
         state["psave"]?.let { id ->
             log.add("save ${id.jsonPrimitive.int}")
+            // set right away, before the preset is written (presets.cpp, savePreset)
+            state["bootps"]?.takeUnless { ignoresBoot }?.let {
+                boot = it.jsonPrimitive.int
+                log.add("boot $boot")
+            }
             onSave()
             if (savesPresets) {
                 val old = WledClient.json.parseToJsonElement(read("presets.json")).jsonObject
@@ -122,7 +136,7 @@ class WledGifInstallerTest {
         val i = WledGifInstaller(w) {}
         val plan = i.inspect(100)
         assertTrue("inspecting changes nothing", w.log.isEmpty())
-        assertEquals(2, i.install(plan, gif, "Sea", null, 1000))
+        assertEquals(2, i.install(plan, gif, "Sea", null, 1000).preset)
         assertEquals(listOf(2 to "Sea"), w.presets().own.map { it.id to it.name })
         assertEquals(listOf("holiday.gif"), w.presets().segmentNames(1))
         assertEquals(before.keys + "raumlicht-rs.gif", w.stored.keys)
@@ -142,7 +156,7 @@ class WledGifInstallerTest {
         assertEquals(listOf(2), again.presets.own.map { it.id })
         assertTrue(again.budget(2) > again.budget(null))
         w.log.clear()
-        assertEquals(2, i.install(again, gif, "Fire", 2, 2000))
+        assertEquals(2, i.install(again, gif, "Fire", 2, 2000).preset)
         // the new one is safe before the old one goes
         assertEquals("delete raumlicht-rs.gif", w.log.last())
         assertEquals(listOf("Fire"), w.presets().own.map { it.name })
@@ -204,7 +218,7 @@ class WledGifInstallerTest {
         w.setPreset(2, """{"n":"Theirs","seg":[]}""")
         // and another one during the upload
         w.onUpload = { w.setPreset(3, """{"n":"Late","seg":[]}""") }
-        assertEquals(4, i.install(plan, gif, "Sea", null, 1000))
+        assertEquals(4, i.install(plan, gif, "Sea", null, 1000).preset)
         assertTrue(w.stored.getValue("presets.json").decodeToString().let { "Theirs" in it && "Late" in it })
     }
 
@@ -230,7 +244,7 @@ class WledGifInstallerTest {
         w.stored["raumlicht-old.gif"] = ByteArray(1000)
         w.refusesDelete = true
         val i = WledGifInstaller(w) {}
-        assertEquals(2, i.install(i.inspect(100), gif, "Sea", null, 1000))
+        assertEquals(2, i.install(i.inspect(100), gif, "Sea", null, 1000).preset)
         // unless its space is needed: nothing is uploaded then
         val full = FakeWled(info = FakeWled().info.copy(fs = WledInfo.Fs(700, 983)))
         full.stored["raumlicht-old.gif"] = ByteArray(300_000)
@@ -270,7 +284,7 @@ class WledGifInstallerTest {
             lost.setPreset(2, """{"n":"Sea","seg":[{"id":0,"n":"${WledGif.fileName(1000)}"}]}""")
             throw WledException("timeout")
         }
-        assertEquals(2, i.install(i.inspect(100), gif, "Sea", null, 1000))
+        assertEquals(2, i.install(i.inspect(100), gif, "Sea", null, 1000).preset)
         assertTrue(WledGif.fileName(1000) in lost.stored)
 
         val busy = FakeWled()
@@ -336,7 +350,7 @@ class WledGifInstallerTest {
         w.onSave = { during = job.state.value }
         job.open(GifExportJob.Request(w, short, true, 1f) {})
         advanceUntilIdle()
-        job.start("Sea", null)
+        job.start("Sea", null, false)
         advanceUntilIdle()
         assertEquals(GifExportState.Saving, during)
         assertTrue(job.state.value is GifExportState.Done)
@@ -371,7 +385,7 @@ class WledGifInstallerTest {
         val ready = job.state.value as GifExportState.Ready
         assertTrue(ready.budgets.getValue(null) > 0)
         assertEquals(0, stopped)
-        job.start("Sea", null)
+        job.start("Sea", null, false)
         advanceUntilIdle()
         val done = job.state.value as GifExportState.Done
         assertEquals(2, done.preset)
@@ -393,7 +407,7 @@ class WledGifInstallerTest {
         stop = job::close
         job.open(GifExportJob.Request(w, source, true, 1f) {})
         advanceUntilIdle()
-        job.start("Sea", null)
+        job.start("Sea", null, false)
         advanceUntilIdle()
         assertEquals(null, job.state.value)
         assertTrue("${w.log}", w.log.isEmpty())
@@ -411,7 +425,7 @@ class WledGifInstallerTest {
             w.onSave = job::close
             job.open(GifExportJob.Request(w, short, true, 1f) {})
             advanceUntilIdle()
-            job.start("Sea", null)
+            job.start("Sea", null, false)
             advanceUntilIdle()
             assertEquals(null, job.state.value)
             // the file stays either way: the preset shows it, or may soon
@@ -430,10 +444,141 @@ class WledGifInstallerTest {
         }
         job.open(GifExportJob.Request(w, short, true, 1f) {})
         advanceUntilIdle()
-        job.start("Sea", null)
+        job.start("Sea", null, false)
         advanceUntilIdle()
         assertTrue("upload" in w.log)
         assertEquals(null, job.state.value)
         assertEquals(0, w.stored.keys.count { WledGif.OWN_FILE.matches(it) })
+    }
+
+    @Test
+    fun theStartPresetIsOursByDefaultOnlyIfFreeOrOurs() = runTest {
+        suspend fun plan(change: (FakeWled) -> Unit) = FakeWled().also(change).let { w -> WledGifInstaller(w) {}.inspect(100) }
+        assertTrue("none", plan { it.boot = 0 }.bootFree)
+        assertTrue("a preset deleted since", plan { it.boot = 9 }.bootFree)
+        assertTrue("ours", plan { it.setPreset(5, """{"n":"Sea","seg":[{"id":0,"n":"raumlicht-x.gif"}]}"""); it.stored["raumlicht-x.gif"] = ByteArray(10); it.boot = 5 }.bootFree)
+        val theirs = plan { it.boot = 1 }
+        assertFalse("the user's own", theirs.bootFree)
+        assertEquals("Mine", theirs.presets.name(theirs.boot!!))
+        // without it in /json/info: from the settings
+        val cfg = plan { it.boot = null; it.cfg = """{"def":{"ps":1,"on":true}}""" }
+        assertEquals(1, cfg.boot)
+        assertFalse(cfg.bootFree)
+        val unknown = plan { it.boot = null }
+        assertEquals(null, unknown.boot)
+        assertFalse("unknown is not free", unknown.bootFree)
+    }
+
+    @Test
+    fun setsTheStartPresetWithThePreset() = runTest {
+        val w = FakeWled()
+        val i = WledGifInstaller(w) {}
+        val saved = i.install(i.inspect(100), gif, "Sea", null, 1000, boot = true)
+        assertEquals(StartPreset.Set, saved.start)
+        assertEquals(2, w.boot)
+        // in the request that saves the preset, nothing else of the settings
+        assertEquals(listOf("save 2", "boot 2"), w.log.filter { it.startsWith("save") || it.startsWith("boot") })
+
+        val off = FakeWled()
+        val j = WledGifInstaller(off) {}
+        assertEquals(StartPreset.Other(0, null), j.install(j.inspect(100), gif, "Sea", null, 1000).start)
+        assertEquals(0, off.boot)
+        assertFalse(off.log.any { it.startsWith("boot") })
+    }
+
+    @Test
+    fun aForeignStartPresetIsLeftAlone() = runTest {
+        val w = FakeWled()
+        w.boot = 1
+        val i = WledGifInstaller(w) {}
+        assertEquals(StartPreset.Other(1, "Mine"), i.install(i.inspect(100), gif, "Sea", null, 1000).start)
+        assertEquals(1, w.boot)
+        assertFalse(w.log.any { it.startsWith("boot") })
+        // unless the user ticks the box, knowing it
+        assertEquals(StartPreset.Set, i.install(i.inspect(100), gif, "Fire", null, 2000, boot = true).start)
+        assertEquals(3, w.boot)
+    }
+
+    @Test
+    fun aStartPresetSetMeanwhileStays() = runTest {
+        val w = FakeWled()
+        val i = WledGifInstaller(w) {}
+        val plan = i.inspect(100)
+        assertTrue(plan.bootFree)
+        w.onUpload = { w.boot = 1 }
+        val saved = i.install(plan, gif, "Sea", null, 1000, boot = true)
+        assertEquals(2, saved.preset)
+        assertEquals(StartPreset.Kept(1, "Mine"), saved.start)
+        assertEquals(1, w.boot)
+    }
+
+    @Test
+    fun replacingKeepsTheStartPresetConsistent() = runTest {
+        val w = FakeWled()
+        val i = WledGifInstaller(w) {}
+        i.install(i.inspect(100), gif, "Sea", null, 1000, boot = true)
+        assertEquals(2, w.boot)
+        // replaced, still the start preset
+        assertEquals(StartPreset.Set, i.install(i.inspect(100), gif, "Fire", 2, 2000, boot = true).start)
+        assertEquals(2, w.boot)
+        // a new one takes over from ours
+        assertEquals(StartPreset.Set, i.install(i.inspect(100), gif, "Rain", null, 3000, boot = true).start)
+        assertEquals(3, w.boot)
+        // replaced without the box: the WLED no longer starts with it
+        assertEquals(StartPreset.Other(0, null), i.install(i.inspect(100), gif, "Snow", 3, 4000).start)
+        assertEquals(0, w.boot)
+        // replacing another of ours leaves the start preset to the one it is
+        w.boot = 2
+        assertEquals(StartPreset.Other(2, "Fire"), i.install(i.inspect(100), gif, "Hail", 3, 5000).start)
+        assertEquals(2, w.boot)
+    }
+
+    @Test
+    fun aStartPresetPointingToAFreeNumberDoesNotTakeTheNewPreset() = runTest {
+        val w = FakeWled()
+        // set to a preset deleted since: a new preset goes to that number
+        w.boot = 2
+        val i = WledGifInstaller(w) {}
+        val saved = i.install(i.inspect(100), gif, "Sea", null, 1000)
+        assertEquals(2, saved.preset)
+        assertEquals(0, w.boot)
+        assertEquals(StartPreset.Other(0, null), saved.start)
+    }
+
+    @Test
+    fun aStartPresetNotSetDoesNotFailTheExport() = runTest {
+        val w = FakeWled()
+        w.onSave = { w.infoFails = true }
+        val i = WledGifInstaller(w) {}
+        val saved = i.install(i.inspect(100), gif, "Sea", null, 1000, boot = true)
+        assertEquals(2, saved.preset)
+        assertTrue("${saved.start}", saved.start is StartPreset.Failed)
+        assertEquals(listOf(2), w.presets().own.map { it.id })
+        assertTrue(WledGif.fileName(1000) in w.stored)
+
+        val ignores = FakeWled()
+        ignores.ignoresBoot = true
+        val j = WledGifInstaller(ignores) {}
+        assertEquals(StartPreset.Kept(0, null), j.install(j.inspect(100), gif, "Sea", null, 1000, boot = true).start)
+    }
+
+    @Test
+    fun theJobShowsAndSetsTheStartPreset() = runTest {
+        for (boot in listOf(true, false)) {
+            val w = FakeWled()
+            w.boot = 1
+            val job = GifExportJob(this, StandardTestDispatcher(testScheduler))
+            job.open(GifExportJob.Request(w, short, true, 1f) {})
+            advanceUntilIdle()
+            val ready = job.state.value as GifExportState.Ready
+            assertEquals(1, ready.boot)
+            assertEquals("Mine", ready.bootName)
+            assertFalse(ready.bootFree)
+            job.start("Sea", null, boot)
+            advanceUntilIdle()
+            val done = job.state.value as GifExportState.Done
+            assertEquals(if (boot) StartPreset.Set else StartPreset.Other(1, "Mine"), done.start)
+            assertEquals(if (boot) 2 else 1, w.boot)
+        }
     }
 }

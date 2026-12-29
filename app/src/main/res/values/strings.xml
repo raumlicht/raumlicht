@@ -815,6 +815,15 @@
     <string name="gif_old_removed">The earlier animation was deleted first to make room and is gone. Its preset shows nothing until you replace it.</string>
     <string name="gif_space">%1$d kB for the animation</string>
     <string name="gif_white">This strip has white LEDs. A GIF only has red, green and blue: how white looks depends on the white setting in WLED\'s LED preferences.</string>
+    <string name="gif_boot">Play when the WLED starts</string>
+    <string name="gif_boot_current">Currently preset %1$d \"%2$s\" starts at boot. Tick the box to replace it.</string>
+    <string name="gif_boot_set">It also plays when the WLED starts.</string>
+    <string name="gif_boot_none">It is not the start preset: the WLED starts with its own default look.</string>
+    <string name="gif_boot_other">It is not the start preset: the WLED starts with preset %1$d \"%2$s\".</string>
+    <string name="gif_boot_not_set">It is not set as start preset.</string>
+    <string name="gif_boot_kept">Saved, but not set as start preset: preset %1$d \"%2$s\" was made the start preset in the meantime and stays.</string>
+    <string name="gif_boot_refused">Saved, but the WLED did not take it as start preset.</string>
+    <string name="gif_boot_failed">Saved, but could not set it as start preset: %1$s</string>
     <string name="gif_checking">Looking at the WLED …</string>
     <string name="gif_rendering">Making the animation …</string>
     <string name="gif_uploading">Saving on the WLED …</string>
