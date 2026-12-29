@@ -43,18 +43,15 @@ enum class GifProblem {
     PRESET_CHANGED,
 }
 
-/** Whether a saved animation plays when the WLED starts (its boot preset). */
+/** Whether the saved animation plays when the WLED starts (its boot preset). */
 sealed interface StartPreset {
-    /** It does. */
-    data object Set : StartPreset
+    /** It does, in place of preset [before] named [beforeName] (null: there was no other). */
+    data class Set(val before: Int? = null, val beforeName: String? = null) : StartPreset
 
-    /** Not asked for: the WLED starts with preset [boot] (0: none, null: unknown), named [name] (null: no such preset). */
-    data class Other(val boot: Int?, val name: String?) : StartPreset
+    /** The WLED starts with something else still. */
+    data object Refused : StartPreset
 
-    /** Asked for, but the WLED starts with [boot] still: someone else made it the start preset meanwhile, or WLED did not take ours. */
-    data class Kept(val boot: Int, val name: String?) : StartPreset
-
-    /** Asked for, but whether it worked is unknown: [detail]. */
+    /** Whether it worked is unknown: [detail]. */
     data class Failed(val detail: String) : StartPreset
 }
 
@@ -64,6 +61,9 @@ class GifExportException(val problem: GifProblem, val detail: String? = null, ca
 /** What WLED 16's "Image" effect needs, read from WLED's own source (v16.0.0 and v16.1.0). */
 object WledGif {
     const val MIN_MAJOR = 16
+
+    /** Every export is saved under this name (WLED keeps at most 32 bytes). */
+    const val PRESET_NAME = "Raumlicht"
 
     /** Our files on the WLED; nothing else is ever replaced or deleted. */
     val OWN_FILE = Regex("raumlicht-[0-9a-z]+\\.gif")
@@ -115,14 +115,6 @@ object WledGif {
 
     /** Boards with 16 MB flash have up to 9 MB of files; more than this only makes the upload long. */
     private const val MAX_BYTES = 3_000_000L
-
-    /** A name as WLED stores it: at most 32 bytes, no half characters. */
-    fun presetName(name: String): String {
-        val s = name.trim().ifEmpty { "Raumlicht" }
-        var end = s.length
-        while (s.substring(0, end).toByteArray().size > 32) end = s.offsetByCodePoints(end, -1)
-        return s.substring(0, end).trim()
-    }
 }
 
 /** The settings in `/json/cfg` that decide how the live stream and an effect differ. */
@@ -182,12 +174,6 @@ class WledPresets(private val root: JsonObject) {
 
     /** The name of preset [id] (its number if it has none), or null if there is no such preset. */
     fun name(id: Int): String? = preset(id)?.let { (it["n"] as? JsonPrimitive)?.contentOrNull ?: "$id" }
-
-    /**
-     * True if an export may make itself the start preset without asking: the WLED starts with
-     * none ([boot] 0), with one that no longer exists, or with one of ours. False if unknown (null).
-     */
-    fun bootFree(boot: Int?): Boolean = boot != null && (boot <= 0 || name(boot) == null || own.any { it.id == boot })
 
     /** True if a preset other than [except] shows [file]. */
     fun uses(file: String, except: Int? = null): Boolean = IDS.any { it != except && file in segmentNames(it) }

@@ -64,11 +64,7 @@ class WledGifTest {
 
     @Test
     fun namesFitWled() {
-        assertEquals("Raumlicht", WledGif.presetName("  "))
-        assertEquals("Wave", WledGif.presetName(" Wave "))
-        val s = WledGif.presetName("Grüße 🌊🌊🌊🌊🌊🌊🌊🌊🌊🌊")
-        assertTrue(s.toByteArray().size <= 32)
-        assertFalse(s.last().isHighSurrogate())
+        assertTrue(WledGif.PRESET_NAME.toByteArray().size <= 32)
         val f = WledGif.fileName(System.currentTimeMillis())
         assertTrue(f, WledGif.OWN_FILE.matches(f) && f.length <= 32)
         for (other in listOf("raumlicht.gif", "my.gif", "raumlicht-1/../cfg.json", "presets.json", "raumlicht-1.gif.json")) assertFalse(other, WledGif.OWN_FILE.matches(other))

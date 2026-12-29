@@ -862,11 +862,17 @@ custom firmware, and without music. Code: `export/`.
 - **Colours**: up to 255, chosen from the ones the animation shows (`GifQuantizer`), per frame where one
   palette is visibly off; no dithering. The values are gamma-encoded so that WLED's own gamma brings
   back the live look (`GifColors`).
-- **Nothing of the user's is overwritten**: files are named `raumlicht-*.gif`, a free preset number is
-  used, and only presets showing such a file can be replaced. A new preset
-  is the default. The presets are read again right before saving, so a number taken while rendering is not
-  overwritten. A failed or cancelled upload is removed; once WLED was asked to save the preset, the file stays.
-  If the old and the new animation do not both fit, the old one is deleted first (the dialog says so).
+- **No questions**: a tap starts at once; the dialog only shows the progress and the result. The preset is
+  named "Raumlicht" and the next export replaces it; to keep an animation, rename its preset in the WLED
+  UI. It always becomes the start preset (`bootps` in `psave`), also in place of one of the user's, which
+  stays as a preset and is named in the result.
+- **Nothing of the user's is overwritten**: files are named `raumlicht-*.gif`, and only presets showing such
+  a file count as ours. Only ours named "Raumlicht" is replaced (`WledGifInstaller.Plan.target`), else a free
+  preset number is used. A renamed animation is never replaced, not even for space: the export then says
+  that there is not enough space, or no free preset. The presets are read
+  again right before saving, so a number taken while rendering is not overwritten. A failed or cancelled
+  upload is removed; once WLED was asked to save the preset, the file stays. If the old and the new animation
+  do not both fit, the old one is deleted first (an error then says so).
 - The encoder (`GifEncoder`) stays within the limits of WLED's decoder (AnimatedGIF 1.4.7, no frame
   buffer): rows of at most 160 pixels on a strip and 200 on a matrix, disposal 1.
 

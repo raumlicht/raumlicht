@@ -20,8 +20,8 @@ import kotlinx.serialization.json.putJsonArray
 
 /**
  * Puts a GIF on a WLED and saves a preset that plays it with the "Image" effect. Only ever writes
- * a new file with our own name and an unused preset number, or replaces a preset showing one of
- * our files if asked to.
+ * a new file with our own name and an unused preset number, or replaces our preset with our name
+ * ([Plan.target]).
  *
  * WLED takes the file name from the segment's name, plays one image at a time and only reloads
  * when the name changes: so every export has a new file name.
@@ -43,9 +43,6 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         /** The preset the WLED applies when it starts (0: none, null: unknown). */
         val boot: Int?,
     ) {
-        /** The saved animation may become the start preset without asking (see [WledPresets.bootFree]). */
-        val bootFree: Boolean get() = presets.bootFree(boot)
-
         /** Our files no preset shows any more (from an export that broke off). */
         val leftovers: List<String> = files.keys.filter { WledGif.OWN_FILE.matches(it) && !presets.uses(it) }
 
@@ -56,6 +53,17 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         /** Bytes for the GIF, if it replaces preset [replace] (null: a new preset). */
         fun budget(replace: Int?): Int =
             WledGif.budget(info, presetsBytes, (leftovers + listOfNotNull(oldFile(replace))).sumOf { files.getValue(it) })
+
+        /**
+         * Where to save: our own preset with our name (of several the start preset), else a new one
+         * (null). Any other preset stays, also one of ours that was renamed to keep it.
+         */
+        fun target(): Int? {
+            val named = presets.own.filter { it.name == WledGif.PRESET_NAME }
+            (named.firstOrNull { it.id == boot } ?: named.firstOrNull())?.let { return it.id }
+            if (presets.free == null) throw GifExportException(GifProblem.NO_FREE_PRESET)
+            return null
+        }
     }
 
     /** Reads what is needed and checks it. Changes nothing. */
@@ -104,31 +112,28 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
         return Plan(info, plan.light, presets, bytes, files, plan.effect, plan.layout, info.leds.bootps ?: plan.boot)
     }
 
-    /** The number to save as: [replace] if it still shows the file it did in [plan], else one that is free [now]. */
+    /** The number to save as: [replace] if it still has the name and file it had in [plan], else one that is free [now]. */
     private fun slot(plan: Plan, now: WledPresets, replace: Int?): Int {
         if (replace == null) return now.free ?: throw GifExportException(GifProblem.NO_FREE_PRESET)
-        val file = plan.presets.own.firstOrNull { it.id == replace }?.file
-        if (file == null || file !in now.segmentNames(replace)) throw GifExportException(GifProblem.PRESET_CHANGED)
+        val old = plan.presets.own.firstOrNull { it.id == replace }
+        if (old == null || old.file !in now.segmentNames(replace) || old.name != now.name(replace)) throw GifExportException(GifProblem.PRESET_CHANGED)
         return replace
     }
 
     /**
-     * Uploads [gif] and saves it as preset [name]; the WLED plays it from then on, and with [boot]
-     * also when it starts. If it fails or is cancelled before the preset is being saved, the new
-     * file is removed again; from then on it is finished. The old file of [replace] goes first only
-     * if both do not fit ([oldRemoved]).
+     * Uploads [gif] and saves it as preset [WledGif.PRESET_NAME] in place of our preset [replace], or
+     * as a new one (null); the WLED plays it from then on, and also when it starts. If it fails or is
+     * cancelled before the preset is being saved, the new file is removed again; from then on it is
+     * finished. The old file of [replace] goes first only if both do not fit ([oldRemoved]).
      *
      * The start preset is set with the preset, as WLED's own preset editor does (`bootps` in
-     * `psave`); WLED takes it only with the preset. One that someone else set while the animation
-     * was made stays, and a start preset that would point to the number without [boot] is cleared. [saving] is called when there is no way back any more.
+     * `psave`); the preset that was it stays. [saving] is called when there is no way back any more.
      */
     suspend fun install(
         plan: Plan,
         gif: ByteArray,
-        name: String,
         replace: Int?,
         id: Long,
-        boot: Boolean = false,
         saving: () -> Unit = {},
         progress: (Float) -> Unit = {},
     ): Installed = talking {
@@ -155,7 +160,7 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
             if (stored != gif.size.toLong()) throw GifExportException(GifProblem.UPLOAD_FAILED, "$stored / ${gif.size} bytes")
             play(now, file)
             progress(0.95f)
-            // the start preset must not fail the export: as read before if WLED does not answer now
+            // only for telling which one it was, so it must not fail the export: as read before if WLED does not answer now
             bootNow = try {
                 wled.info().leds.bootps
             } catch (e: CancellationException) {
@@ -170,37 +175,28 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
             throw e
         }
         // once asked, WLED may save the preset at any time: the file must stay, also if the dialog is closed
-        val bootps = when {
-            // what the user saw, chose over that, or free: anything else was set meanwhile and stays
-            boot && (bootNow == plan.boot || now.presets.bootFree(bootNow) || bootNow == preset) -> preset
-            // saved where the WLED starts from (our own, or a preset deleted since): only if asked to
-            !boot && bootNow == preset -> 0
-            else -> null
-        }
         saving()
         val start = withContext(NonCancellable) {
-            val saved = save(preset, name, file, bootps)
+            val saved = save(preset, file)
             // the new one is safe: a leftover here is found again by the next export
             if (old != null && both && !saved.uses(old)) runCatching { wled.delete(old) }
-            started(boot, bootps ?: bootNow, preset, saved)
+            started(bootNow, preset, saved)
         }
         progress(1f)
         Installed(preset, start)
     }
 
-    /** Whether [preset] is the start preset now; [expected] the start preset as it should be. Never throws: the preset is saved. */
-    private suspend fun started(wanted: Boolean, expected: Int?, preset: Int, presets: WledPresets): StartPreset {
+    /** Whether [preset] is the start preset now, in place of [before]. Never throws: the preset is saved. */
+    private suspend fun started(before: Int?, preset: Int, presets: WledPresets): StartPreset {
         val boot = try {
-            wled.info().leds.bootps ?: expected
+            wled.info().leds.bootps ?: preset
         } catch (e: Exception) {
-            if (wanted) return StartPreset.Failed(e.message ?: e.toString())
-            expected
+            return StartPreset.Failed(e.message ?: e.toString())
         }
-        return when {
-            boot == preset -> StartPreset.Set
-            boot == null -> if (wanted) StartPreset.Failed("WLED does not tell its start preset") else StartPreset.Other(null, null)
-            wanted -> StartPreset.Kept(boot, presets.name(boot))
-            else -> StartPreset.Other(boot, presets.name(boot))
+        val beforeName = before?.takeIf { it != preset }?.let { presets.name(it) }
+        return when (boot) {
+            preset -> StartPreset.Set(before.takeIf { beforeName != null }, beforeName)
+            else -> StartPreset.Refused
         }
     }
 
@@ -288,20 +284,20 @@ class WledGifInstaller(private val wled: WledFiles, private val pause: suspend (
     }
 
     /**
-     * Saves the running state as [preset], and makes [bootps] the start preset if not null; the
-     * presets with it. The [file] only goes if WLED clearly refused.
+     * Saves the running state as [preset] and makes it the start preset; the presets with it. The
+     * [file] only goes if WLED clearly refused.
      */
-    private suspend fun save(preset: Int, name: String, file: String, bootps: Int?): WledPresets {
+    private suspend fun save(preset: Int, file: String): WledPresets {
         try {
             wled.post(
                 buildJsonObject {
                     put("psave", preset)
-                    put("n", WledGif.presetName(name))
+                    put("n", WledGif.PRESET_NAME)
                     // with brightness and segment bounds
                     put("ib", true)
                     put("sb", true)
                     // WLED sets it before saving the preset, and writes its settings (presets.cpp, savePreset)
-                    if (bootps != null) put("bootps", bootps)
+                    put("bootps", preset)
                 },
             )
         } catch (e: WledException) {

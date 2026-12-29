@@ -283,10 +283,10 @@ fun MapRoute(viewModel: DeviceViewModel, onDisconnect: () -> Unit, onBack: () ->
         colorActions = colorActions,
         colorCorrection = correction,
         onColorCorrection = viewModel::setColorCorrection,
-        onSaveOnWled = viewModel::openGifExport,
+        onSaveOnWled = viewModel::startGifExport,
     )
     val export by viewModel.gifExportState.collectAsStateWithLifecycle()
-    export?.let { WledGifDialog(it, stringResource(effects.kind.labelRes()), viewModel::startGifExport, viewModel::closeGifExport) }
+    export?.let { WledGifDialog(it, viewModel::closeGifExport) }
 }
 
 /**

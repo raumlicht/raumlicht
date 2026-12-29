@@ -2150,8 +2150,8 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** "Save on WLED": its dialog, null while closed. */
     val gifExportState: StateFlow<de.soerface.raumlicht.export.GifExportState?> get() = gifExport.state
 
-    /** Opens "Save on WLED" for the selected effect as it is set now: looks at the WLED, changes nothing yet. */
-    fun openGifExport() {
+    /** "Save on WLED": saves the selected effect as it is set now, at once. */
+    fun startGifExport() {
         val player = effectPlayer ?: return
         val kind = _effects.value.kind
         val path = (player.effect as? PathEffect)?.spec
@@ -2162,7 +2162,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             else -> de.soerface.raumlicht.export.EffectGif.problem(kind, path)
         }
         if (problem != null || files == null) return gifExport.fail(problem!!)
-        gifExport.open(
+        gifExport.start(
             de.soerface.raumlicht.export.GifExportJob.Request(
                 wled = files,
                 source = de.soerface.raumlicht.export.EffectGif.source(kind, _effects.value.current, player.renderSpace, path),
@@ -2172,8 +2172,6 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
             ),
         )
     }
-
-    fun startGifExport(name: String, replace: Int?, boot: Boolean) = gifExport.start(name, replace, boot)
 
     fun closeGifExport() = gifExport.close()
 
