@@ -8,6 +8,9 @@
     and still in the app's own "Export backup" ZIP),
   - before-import/, import-staging/: copies kept around an "Import backup".
   The cache directory is never backed up anyway. Keep in sync with full_backup_content.xml.
+  rooms.json holds the passwords of WLED access points the devices are reached on (WLED-AP,
+  usually WLED's default): kept here, as Android's own backup stays with the user's account
+  (the app's own "Export backup" ZIP leaves them out, data/Backup.withoutApPasswords).
 -->
 <data-extraction-rules>
     <cloud-backup>

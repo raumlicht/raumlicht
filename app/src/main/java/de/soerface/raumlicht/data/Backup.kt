@@ -3,6 +3,9 @@ package de.soerface.raumlicht.data
 import de.soerface.raumlicht.rooms.RoomsData
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -136,10 +139,36 @@ object Backup {
             zip.closeEntry()
             for (path in collect(filesDir)) {
                 zip.putNextEntry(ZipEntry(FILES + path))
-                File(filesDir, diskPath(path)).inputStream().use { it.copyTo(zip) }
+                val file = File(filesDir, diskPath(path))
+                if (path == ROOMS) zip.write(withoutApPasswords(file.readBytes()))
+                else file.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
         }
+    }
+
+    /**
+     * `rooms.json` for the ZIP: the same, but without the passwords of WLED access points
+     * (`devices[].ap.password`; name, "open" and BSSID stay). A backup file gets passed around;
+     * after an import the room asks with WLED's default password, and the finder's password
+     * field connects with the right one (and remembers it again). Unreadable JSON is left as it
+     * is (it holds nothing the app could use either).
+     */
+    fun withoutApPasswords(roomsJson: ByteArray): ByteArray {
+        val root = runCatching { Json.parseToJsonElement(roomsJson.decodeToString()) }.getOrNull() ?: return roomsJson
+        var changed = false
+        fun strip(e: JsonElement): JsonElement = when (e) {
+            is JsonObject -> JsonObject(e.mapValues { (k, v) ->
+                if (k == "ap" && v is JsonObject && "password" in v) {
+                    changed = true
+                    JsonObject(v - "password")
+                } else strip(v)
+            })
+            is JsonArray -> JsonArray(e.map { strip(it) })
+            else -> e
+        }
+        val out = strip(root)
+        return if (changed) json.encodeToString(JsonElement.serializer(), out).encodeToByteArray() else roomsJson
     }
 
     /** Not a backup of this app, a damaged one, or one of a newer app version. */

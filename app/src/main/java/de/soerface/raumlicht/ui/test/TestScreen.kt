@@ -86,6 +86,7 @@ fun TestRoute(
         onCalibrate3D = onCalibrate3D,
         onRoom = onRoom,
         onView = { solo -> state.session?.let { viewModel.openRoom(it.roomId, solo) } },
+        onRetryAp = viewModel::retryAp,
         onBlink = viewModel::blink,
         canCalibrate = viewModel.canCalibrate,
     )
@@ -109,6 +110,8 @@ fun TestScreen(
     onCalibrate3D: (() -> Unit)? = on3D,
     onRoom: (() -> Unit)? = null,
     onView: (String?) -> Unit = {},
+    /** "Try again" when the room asks for its WLED access point differently ([de.soerface.raumlicht.ui.Session.apRetry]). */
+    onRetryAp: () -> Unit = {},
     onBlink: (String) -> Unit = {},
     canCalibrate: Boolean = true,
 ) {
@@ -143,7 +146,7 @@ fun TestScreen(
                 return@Column
             }
             if (session.roomDevices.size > 1 || session.offline.isNotEmpty()) {
-                RoomViewBar(session = session, roomDevices = session.roomDevices, onSelect = onView, onRetry = { onView(session.soloDeviceId) })
+                RoomViewBar(session = session, roomDevices = session.roomDevices, onSelect = onView, onRetry = { if (session.apRetry) onRetryAp() else onView(session.soloDeviceId) })
             }
             DeviceCard(session = session, onToggle = onToggle, blinking = state.blinking, onBlink = onBlink, onRoom = onRoom)
 

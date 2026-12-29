@@ -183,7 +183,7 @@ private fun CaptureView(state: IdentifyUiState, onStart: () -> Unit, camera: @Co
                     stringResource(R.string.identify_intro),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.identify_start)) }
             }
         }
@@ -200,7 +200,7 @@ private fun ResultView(
     val result = state.result
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (result?.reference != null && result.visible.isNotEmpty()) ResultPicture(result, candidates.size)
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (result != null && result.success) {
             Text(
                 when (result.visible.size) {

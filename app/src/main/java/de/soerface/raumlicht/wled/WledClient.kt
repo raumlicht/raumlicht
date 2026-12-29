@@ -1,20 +1,30 @@
 package de.soerface.raumlicht.wled
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class WledException(message: String, cause: Throwable? = null) : IOException(message, cause)
+/** @param httpCode the HTTP status, if WLED answered with an error. */
+class WledException(message: String, cause: Throwable? = null, val httpCode: Int? = null) : IOException(message, cause)
 
 /**
  * Minimal client for the WLED JSON API (https://kno.wled.ge/interfaces/json-api/).
@@ -46,6 +56,59 @@ class WledClient(
         return parseState(post("json/state", body.toString()))
     }
 
+    /** The whole `/json/state`, unparsed fields included. */
+    suspend fun rawState(): JsonObject = decode(get("json/state"))
+
+    /** Sends [state] to `/json/state`. */
+    suspend fun postState(state: JsonObject) {
+        post("json/state", state.toString())
+    }
+
+    /** Names of the effects, by number. */
+    suspend fun effects(): List<String> = decode(get("json/effects"))
+
+    /** The files on the WLED (names without a slash) and their sizes. Refused (401) while the settings are locked with a PIN. */
+    suspend fun files(): Map<String, Long> =
+        decode<List<WledFile>>(get("edit?func=list")).associate { it.name.trimStart('/') to it.size }
+
+    suspend fun readFile(name: String): String = get(name)
+
+    /**
+     * Deletes a file. WLED 16.1 only does so for a request naming its origin (against forged ones from web pages), and only accepts
+     * addresses and names it knows to be local, not e.g. `wled.home`: so the address the connection goes to.
+     */
+    suspend fun deleteFile(name: String) {
+        val url = baseUrl.newBuilder().addPathSegment("edit").addQueryParameter("func", "delete").addQueryParameter("path", "/$name").build()
+        val named = http.newBuilder().addNetworkInterceptor { chain ->
+            val address = chain.connection()?.route()?.socketAddress?.address?.hostAddress?.substringBefore('%')
+            val origin = HttpUrl.Builder().scheme("http").host(address ?: baseUrl.host).port(baseUrl.port).build()
+            chain.proceed(chain.request().newBuilder().header("Origin", origin.toString().trimEnd('/')).build())
+        }.build()
+        execute(Request.Builder().url(url).get().build(), named)
+    }
+
+    /** Uploads [bytes] as [name] (WLED overwrites a file of that name), [progress] 0..1. Cancelling breaks it off. */
+    suspend fun upload(name: String, bytes: ByteArray, progress: (Float) -> Unit = {}) {
+        val part = object : RequestBody() {
+            override fun contentType() = "image/gif".toMediaType()
+            override fun contentLength() = bytes.size.toLong()
+            override fun writeTo(sink: BufferedSink) {
+                var at = 0
+                while (at < bytes.size) {
+                    val n = minOf(4096, bytes.size - at)
+                    sink.write(bytes, at, n)
+                    sink.flush()
+                    at += n
+                    progress(at.toFloat() / bytes.size)
+                }
+            }
+        }
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("data", "/$name", part).build()
+        // writing flash is slow
+        val slow = http.newBuilder().writeTimeout(30, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        execute(Request.Builder().url(baseUrl.resolve("upload")!!).post(body).build(), slow)
+    }
+
     private suspend fun get(path: String): String =
         execute(Request.Builder().url(baseUrl.resolve(path)!!).get().build())
 
@@ -57,18 +120,30 @@ class WledClient(
                 .build(),
         )
 
-    private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun execute(request: Request, http: OkHttpClient = this.http): String = withContext(Dispatchers.IO) {
+        val call = http.newCall(request)
+        // a cancelled coroutine breaks the request off, also in the middle of an upload
+        val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
+        }
         try {
-            http.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw WledException("HTTP ${response.code} from ${request.url}")
+                    throw WledException("HTTP ${response.code} from ${request.url}", httpCode = response.code)
                 }
                 response.body.string()
             }
         } catch (e: WledException) {
             throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw WledException("Cannot reach ${request.url.host}: ${e.message}", e)
+        } finally {
+            watch.cancel()
         }
     }
 

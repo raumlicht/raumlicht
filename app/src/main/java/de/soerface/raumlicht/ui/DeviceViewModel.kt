@@ -158,9 +158,18 @@ data class Session(
      * [WledAp.MAX_WRONG_AP_TRIES] times in a row: it no longer asks until the user tries again ([DeviceViewModel.retryAp]).
      */
     val apGaveUp: Boolean = false,
+    /**
+     * Android found no access point with the saved BSSID of the room's strips there (or its
+     * dialog was cancelled): "Try again" asks by name only ([DeviceViewModel.retryAp]).
+     */
+    val apBssidMissed: Boolean = false,
 ) {
     /** Devices that do not answer, for the hint on the map screen. */
     val offline: List<DeviceStatus> get() = devices.filter { it.online == false }
+
+    /** "Try again" is [DeviceViewModel.retryAp] (not just opening the room again): it asks for the AP differently. */
+    val apRetry: Boolean
+        get() = apBssidMissed || (apGaveUp && offline.any { de.soerface.raumlicht.wled.DeviceIdentity.otherName(it.error) != null })
 }
 
 data class DeviceUiState(
@@ -566,8 +575,11 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val r = store.room(roomId) ?: throw IllegalStateException(str(R.string.err_room_gone))
                 val inView = if (soloDeviceId != null) listOfNotNull(r.device(soloDeviceId)) else r.devices
                 if (inView.isEmpty()) throw IllegalStateException(str(R.string.err_room_empty))
-                // strips on a WLED's own access point: ask Android for it (once: one AP at a time)
-                inView.firstOrNull { it.viaAp }?.let { holdAp(it.ap) }
+                // strips on a WLED's own access point: ask Android for it (once: one AP at a time);
+                // by name only after the user's "try again" when its saved BSSID was not found
+                val byName = roomId in apByName
+                fun apLink(d: RoomDevice) = if (byName) d.ap?.copy(bssid = null) else d.ap
+                var askedAp = inView.firstOrNull { it.viaAp }?.let { holdAp(apLink(it)) } == true
                 // the 3D demo room: its strips' 2D layouts are the front view of its 3D scene
                 val demo3D = if (r.id == DemoRooms.three.id) demo3DLayout(r) else null
                 // the devices: simulated ones in demo rooms, else WLED over the network
@@ -597,15 +609,23 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 fun rightOnAp() = apIdx.any { answers[it].isSuccess }
                 while (WledAp.shouldAskAgain(otherOnAp().isNotEmpty(), rightOnAp(), retries) && retries.next()) {
                     val otherAp = otherOnAp()
-                    if (!askApAgain(inView[otherAp[0]].ap, retries)) break
+                    askedAp = true
+                    if (!askApAgain(apLink(inView[otherAp[0]]), retries)) break
                     val again = coroutineScope {
                         otherAp.associateWith { i -> async { runCatching { withTimeout(INFO_TIMEOUT_MILLIS) { created[i].info() } } } }
                             .mapValues { it.value.await() }
                     }
                     answers = answers.mapIndexed { i, a -> again[i] ?: a }
                 }
-                if (rightOnAp()) retries.rightDevice()
+                if (rightOnAp()) {
+                    retries.rightDevice()
+                    apByName -= roomId
+                }
                 val apGaveUp = otherOnAp().isNotEmpty() && !rightOnAp() && retries.exhausted
+                // the request with the saved BSSID ended without a network: offered by name (not
+                // asked by itself: Android also ends it so when its dialog is cancelled)
+                val apBssidMissed = askedAp && !rightOnAp() &&
+                    (WledApConnector.get(getApplication()).state.value as? WledApConnector.State.Unavailable)?.bssid != null
                 if (apGaveUp) de.soerface.raumlicht.diag.AppLog.w("room", "another WLED still answers on the access point after ${retries.count} requests: not asking again")
                 // none answers: the room still opens if its LEDs are known (it works offline and
                 // the stream reaches the strips once they answer); devices never seen cannot
@@ -682,6 +702,7 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                     addressing = addressing,
                     roomDevices = fresh.devices,
                     apGaveUp = apGaveUp,
+                    apBssidMissed = apBssidMissed,
                 )
                 val maps2D = loadMaps(fresh, soloDeviceId, addressing)
                 val saved = paints.load(paintKey)
@@ -809,28 +830,38 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
     /** Per room: how often in a row it asked for its AP while another WLED answered there. */
     private val apRetries = HashMap<String, WledAp.WrongApRetries>()
 
-    /** The user's "try again" after the room stopped asking for its AP ([Session.apGaveUp]): asks again (up to the limit). */
+    /** Rooms whose AP is asked for by name only (its saved BSSID was not found, [Session.apBssidMissed]), until a strip there answers. */
+    private val apByName = HashSet<String>()
+
+    /**
+     * The user's "try again" after the room stopped asking for its AP ([Session.apGaveUp]): asks
+     * again (up to the limit); after its saved BSSID was not found ([Session.apBssidMissed]): by
+     * name only.
+     */
     fun retryAp() {
         val s = _state.value.session ?: return
         apRetries[s.roomId]?.reset()
+        if (s.apBssidMissed) apByName += s.roomId
         openRoom(s.roomId, s.soloDeviceId)
     }
 
     /**
      * Makes sure the WLED access point [link] is connected while the room is open: holds the one
      * that is there (the finder's request, or joined in the settings), else asks Android for it
-     * (Android 10+; it may show its dialog) and waits for it. Without it the strips there are offline.
+     * (Android 10+; it may show its dialog) and waits for it. Without it the strips there are
+     * offline. True if it asked Android.
      */
-    private suspend fun holdAp(link: de.soerface.raumlicht.rooms.ApLink?) {
+    private suspend fun holdAp(link: de.soerface.raumlicht.rooms.ApLink?): Boolean {
         val c = WledApConnector.get(getApplication())
         apHeld = true
         if (c.network(link) != null) {
             c.hold(WledApConnector.ROOM)
-            return
+            return false
         }
-        if (!c.supported) return
+        if (!c.supported) return false
         c.connect(WledApConnector.ROOM, WledAp.requestFor(link))
         if (c.awaitConnected(AP_WAIT_MILLIS)) delay(500) // the network's address may come a moment later
+        return true
     }
 
     /**
@@ -2148,6 +2179,38 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
         syncPlayback()
         if (!uiOpen) disconnect()
     }
+
+    private val gifExport = de.soerface.raumlicht.export.GifExportJob(viewModelScope)
+
+    /** "Save on WLED": its dialog, null while closed. */
+    val gifExportState: StateFlow<de.soerface.raumlicht.export.GifExportState?> get() = gifExport.state
+
+    /** Opens "Save on WLED" for the selected effect as it is set now: looks at the WLED, changes nothing yet. */
+    fun openGifExport() {
+        val player = effectPlayer ?: return
+        val kind = _effects.value.kind
+        val path = (player.effect as? PathEffect)?.spec
+        val files = devices.singleOrNull()?.files
+        val problem = when {
+            devices.size > 1 -> de.soerface.raumlicht.export.GifProblem.SEVERAL_DEVICES
+            files == null -> de.soerface.raumlicht.export.GifProblem.NO_NETWORK
+            else -> de.soerface.raumlicht.export.EffectGif.problem(kind, path)
+        }
+        if (problem != null || files == null) return gifExport.fail(problem!!)
+        gifExport.open(
+            de.soerface.raumlicht.export.GifExportJob.Request(
+                wled = files,
+                source = de.soerface.raumlicht.export.EffectGif.source(kind, _effects.value.current, player.renderSpace, path),
+                colorCorrection = _colorCorrection.value,
+                brightness = _paint.value.brightness,
+                stopStream = ::stopOutput,
+            ),
+        )
+    }
+
+    fun startGifExport(name: String, replace: Int?) = gifExport.start(name, replace)
+
+    fun closeGifExport() = gifExport.close()
 
     /**
      * Whether the devices of the open view can be reached, for the service's auto-stop

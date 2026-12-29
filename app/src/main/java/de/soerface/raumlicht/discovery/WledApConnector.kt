@@ -33,7 +33,8 @@ import javax.net.SocketFactory
 /**
  * Connects the phone to a WLED's own access point (Android 10+: [WifiNetworkSpecifier]; Android
  * shows its own dialog with the matching APs) and keeps that network while someone holds it
- * ([connect] / [release] with a holder name: the finder, the open room). The last holder's
+ * ([connect] / [hold] / [release] with a holder name: the finder, the open room, the room setup,
+ * the camera identify, a blink). The last holder's
  * release lets it go after [LINGER_MILLIS], so going from the finder to the room does not drop
  * it. One per process.
  *
@@ -55,11 +56,19 @@ class WledApConnector private constructor(context: Context) {
         /** Connected; [ssid] if Android tells (or the request was for an exact name). */
         data class Connected(val handle: Long, val ssid: String?, val match: WledAp.SsidMatch) : State
 
-        /** The AP went away (out of range, WLED restarted or joined its Wi-Fi). Android connects again if it comes back. */
+        /**
+         * The AP went away (out of range, WLED restarted or joined its Wi-Fi). Android is not
+         * relied on to connect again by itself: the next [connect] asks it anew.
+         */
         data class Lost(val ssid: String?, val match: WledAp.SsidMatch) : State
 
-        /** No matching AP, or the dialog was cancelled. The request is over. */
-        data class Unavailable(val match: WledAp.SsidMatch) : State
+        /**
+         * No matching AP, wrong password, or the dialog was cancelled. The request is over.
+         * [bssid]: the request asked for that AP (a saved BSSID); asking by name only may find it
+         * ([WledAp.fallback]), which is left to the user (Android cannot tell "not found" from
+         * "cancelled", so asking again by itself would show its dialog twice).
+         */
+        data class Unavailable(val match: WledAp.SsidMatch, val bssid: String? = null) : State
     }
 
     private val _state = MutableStateFlow<State>(State.Idle)
@@ -85,10 +94,12 @@ class WledApConnector private constructor(context: Context) {
 
     /**
      * [holder] wants the AP of [request] (with its BSSID if it has one: that AP, not any one with
-     * the name; if Android finds none, once more by name only, [WledAp.fallback]). Asks Android
-     * for it unless the same request is already running (then only the holder is added), or
-     * [again]: the one connected is the wrong one (another WLED answers there), so Android is
-     * asked anew (it shows its dialog again for a name prefix).
+     * the name; if Android finds none, the request is over, [State.Unavailable.bssid]). Asks
+     * Android for it unless the same request is already searching or connected (then only the
+     * holder is added), or [again]: the one connected is the wrong one (another WLED answers
+     * there), so Android is asked anew (it shows its dialog again for a name prefix). After
+     * [State.Lost] it is always asked anew: whether Android joins the AP again by itself for a
+     * request it already served is not something to rely on.
      */
     @Synchronized
     fun connect(holder: String, request: WledAp.Request, again: Boolean = false) {
@@ -96,7 +107,7 @@ class WledApConnector private constructor(context: Context) {
         handler.removeCallbacks(linger)
         if (!supported) return
         val st = _state.value
-        val running = st is State.Connecting || st is State.Connected || st is State.Lost
+        val running = st is State.Connecting || st is State.Connected
         if (running && sameRequest(requested, request) && !again) return
         stop("new request")
         request(request)
@@ -157,6 +168,7 @@ class WledApConnector private constructor(context: Context) {
         } catch (e: IllegalArgumentException) {
             // a saved password Android does not take (WPA2: 8-63 ASCII characters)
             AppLog.w("wled-ap", "cannot ask for ${match.text}: ${e.message}")
+            // (or a saved BSSID it does not take): by name only, without the BSSID
             val next = WledAp.fallback(r)
             if (next != null) return request(next)
             _state.value = State.Unavailable(match)
@@ -179,6 +191,9 @@ class WledApConnector private constructor(context: Context) {
 
             override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities): Unit = synchronized(this@WledApConnector) {
                 if (callback !== this || network != n) return
+                // without the location permission (the app has none) Android 12+ redacts the
+                // BSSID here (the callback has no FLAG_INCLUDE_LOCATION_INFO either): b is then
+                // null and the BSSID check only applies where Android reports it
                 val info = caps.transportInfo as? WifiInfo
                 // a roam to another AP of the same name keeps the network: ApRoute's generation
                 // has the BSSID, so the devices are verified again (if Android tells it)
@@ -210,14 +225,10 @@ class WledApConnector private constructor(context: Context) {
                 requested = null
                 network = null
                 bssid = null
-                val next = WledAp.fallback(r)
-                if (next != null) {
-                    AppLog.w("wled-ap", "unavailable: ${match.text} at ${r.bssid}: asking by name only")
-                    request(next)
-                    return
-                }
-                AppLog.w("wled-ap", "unavailable: ${match.text} (not found or cancelled)")
-                _state.value = State.Unavailable(match)
+                // also when the user cancelled the dialog: not asked again by name here (that
+                // would show the dialog a second time); the room offers it ([State.Unavailable.bssid])
+                AppLog.w("wled-ap", "unavailable: ${match.text}${r.bssid?.let { " at $it" } ?: ""} (not found, wrong password or cancelled)")
+                _state.value = State.Unavailable(match, r.bssid)
             }
         }
         try {
@@ -256,8 +267,32 @@ class WledApConnector private constructor(context: Context) {
     val connectedSsid: String? get() = ssid.takeIf { network != null }
 
     /**
-     * The BSSID of the access point [n] is on, if Android tells it (without the location
-     * permission it is redacted on most versions: null).
+     * The request whose network is connected now (its password got the phone in), null while
+     * none is: so credentials typed for another request are never taken for this AP.
+     */
+    val connectedRequest: WledAp.Request?
+        @Synchronized get() = requested.takeIf { network != null }
+
+    /**
+     * The handle of the phone's default network if that is a WLED access point (joined in the
+     * settings, or the app's request when Android made it the default), else null: only then
+     * does another app (the browser) reach 4.3.2.1 there and not out on the internet.
+     */
+    fun defaultApHandle(): Long? {
+        val c = cm ?: return null
+        return runCatching {
+            val n = c.activeNetwork ?: return null
+            val caps = c.getNetworkCapabilities(n) ?: return null
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
+            val lp = c.getLinkProperties(n) ?: return null
+            n.networkHandle.takeIf { isApLink(lp) }
+        }.getOrNull()
+    }
+
+    /**
+     * The BSSID of the access point [n] is on, if Android tells it. The app has no location
+     * permission, so Android 12+ redacts it (null): saving and requesting by BSSID only happens
+     * where Android reports it.
      */
     fun bssidOf(n: Network): String? {
         if (n == network) return bssid
@@ -305,6 +340,8 @@ class WledApConnector private constructor(context: Context) {
         const val FINDER = "finder"
         const val ROOM = "room"
         const val BLINK = "blink"
+        const val SETUP = "setup"
+        const val IDENTIFY = "identify"
 
         /** How long the AP is kept after the last holder let go. */
         const val LINGER_MILLIS = 20_000L

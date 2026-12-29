@@ -1,6 +1,7 @@
 package de.soerface.raumlicht.discovery
 
 import de.soerface.raumlicht.rooms.ApLink
+import de.soerface.raumlicht.wled.WledClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -89,10 +90,38 @@ object WledAp {
         else -> link?.password ?: DEFAULT_PASSWORD
     }
 
-    /** [host] (optionally with a port) is on a WLED AP: never sent through the default routing. */
+    /**
+     * [host] (as typed or saved: optionally with a scheme, a port, a path) is on a WLED AP: never
+     * sent through the default routing. Read as the clients read it ([WledClient.parseHost]), so
+     * `HTTP://4.3.2.1` or `https://4.3.2.1:80/` count too.
+     */
     fun isApHost(host: String): Boolean {
-        val h = host.trim().removePrefix("http://").substringBefore('/').substringBefore(':')
+        val h = runCatching { WledClient.parseHost(host).host }.getOrNull()
+            ?: host.trim().substringAfter("://").substringBefore('/').substringBefore(':')
         return Ipv4.parse(h)?.let { it in SUBNET } == true
+    }
+
+    /**
+     * The password and "open" of the AP the phone is on through the app's own request
+     * ([WledApConnector.connectedRequest]; null: none is connected, e.g. joined in the settings):
+     * what got the phone in. Null if not known, so what a device already knew is kept
+     * ([linkFor]) and a password typed for another AP (or mistyped) is never saved for this one.
+     */
+    fun credentials(connected: Request?): Pair<String?, Boolean>? = connected?.let { it.password to (it.password == null) }
+
+    /**
+     * Whether the WLED's web page at [host], found on the network [foundOn] (the finder's
+     * [FoundDevice.network], `id@handle`; null: by the default routing), opens in the browser on
+     * that WLED: always for an address not on an AP; for 4.3.2.x only while the phone's default
+     * network is a WLED access point ([defaultApHandle], see [WledApConnector.defaultApHandle])
+     * and, if known, the one it was found on. Else the browser would send 4.3.2.1 out on mobile
+     * data or another Wi-Fi (it cannot use the app's own request).
+     */
+    fun webUiReachable(host: String, foundOn: String?, defaultApHandle: Long?): Boolean {
+        if (!isApHost(host)) return true
+        val d = defaultApHandle ?: return false
+        val handle = foundOn?.substringAfterLast('@', "")?.toLongOrNull() ?: return true
+        return handle == d
     }
 
     /**
@@ -173,9 +202,9 @@ object WledAp {
         Request(ssidMatch(link), passwordFor(link), normalizeBssid(link?.bssid).takeIf { withBssid })
 
     /**
-     * Android found no AP for [request] (or the dialog was cancelled): the request to try once
-     * more, by name only, if it asked for a BSSID (the WLED may now open its AP with another
-     * one); null if the request is over.
+     * [request] by name only, if it asked for a BSSID (the WLED may now open its AP with another
+     * one, or Android does not take the BSSID); null if it did not. Used when Android refuses the
+     * BSSID and when the user retries by name after [WledApConnector.State.Unavailable].
      */
     fun fallback(request: Request): Request? = if (request.bssid != null) request.copy(bssid = null) else null
 

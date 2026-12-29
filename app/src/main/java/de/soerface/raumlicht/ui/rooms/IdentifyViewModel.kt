@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeout
@@ -64,7 +66,12 @@ data class IdentifyUiState(
     val error: String? = null,
     /** None of the candidates reported its LED count (nothing to identify). */
     val noLedCount: Boolean = false,
-)
+    /** Another WLED answers on the access point of a saved strip: why it stays dark (checked again while the screen shows). */
+    val apProblem: String? = null,
+) {
+    /** What to show: the error and the access point's problem. */
+    val message: String? get() = listOfNotNull(error, apProblem).distinct().joinToString(" ").ifEmpty { null }
+}
 
 /**
  * Camera identify ([DeviceIdentifier]): while framing, every candidate is lit; then they all
@@ -84,6 +91,8 @@ class IdentifyViewModel : ViewModel() {
         private set
     private var identifier: DeviceIdentifier? = null
     private var job: Job? = null
+    /** The WLED access point is held ([WledApConnector.IDENTIFY]) while this screen lives. */
+    private var apConnector: de.soerface.raumlicht.discovery.WledApConnector? = null
 
     val demo: Boolean get() = candidates.isNotEmpty() && candidates.all { it.simulated }
 
@@ -107,6 +116,13 @@ class IdentifyViewModel : ViewModel() {
             demoCamera = DemoCamera(s, viewModelScope, VirtualCameraConfig(jitterPx = 0.3f, noise = 3f, fastNoise = true))
             outputs = sims.mapIndexed { i, d -> d.openOutput(candidates[i].ledCount) }
         } else {
+            // a strip on a WLED access point: the AP stays while this screen shows (not only while
+            // the finder or the room hold it: it would go 20 s after them, mid-capture)
+            if (candidates.any { it.device?.viaAp == true || de.soerface.raumlicht.discovery.WledAp.isApHost(it.host) }) {
+                apConnector = de.soerface.raumlicht.discovery.WledApConnector.get(context).also {
+                    it.hold(de.soerface.raumlicht.discovery.WledApConnector.IDENTIFY)
+                }
+            }
             // saved devices on a WLED access point: checked to be the WLED at 4.3.2.1 first
             val checks = ArrayList<WledDevice>()
             outputs = candidates.map { c ->
@@ -128,14 +144,26 @@ class IdentifyViewModel : ViewModel() {
             if (checks.isNotEmpty()) {
                 val app = context.applicationContext
                 viewModelScope.launch {
-                    val others = checks.map { dev ->
-                        async { runCatching { withTimeout(CHECK_MILLIS) { dev.info() } }.exceptionOrNull() as? OtherDeviceException }
-                    }.awaitAll().filterNotNull()
-                    // its frames are not sent (the guard refuses): say why it stays dark
-                    if (others.isNotEmpty()) _state.update { st ->
-                        st.copy(error = others.joinToString(" ") { app.getString(R.string.err_ap_other_device, it.name ?: it.mac ?: "?") })
+                    // every device first; then, while the screen shows, those not verified on the
+                    // network they are reached through now (the AP was lost and came back, or is
+                    // another one): their frames are refused until they answered as themselves
+                    val others = HashMap<WledDevice, OtherDeviceException?>()
+                    var first = true
+                    while (isActive) {
+                        val ask = if (first) checks else checks.filter { !it.identityVerified }
+                        if (ask.isNotEmpty()) {
+                            ask.map { dev -> async { dev to (runCatching { withTimeout(CHECK_MILLIS) { dev.info() } }.exceptionOrNull() as? OtherDeviceException) } }
+                                .awaitAll().forEach { (dev, e) -> others[dev] = e }
+                            // its frames are not sent (the guard refuses): say why it stays dark
+                            val text = others.values.filterNotNull().joinToString(" ") { app.getString(R.string.err_ap_other_device, it.name ?: it.mac ?: "?") }.ifEmpty { null }
+                            _state.update { it.copy(apProblem = text) }
+                            // verified again while framing: lit like the others
+                            if (!first && ask.any { it.identityVerified } && _state.value.phase == IdentifyPhase.FRAMING && job?.isActive != true) showAll()
+                        }
+                        if (first) showAll()
+                        first = false
+                        delay(RECHECK_MILLIS)
                     }
-                    showAll()
                 }
                 return
             }
@@ -153,7 +181,7 @@ class IdentifyViewModel : ViewModel() {
         if (job?.isActive == true || outputs.isEmpty()) return
         val id = DeviceIdentifier(outputs, source)
         identifier = id
-        _state.update { IdentifyUiState(IdentifyPhase.CAPTURING, totalFrames = id.totalFrames) }
+        _state.update { IdentifyUiState(IdentifyPhase.CAPTURING, totalFrames = id.totalFrames, apProblem = it.apProblem) }
         job = viewModelScope.launch {
             try {
                 prepare()
@@ -173,7 +201,7 @@ class IdentifyViewModel : ViewModel() {
 
     fun retry() {
         job?.cancel()
-        _state.value = IdentifyUiState()
+        _state.update { IdentifyUiState(apProblem = it.apProblem) }
         showAll()
     }
 
@@ -185,6 +213,7 @@ class IdentifyViewModel : ViewModel() {
 
     override fun onCleared() {
         job?.cancel()
+        apConnector?.release(de.soerface.raumlicht.discovery.WledApConnector.IDENTIFY)
         for (o in outputs) o.close()
         demoCamera?.close()
         scene?.close()
@@ -193,6 +222,9 @@ class IdentifyViewModel : ViewModel() {
 
     private companion object {
         const val CHECK_MILLIS = 3_000L
+
+        /** How often devices on an access point that are not verified (any more) are asked again. */
+        const val RECHECK_MILLIS = 3_000L
     }
 
     private object NoFrames : FrameSource {

@@ -286,6 +286,7 @@ fun AreaRoute(
                     has3D = show3D, roomHas3D = g3 != null, onCentre = viewModel::centreOrigin, paths = paths, pathActions = actions.paths,
                     presets = presets, presetActions = actions.presets, music = music, musicActions = actions.music,
                     colors = savedColors, colorActions = actions.colors, onScenes = { onTab(AreaTab.SCENES) },
+                    onSaveOnWled = viewModel::openGifExport, saveOnWledProblem = saveOnWledProblem(session),
                     modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 )
                 AreaTab.SCENES -> ScenesPage(
@@ -295,6 +296,8 @@ fun AreaRoute(
             }
         },
     )
+    val export by viewModel.gifExportState.collectAsStateWithLifecycle()
+    export?.let { WledGifDialog(it, stringResource(effects.kind.labelRes()), viewModel::startGifExport, viewModel::closeGifExport) }
 }
 
 /** No room is open: it is being opened, could not be, or waits for a tap (nothing connects by itself). */

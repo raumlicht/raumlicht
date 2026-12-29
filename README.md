@@ -200,24 +200,38 @@ anything for 4.3.2.x through the default routing.
   sweep (mDNS hits, node lists, a sweep Android does not let the app bind: `HttpWledProbe.withAp`).
   These clients use no proxy (one of the default network is not reachable on the AP).
 - **Keeping it**: `discovery/WledApConnector` (one per process) holds the request while someone
-  needs it: the finder (while it shows) and the open room (also while it plays in the
-  background). After the last one lets go it stays 20 s (finder to room without a gap), then it
-  is released. `onLost`: "connection lost", the strips go offline (the room's banner says they
-  are on their own AP; "Try again" asks again), Android reconnects if the AP comes back while the
-  request is held (an `onLost` of an older network after the new one came is ignored).
-  `onUnavailable` (not found, wrong password, dialog cancelled): said so; a request with a BSSID
-  first falls back once to the name only (`WledAp.fallback`: the WLED may now open its AP with
-  another BSSID, or the dialog was cancelled, then it shows once more).
+  needs it: the finder (while it shows), the open room (also while it plays in the background),
+  the room setup (its status polls), a Blink and the camera identify. After the last one lets go
+  it stays 20 s (finder to room without a gap), then it is released. `onLost`: "connection
+  lost", the strips go offline (the room's banner says they are on their own AP). The app does
+  not rely on Android joining the AP again by itself: the next `connect` after `onLost` (the
+  room's "Try again", the finder's "Connect") unregisters the request and asks anew (an `onLost`
+  of an older network after the new one came is ignored). `onUnavailable` (not found, wrong
+  password, dialog cancelled; Android does not tell them apart): said so, and the request is
+  over. A request with a saved BSSID is not asked again by name by itself (after a cancel the
+  dialog would show twice): the room's banner says that no AP with the saved BSSID was found and
+  its "Try again" asks by name only (`Session.apBssidMissed`, `DeviceViewModel.retryAp`, until a
+  strip there answered). The camera identify asks strips on an AP that are not verified on the
+  current network again every 3 s, so they light up once the AP is back.
 - **Remembered per device** (`RoomDevice.ap`: SSID, password, open, BSSID): from WLED's `/json/cfg`
   (`ap.ssid`, `ap.pskl` = 0: open), else what Android tells, else unknown (any "WLED…" AP, password
-  "wled1234"). **BSSID**: several WLEDs may open "WLED-AP" with the same password, and Android
+  "wled1234"). The password is the one of the request whose network is connected
+  (`WledApConnector.connectedRequest`, `WledAp.credentials`), never what was typed for another
+  request; for an AP joined in the settings it is not known, and the saved one stays. The app's
+  backup ZIP leaves AP passwords out (`Backup.withoutApPasswords`; Android's own backup keeps
+  `rooms.json` as it is): after an import the room asks with "wled1234", and the finder's
+  password field connects with the right one and remembers it. **BSSID**: several WLEDs may open "WLED-AP" with the same password, and Android
   picks any of them. When a device confirmed its MAC on an AP whose BSSID Android tells
   (`WifiInfo` in the network's `NetworkCapabilities.transportInfo`; without the location permission,
   which the app does not have, it is redacted to `02:00:00:00:00:00` on most versions, and then
   nothing is stored: `WledAp.normalizeBssid`, `RoomsEditor.setApBssid`), that BSSID is saved and
   later requests for the device add `WifiNetworkSpecifier.Builder.setBssid` to the SSID. It is
   never compared with the MAC from `/json/info` (on an ESP32 the AP's BSSID differs from it); it is
-  kept while the AP keeps its name. Opening a room with such a device asks Android for that AP (by
+  kept while the AP keeps its name. The app has no location permission and asks for none, and
+  without it Android 12+ redacts the BSSID (the network callback has no
+  `FLAG_INCLUDE_LOCATION_INFO` either), so this BSSID check currently only applies where Android
+  reports the BSSID (on most phones: not at all); otherwise only the MAC check below tells WLEDs
+  with the same AP name and password apart. Opening a room with such a device asks Android for that AP (by
   its exact SSID if known, so Android may connect without showing its dialog again) unless an AP
   is already connected, and waits up to 60 s. If another WLED answers on the AP that is connected
   (see below) and none of the room's strips there answered as itself, it asks Android for the
@@ -227,8 +241,10 @@ anything for 4.3.2.x through the default routing.
   answers). After that it stops asking: the banner says that another device answers on the
   WLED-AP and that the app gave up, and its "Try again" resets the count and opens the room again
   (`DeviceViewModel.retryAp`). A device the finder later sees on a normal network gets its
-  new address and forgets the AP; one seen on an AP gets 4.3.2.1 and the AP
-  (`RoomsEditor.applyDiscovered`). One AP at a time: a room with strips on two different APs
+  new address and forgets the AP (`RoomsEditor.applyDiscovered`). One saved with a normal address
+  keeps it when the finder sees it on an AP (a WLED may have both; a search on its AP must not
+  move it off the home network): the finder offers "Use via its access point" for it, which
+  switches it to 4.3.2.1 and that AP. One AP at a time: a room with strips on two different APs
   reaches only one of them, and a phone with a single Wi-Fi radio leaves the home Wi-Fi (and the
   strips there) while on the AP.
 - **Which WLED answers**: every WLED on its own AP is at 4.3.2.1, so a saved device reached there
@@ -237,13 +253,20 @@ anything for 4.3.2.x through the default routing.
   the camera identify. If another WLED answers (the phone is on another WLED's AP) the strip counts
   as not reachable ("Another device answers on the WLED access point (Kitchen)"), no frames or
   power commands go out (the DDP sender's guard refuses) and its LED count / name are not saved
-  (`RoomsEditor.updateFromInfo`). Each new network is checked again: `ApRoute.generation()` is the
+  (`RoomsEditor.updateFromInfo`; on a normal network another MAC at the saved address still
+  updates the device, e.g. an ESP swapped at the same IP). Each new network is checked again: `ApRoute.generation()` is the
   network's handle plus its BSSID if known (`RouteGeneration`), so after `onLost`/`onAvailable`
   (a new `Network`) or a roam to another AP of the same name (same `Network`, new BSSID; only
   seen if Android tells the BSSID) nothing is sent until the device answered again there; the
   status poll (every 4 s) checks the MAC on every answer anyway. A device saved without a MAC
   takes the first one it reports, unless that MAC is another saved device's. In the finder the
   WLED at 4.3.2.1 is the saved device with its MAC (`RoomsData.savedAs`), not a new one.
+- **Web page**: the finder's link to a WLED's web page at 4.3.2.x shows only while the phone's
+  default network is that WLED AP (joined in the settings; the browser cannot use the app's own
+  request, and on mobile data or another Wi-Fi 4.3.2.1 is an internet address:
+  `WledAp.webUiReachable`, `WledApConnector.defaultApHandle`). Addresses typed with a scheme
+  (`https://4.3.2.1`, `HTTP://4.3.2.1`) count as on the AP (`WledAp.isApHost` reads them like
+  `WledClient.parseHost`).
 - **Permissions**: `CHANGE_NETWORK_STATE` (normal, already declared) for `requestNetwork`. A
   `WifiNetworkSpecifier` needs neither location nor `NEARBY_WIFI_DEVICES` (Android scans and
   shows the dialog itself); without location Android does not tell the app the SSID it chose,
@@ -816,6 +839,31 @@ point (keyframes), in 2D and in 3D, across all strips of the room.
   shuffle, timing, hold), the crossfade in `EffectPlayer`. A preset keeps the effect's music
   reactions too (`EffectParams.modulations`).
 
+### Save on WLED (GIF)
+
+**Save on WLED** (top of the effects panel) renders the selected effect as a GIF, uploads it to the
+WLED and saves a preset that plays it with WLED's own **Image** effect: without the phone, without
+custom firmware, and without music. Code: `export/`.
+
+- **Only for a single WLED on an ESP32 with WLED 16 or newer** (any ESP32 kind: the stock builds have
+  the GIF decoder for all of them; the ESP8266 has none). Whether the firmware really has the effect is
+  asked before anything is written. Not for rooms with several WLEDs, USB or Spectrum.
+- **Length**: the measured size of the encoded frames against the free space (`/json/info` `fs`), less a
+  reserve of at least 40 kB so that WLED can still rewrite its presets and settings. An animation that
+  repeats is exactly one round (at most 120 s, 10 to 25 frames a second); others are as long as fits, up to
+  120 s, and their end fades into their start. With 4 MB flash and the effects' defaults
+  (`GifMeasureTest`): 100 LEDs reach the 120 s, 500 LEDs 80 to 120 s, a 57 x 69 matrix 22 to 86 s.
+- **Colours**: up to 255, chosen from the ones the animation shows (`GifQuantizer`), per frame where one
+  palette is visibly off; no dithering. The values are gamma-encoded so that WLED's own gamma brings
+  back the live look (`GifColors`).
+- **Nothing of the user's is overwritten**: files are named `raumlicht-*.gif`, a free preset number is
+  used, and only presets showing such a file can be replaced. A new preset
+  is the default. The presets are read again right before saving, so a number taken while rendering is not
+  overwritten. A failed or cancelled upload is removed; once WLED was asked to save the preset, the file stays.
+  If the old and the new animation do not both fit, the old one is deleted first (the dialog says so).
+- The encoder (`GifEncoder`) stays within the limits of WLED's decoder (AnimatedGIF 1.4.7, no frame
+  buffer): rows of at most 160 pixels on a strip and 200 on a matrix, disposal 1.
+
 ### In the background
 
 Whatever streams to the LEDs keeps going when the app goes to the background, the screen locks
@@ -1094,7 +1142,8 @@ Importing shows what the backup contains and asks first; it **replaces** everyth
 (no merging) and restarts the app. The replaced files are kept in the app's `files/before-import/`
 until the next import. Format: `manifest.json` (`"format": "raumlicht-backup"`, `"version": 1`,
 app id and version, date, settings) and the app's files under `files/`; backups of a newer format
-version are refused. Code: `data/Backup.kt` (tested in `BackupTest`).
+version are refused. The passwords of WLED access points are not exported (the export option says
+so): after an import, connect once through the finder's "Connect directly to a WLED". Code: `data/Backup.kt` (tested in `BackupTest`).
 
 ## Troubleshooting
 

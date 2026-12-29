@@ -40,6 +40,9 @@ interface Effect {
     /** Effect-time seconds of one round (a ring, a pass, a turn), for locking it to the tempo; NaN if it has none. */
     fun cycleSeconds(space: EffectSpace, params: EffectParams): Double = Double.NaN
 
+    /** Effect-time seconds after which its movement repeats, for exporting it as a loop; NaN if it never does. */
+    fun loopSeconds(space: EffectSpace, params: EffectParams): Double = cycleSeconds(space, params)
+
     /** The live inputs of the frame about to be rendered (Spectrum reads its bands). */
     fun listen(inputs: ModInputs) {}
 }
