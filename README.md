@@ -1,39 +1,57 @@
 # Raumlicht
 
-Raumlicht erlaubt dir, deinen WLED Streifen "räumlich zu scannen" und darauf Effekte auszuführen.
+Raumlicht lets you "scan" your WLED strips in space and then play effects on them, in your room.
+An Android app for LED strips running [WLED](https://kno.wled.ge/): point the phone's camera at
+your strips, the app learns where every single LED sits, and then you control the light by its
+real shape.
 
-- Sourcecode ist öffentlich unter https://github.com/raumlicht/raumlicht einsehbar
-  - Issues kannst du aufmachen, aber wir entwickeln auf einer internen git Hosting Plattform
-- Es gibt die App auf Google Play, aktuell via internes Testprogramm. Schreib uns, wenn du dort hinein möchtest: https://play.google.com/apps/testing/de.soerface.raumlicht
-- Es wird sie demnächst noch auf Fdroid geben
-- Du kannst den aktuellen Dev Build direkt hier auf GitHub herunterladen: <PUT URL HERE>
+- **Download** the current dev build right here on GitHub:
+  **[raumlicht-dev-latest.apk](https://github.com/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk)** (Android 8 or newer).
+- **Google Play**: currently in a testing program. Write to us if you'd like to join:
+  <https://play.google.com/apps/testing/de.soerface.raumlicht>
+- **F-Droid**: coming soon.
+- **Source code**: public at <https://github.com/raumlicht/raumlicht>. You're welcome to open [issues](https://github.com/raumlicht/raumlicht/issues), but we develop
+  on an internal Git hosting platform, so please don't send pull requests here
+  (see [docs/github-mirror.md](docs/github-mirror.md)).
 
-⚠️ Dieses Projekt ist komplett gevibecoded, unter Nutzung von Frontier-Modellen. Alles unterhalb der folgenden Linie wird komplett von LLMs maintained.
+⚠️ This project is completely vibe-coded, using frontier models. Everything below the following
+line is maintained entirely by LLMs.
 
 ---
 
-> **Reading this on GitHub?** That is a read-only mirror. Raumlicht is developed on our own Forgejo
-> server (code.soerface.de), which is not public at the moment. Issues here on GitHub are welcome;
-> please open an issue instead of a pull request. See
-> [docs/github-mirror.md](docs/github-mirror.md) and
-> [docs/third-party-licenses.md](docs/third-party-licenses.md).
+## What it does
 
-**Raumlicht** ("room light") is an Android app for LED strips, for [WLED](https://kno.wled.ge/).
-It maps your lights in your room, in 2D or 3D, and plays effects in space on them. Goal: point the phone camera at the strip,
-let the app light LEDs one by one to learn where each LED is in the picture, and then control the
-strip through an on-screen map in its real physical shape (tap to toggle LEDs, later shape-aware
-effects).
+- **Find your WLED devices** on the Wi-Fi, enter them by IP, or connect directly to a WLED's own
+  access point. Group them into **rooms**; one room can hold several strips.
+- **Calibrate with the camera**: the app blinks LED patterns while the camera watches and builds
+  a map of all LEDs. Several viewpoints give a **3D map** of the room.
+- **Paint by touch** on that map, and save your paintings.
+- **Effects in space**: sweeps, ripples, rainbows, plasma, a lighthouse spin or a light along a
+  path you draw. They follow where the LEDs really are, not the wiring order. Presets,
+  playlists, and they keep running in the background.
+- **React to music** through the microphone (beat, bass, highs; analysed on the phone, nothing is
+  recorded or sent).
+- **Save an animation on WLED** so it plays without the phone.
+- **Demo rooms** with simulated strips: try everything without any hardware.
 
-Current state: group WLED devices into **rooms** (found on the Wi-Fi by the **WLED finder** or
-entered by IP; or try the built-in **demo rooms** with one or two simulated strips, no hardware
-needed), see each device's status, blink it, switch the room on and off, stream test patterns
-(off, dim white, rainbow, chase), **calibrate** (the camera watches the strips while the app
-blinks LED patterns, and the app learns where every LED is) and **paint the strips by touch** on
-the resulting map or play **effects in space** on it.
+## Getting started
 
-LED output goes through WLED's realtime **DDP** stream (UDP port 4048), or as **Adalight** over a
-**USB cable** (see "USB cable"); the JSON API is used for info and power only. On Android 17+ the
-app asks for the local network permission.
+1. You need at least one LED strip with a [WLED](https://kno.wled.ge/) controller (ESP32 or
+   ESP8266) on your Wi-Fi, or start with a demo room.
+2. Install the [APK](https://github.com/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk) (see [Download](#download)). Android asks once to allow installing
+   apps from your browser or file manager.
+3. Open the app, create a room, add your WLED devices with the finder, and follow the calibration.
+
+The sections below describe every feature in detail.
+
+## Technical notes
+
+LED output goes through WLED's realtime **DDP** stream (UDP port 4048), or as
+**Adalight** over a **USB cable** (see "USB cable"); the JSON API is used for info and power only.
+On Android 17+ the app asks for the local network permission.
+
+**License:** not decided yet, see [LICENSE](LICENSE). Third-party components keep their own
+licenses: [docs/third-party-licenses.md](docs/third-party-licenses.md).
 
 ## Rooms and several strips
 
@@ -1185,14 +1203,14 @@ so): after an import, connect once through the finder's "Connect directly to a W
 
 ## Download
 
-**Testers: use Google Play.** Raumlicht (`de.soerface.raumlicht`) is distributed through Google
-Play: internal testing gets every build of `main`, closed testing the tagged versions (see
-[docs/play-release.md](docs/play-release.md)). Ask the owner to be added as a tester.
+**[raumlicht-dev-latest.apk](https://github.com/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk)**: the newest build of `main`, from the GitHub release
+[`latest`](https://github.com/raumlicht/raumlicht/releases/tag/latest). Download it on the phone and open it.
 
-**Without Google** (or to run the newest build next to the Play version) there is
-**Raumlicht Dev** on our Forgejo, the rolling pre-release
-[`latest`](https://code.soerface.de/raumlicht/raumlicht/releases/tag/latest):
-[raumlicht-dev-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk).
+The app is also on Google Play (`de.soerface.raumlicht`), for now only for testers (internal and
+closed testing, see [docs/play-release.md](docs/play-release.md)). If you'd like to test it there,
+join via <https://play.google.com/apps/testing/de.soerface.raumlicht> or ask in an issue.
+
+About the APK, "Raumlicht Dev":
 
 - It is a separate app, `de.soerface.raumlicht.dev`, labelled "Raumlicht Dev" with a teal icon
   and a yellow **DEV** band. It installs next to the Play app and keeps its own rooms and
@@ -1214,11 +1232,6 @@ Play: internal testing gets every build of `main`, closed testing the tagged ver
   tags `Raumlicht/*`). **⋮ > Connection & diagnostics** shows the live stream (frames/s, longest
   gap, errors, retries, transport) in every build, to copy.
 
-Until December 2026 the Forgejo release had `raumlicht-latest.apk`, the app as
-`de.soerface.raumlicht` signed with the public key. It cannot be updated by the Play app (different
-signature): export a backup in it, install Raumlicht from Google Play (or Raumlicht Dev), import
-the backup, then uninstall the old one.
-
 ## Moving to Raumlicht
 
 The app was called "LED Strip" (`de.soerface.ledstrip`) until build 0.1.95. **Raumlicht**
@@ -1227,16 +1240,16 @@ starts empty. To take your rooms, calibrations, paintings, paths, presets, colou
 along:
 
 1. Update the old app to its last build,
-   [ledstrip-0.1.95-759fe7ec.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/ledstrip-final/ledstrip-0.1.95-759fe7ec.apk)
-   (release [`ledstrip-final`](https://code.soerface.de/raumlicht/raumlicht/releases/tag/ledstrip-final);
+   [ledstrip-0.1.95-759fe7ec.apk](https://github.com/raumlicht/raumlicht/releases/download/ledstrip-final/ledstrip-0.1.95-759fe7ec.apk)
+   (release [`ledstrip-final`](https://github.com/raumlicht/raumlicht/releases/tag/ledstrip-final);
    it installs over earlier LED Strip builds).
 2. In the old app: **⋮** on the rooms screen > **Export backup…**, save the file (e.g. to Downloads).
-3. Install Raumlicht from Google Play (or Raumlicht Dev, [raumlicht-dev-latest.apk](https://code.soerface.de/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk)).
+3. Install Raumlicht from Google Play (or Raumlicht Dev, [raumlicht-dev-latest.apk](https://github.com/raumlicht/raumlicht/releases/download/latest/raumlicht-dev-latest.apk)).
 4. In Raumlicht: **⋮** > **Import backup…**, pick the file, confirm. The app restarts with your rooms.
 5. Check that everything is there, then uninstall the old "LED Strip".
 
 The same backup moves the app to another phone, or between Raumlicht (Google Play) and
-Raumlicht Dev (Forgejo).
+Raumlicht Dev (APK).
 
 ## Build
 
