@@ -162,7 +162,7 @@ fun TestScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canCalibrate) OutlinedButton(onClick = onRecalibrate) { Text(stringResource(R.string.recal_title)) }
+                    if (canCalibrate) OutlinedButton(onClick = onRecalibrate) { Text(stringResource(R.string.scan_2d)) }
                     if (state.ledMap3D != null) on3D?.let { OutlinedButton(onClick = it) { Text(stringResource(R.string.setup_map_3d)) } }
                     onCalibrate3D?.let { OutlinedButton(onClick = it) { Text(stringResource(R.string.calib_3d)) } }
                 }

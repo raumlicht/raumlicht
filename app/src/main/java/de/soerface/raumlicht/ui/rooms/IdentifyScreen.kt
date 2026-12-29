@@ -130,7 +130,7 @@ fun IdentifyRoute(
                     preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 }
             } else {
-                CameraPermissionGate(onBack = back) {
+                CameraPermissionGate(title = null, onClose = back) {
                     val context = LocalContext.current
                     val resources = androidx.compose.ui.platform.LocalResources.current
                     val owner = LocalLifecycleOwner.current

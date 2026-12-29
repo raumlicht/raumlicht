@@ -1,11 +1,5 @@
 package de.soerface.raumlicht.ui.calibration3d
 
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import de.soerface.raumlicht.ui.theme.RlIcons
-import de.soerface.raumlicht.R
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -13,7 +7,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -21,8 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import de.soerface.raumlicht.ui.calibration.FixedPreviewLayout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,12 +24,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -58,24 +53,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import de.soerface.raumlicht.calibration3d.GuidanceDirective
-import de.soerface.raumlicht.calibration3d.GuidanceKind
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import de.soerface.raumlicht.calibration.Stability
+import de.soerface.raumlicht.R
+import de.soerface.raumlicht.calibration.ExperimentalDetection
 import de.soerface.raumlicht.calibration.sim.VirtualWalk
 import de.soerface.raumlicht.calibration3d.AutoPhase
 import de.soerface.raumlicht.calibration3d.GuidanceArrow
+import de.soerface.raumlicht.calibration3d.GuidanceDirective
+import de.soerface.raumlicht.calibration3d.GuidanceKind
 import de.soerface.raumlicht.calibration3d.WalkHint
 import de.soerface.raumlicht.calibration3d.WalkPhase
 import de.soerface.raumlicht.calibration3d.WalkState
@@ -83,29 +80,46 @@ import de.soerface.raumlicht.mapping3d.LedMap3D
 import de.soerface.raumlicht.ui.DeviceViewModel
 import de.soerface.raumlicht.ui.calibration.CameraCapture
 import de.soerface.raumlicht.ui.calibration.CameraPermissionGate
+import de.soerface.raumlicht.ui.calibration.ExperimentalDetectionSettings
 import de.soerface.raumlicht.ui.calibration.toBitmap
+import de.soerface.raumlicht.ui.common.stripText
+import de.soerface.raumlicht.ui.map.QualityBadge
+import de.soerface.raumlicht.ui.map.quality
+import de.soerface.raumlicht.ui.scan.CaptureOverlay
+import de.soerface.raumlicht.ui.scan.CornerGuides
+import de.soerface.raumlicht.ui.scan.DiscardScanDialog
+import de.soerface.raumlicht.ui.scan.ProgressRing
+import de.soerface.raumlicht.ui.scan.ScanChip
+import de.soerface.raumlicht.ui.scan.ScanChoice
+import de.soerface.raumlicht.ui.scan.ScanDetails
+import de.soerface.raumlicht.ui.scan.ScanFold
+import de.soerface.raumlicht.ui.scan.ScanFrame
+import de.soerface.raumlicht.ui.scan.ScanStep
+import de.soerface.raumlicht.ui.scan.ScanTask
+import de.soerface.raumlicht.ui.scan.StabilityChip
 import de.soerface.raumlicht.ui.theme.Amber
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import de.soerface.raumlicht.ui.theme.RlIcons
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 private val LocatedGreen = Color(0xFF3FB56E)
 private val UnseenRed = Color(0xFFE5484D)
 private val Panel = Color(0xFF1A1B1F)
 
-/** The 3D calibration: walk around and capture views, then check and save the 3D map. */
+/** The 3D scan: align, walk around and capture views, then check and save the 3D map. */
 @Composable
-fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit, redoDevice: String? = null, fresh: Boolean = false) {
+fun Calibration3DRoute(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(de.soerface.raumlicht.ui.common.LocalUsbStrips provides deviceViewModel.usesUsb()) {
-        Calibration3DRouteContent(deviceViewModel, onDone, redoDevice, fresh)
+        Calibration3DRouteContent(deviceViewModel, onDone)
     }
 }
 
 @Composable
-private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit, redoDevice: String?, fresh: Boolean) {
+private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: (saved: Boolean) -> Unit) {
     val deviceState by deviceViewModel.state.collectAsStateWithLifecycle()
     val session = deviceState.session
     if (session == null) {
@@ -123,53 +137,56 @@ private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: 
     val sim = if (session.demo) deviceViewModel.simulatedScene else null
     LaunchedEffect(output) {
         val out = output ?: return@LaunchedEffect
-        vm.setup(out, sim, if (fresh) null else deviceViewModel.loadSaved3D(redoDevice), deviceViewModel::linkMonitor, deviceViewModel::streamInfo, session.addressing.breaks.sorted())
+        vm.setup(
+            out, sim, savedViews = deviceViewModel::loadSaved3D, strips = session.addressing.segments.map { it.deviceId },
+            deviceViewModel::linkMonitor, deviceViewModel::streamInfo, session.addressing.breaks.sorted(),
+        )
     }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val walk by vm.walkState.collectAsStateWithLifecycle()
-    BackHandler {
-        if (ui.screen == Screen3D.RESULT) vm.addView() else onDone(false)
-    }
-    val save = {
-        vm.toSave()?.let { deviceViewModel.save3D(it) }
-        onDone(true)
-    }
-    // keep the screen on while walking around
-    val view = LocalView.current
-    DisposableEffect(view) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
+    // new views are only thrown away after asking: by leaving, or by starting over
+    var discarding by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val guarded: (() -> Unit) -> Unit = { action -> if (ui.hasNewViews(walk)) discarding = action else action() }
+    val close = { guarded { onDone(false) } }
+    BackHandler { if (ui.step == ScanStep.CHECK) vm.addView() else close() }
+    discarding?.let { action -> DiscardScanDialog(onDismiss = { discarding = null }, onDiscard = { discarding = null; action() }) }
 
-    val result = ui.result
-    if (ui.screen == Screen3D.RESULT && result != null) {
-        Result3DScreen(result, onBack = vm::addView, onAddView = vm::addView, onSave = save)
-        return
-    }
-    val w = walk ?: WalkState()
+    val labels = session.devices.associate { it.deviceId to it.label }
+    val actions = Scan3DActions(
+        onClose = close,
+        onChoose = vm::choose,
+        onBegin = vm::begin,
+        onCapture = { vm.session?.captureNow() },
+        onCancelCapture = { vm.session?.cancelCapture() },
+        onAuto = vm::setAuto,
+        onRemove = { id -> vm.session?.removeView(id) },
+        onRetry = { vm.session?.retryLastView() },
+        onFinish = vm::finish,
+        onStartOver = { guarded(vm::startOver) },
+        onDetection = vm::setDetection,
+        onAddView = vm::addView,
+        onSave = {
+            vm.toSave()?.let { deviceViewModel.save3D(it) }
+            onDone(true)
+        },
+    )
     val demoWalk = vm.walk
     if (sim != null) {
         val frame by vm.previewFrame.collectAsStateWithLifecycle()
-        Walk3DScreen(
-            state = w,
+        Scan3DScreen(
+            walk = walk,
             ui = ui,
-            onBack = { onDone(false) },
-            onCapture = { vm.session?.captureNow() },
-            onCancelCapture = { vm.session?.cancelCapture() },
-            onAuto = { vm.session?.setAutoEnabled(it) },
-            onRemove = { id -> vm.session?.removeView(id) },
-            onRetry = { vm.session?.retryLastView() },
-            onFinish = vm::finish,
-            onStartOver = vm::startOver,
+            room = session.label,
+            labelOf = { labels[it] ?: it },
+            actions = actions,
             camera = {
                 val bitmap = remember(frame) { frame?.image?.toBitmap() }
                 bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             },
             demoControl = demoWalk?.let { dw -> { DemoWalkControl(dw, ui.demoViewAngles) } },
-            onDetection = { vm.setDetection(it) },
         )
     } else {
-        CameraPermissionGate(onBack = { onDone(false) }) {
+        CameraPermissionGate(stringResource(R.string.scan_3d), onClose = close) {
             val context = LocalContext.current
             val resources = androidx.compose.ui.platform.LocalResources.current
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -182,8 +199,8 @@ private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: 
                 }
             }
             var cameraError by remember { mutableStateOf<String?>(null) }
-            // unlike the 2D calibration, the camera keeps running between captures: the user walks on
-            val cameraOn = ui.screen == Screen3D.WALK
+            // unlike the 2D scan, the camera keeps running between captures: the user walks on
+            val cameraOn = ui.step != ScanStep.CHECK
             LaunchedEffect(capture, cameraOn) {
                 if (!cameraOn) {
                     capture.unbind()
@@ -202,56 +219,59 @@ private fun Calibration3DRouteContent(deviceViewModel: DeviceViewModel, onDone: 
                     capture.close()
                 }
             }
-            Walk3DScreen(
-                state = if (cameraError != null) w.copy(error = cameraError) else w,
+            Scan3DScreen(
+                walk = walk,
                 ui = ui,
-                onBack = { onDone(false) },
-                onCapture = { vm.session?.captureNow() },
-            onCancelCapture = { vm.session?.cancelCapture() },
-                onAuto = { vm.session?.setAutoEnabled(it) },
-                onRemove = { id -> vm.session?.removeView(id) },
-                onRetry = { vm.session?.retryLastView() },
-                onFinish = vm::finish,
-                onStartOver = vm::startOver,
+                room = session.label,
+                labelOf = { labels[it] ?: it },
+                actions = actions,
                 camera = { AndroidView({ previewView }, Modifier.fillMaxSize()) },
                 demoControl = null,
-                onDetection = { vm.setDetection(it) },
+                cameraError = cameraError,
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Scaffold3D(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable (Modifier) -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
-                actions = { actions() },
-            )
-        },
-    ) { padding -> content(Modifier.padding(padding)) }
-}
+/** What the 3D scan's screen can ask for. */
+class Scan3DActions(
+    val onClose: () -> Unit,
+    val onChoose: (Scan3DWhat) -> Unit,
+    val onBegin: () -> Unit,
+    val onCapture: () -> Unit,
+    /** The X on the capture progress. */
+    val onCancelCapture: () -> Unit,
+    val onAuto: (Boolean) -> Unit,
+    val onRemove: (Int) -> Unit,
+    val onRetry: () -> Unit,
+    val onFinish: () -> Unit,
+    val onStartOver: () -> Unit,
+    val onDetection: (ExperimentalDetection) -> Unit,
+    val onAddView: () -> Unit,
+    val onSave: () -> Unit,
+)
 
 @Composable
-fun Walk3DScreen(
-    state: WalkState,
+private fun whatLabel(what: Scan3DWhat, labelOf: (String) -> String): String = when (what) {
+    Scan3DWhat.Add -> stringResource(R.string.scan_add)
+    is Scan3DWhat.Only -> stringResource(R.string.room_only_strip, labelOf(what.deviceId))
+    Scan3DWhat.Fresh -> stringResource(R.string.scan_fresh)
+}
+
+/** The 3D scan's screen, in the frame it shares with the 2D scan ([ScanFrame]). */
+@Composable
+fun Scan3DScreen(
+    /** Null while the saved views are loaded. */
+    walk: WalkState?,
     ui: Calibration3DUi,
-    onBack: () -> Unit,
-    onCapture: () -> Unit,
-    onAuto: (Boolean) -> Unit,
-    /** The X on the capture progress. */
-    onCancelCapture: () -> Unit = {},
-    onRemove: (Int) -> Unit,
-    onRetry: () -> Unit,
-    onFinish: () -> Unit,
-    onStartOver: () -> Unit,
+    room: String,
+    labelOf: (String) -> String,
+    actions: Scan3DActions,
     camera: @Composable () -> Unit,
     demoControl: (@Composable () -> Unit)?,
-    onDetection: ((de.soerface.raumlicht.calibration.ExperimentalDetection) -> Unit)? = null,
+    cameraError: String? = null,
 ) {
+    val state = walk ?: WalkState()
     val view = LocalView.current
     LaunchedEffect(state.auto.ticks) {
         if (state.auto.ticks > 0) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -261,151 +281,158 @@ fun Walk3DScreen(
             view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
         }
     }
-    Scaffold3D(
-        title = stringResource(R.string.calib_3d),
-        onBack = onBack,
-        actions = {
-            if (state.started && !state.busy) TextButton(onClick = onStartOver) { Text(stringResource(R.string.recal_start_over)) }
+    val result = ui.result?.takeIf { ui.step == ScanStep.CHECK }
+    val capturing = state.phase == WalkPhase.CAPTURING
+    ScanFrame(
+        title = stringResource(R.string.scan_3d),
+        subtitle = room + if (ui.step != ScanStep.ALIGN && ui.choices.size > 1) " · " + whatLabel(ui.what, labelOf) else "",
+        step = ui.step,
+        onClose = actions.onClose,
+        preview = {
+            if (result != null) {
+                LedMap3DView(result, Modifier.fillMaxSize())
+                Text(
+                    stringResource(R.string.map3d_orbit_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
+                )
+            } else {
+                camera()
+                if (ui.step == ScanStep.ALIGN) CornerGuides()
+                PreviewOverlay(state, actions.onCancelCapture)
+            }
         },
-    ) { modifier ->
-        Column(
-            modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // one size through the whole walk (issue #7), the rest scrolls below it
-            FixedPreviewLayout(
-                aspect = 3f / 4f,
-                preview = {
-                    camera()
-                    PreviewOverlay(state, onCancelCapture)
-                },
-            ) {
-            demoControl?.invoke()
-            StatusBar(state)
-            HintPanel(state, ui)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(checked = state.autoEnabled, onCheckedChange = onAuto)
-                Text(stringResource(R.string.walk_auto), style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable { onAuto(!state.autoEnabled) })
-                Spacer(Modifier.weight(1f))
-                Button(onClick = onCapture, enabled = state.canCapture && !state.captureQueued) {
-                    Text(
-                        when {
-                            !state.started -> stringResource(R.string.walk_capture_first)
-                            state.captureQueued -> stringResource(R.string.walk_queued)
-                            state.phase == WalkPhase.ANALYSING -> stringResource(R.string.walk_capture_next)
-                            else -> stringResource(R.string.walk_capture_now)
-                        },
-                    )
+        buttons = {
+            val full = Modifier.weight(1f).heightIn(min = 48.dp)
+            when {
+                ui.step == ScanStep.ALIGN -> Button(onClick = actions.onBegin, enabled = walk != null && cameraError == null, modifier = full) { Text(stringResource(R.string.calib_step_capture)) }
+                result != null -> {
+                    OutlinedButton(onClick = actions.onAddView, modifier = full) { Text(stringResource(R.string.walk_add_view), maxLines = 1) }
+                    Button(onClick = actions.onSave, modifier = full) { Text(stringResource(R.string.calib_save_map), maxLines = 1) }
                 }
+                capturing -> OutlinedButton(onClick = actions.onCancelCapture, modifier = full) { Text(stringResource(R.string.action_cancel)) }
+                else -> CaptureButtons(state, ui, actions, full)
             }
-            onDetection?.let { de.soerface.raumlicht.ui.calibration.ExperimentalDetectionSettings(ui.detection, it) }
-            ViewList(state, onRemove, onRetry)
-            FinishRow(state, ui, onFinish)
-            }
+        },
+    ) {
+        cameraError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+        when {
+            result != null -> ResultPanel(result)
+            ui.step == ScanStep.ALIGN -> AlignPanel(walk, ui, labelOf, actions, demoControl)
+            else -> CapturePanel(state, ui, actions, demoControl)
         }
     }
 }
 
-/** Chips with the counters, the countdown ring and the capture progress over the preview. */
+/** "Capture now" and "Finish": the one that is next is filled. */
+@Composable
+private fun RowScope.CaptureButtons(state: WalkState, ui: Calibration3DUi, actions: Scan3DActions, modifier: Modifier) {
+    val capture: @Composable RowScope.() -> Unit = {
+        Text(stringResource(if (state.captureQueued) R.string.walk_queued else if (state.phase == WalkPhase.ANALYSING) R.string.walk_capture_next else R.string.walk_capture_now), maxLines = 2)
+    }
+    val canCapture = state.canCapture && !state.captureQueued && !ui.finishing
+    if (state.complete) OutlinedButton(onClick = actions.onCapture, enabled = canCapture, modifier = modifier, content = capture)
+    else Button(onClick = actions.onCapture, enabled = canCapture, modifier = modifier, content = capture)
+    if (state.counts == null) return
+    val finish: @Composable RowScope.() -> Unit = {
+        if (ui.finishing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.walk_finish), maxLines = 1)
+    }
+    val canFinish = !state.busy && !ui.finishing
+    if (state.complete) Button(onClick = actions.onFinish, enabled = canFinish, modifier = modifier, content = finish)
+    else OutlinedButton(onClick = actions.onFinish, enabled = canFinish, modifier = modifier, content = finish)
+}
+
+@Composable
+private fun AlignPanel(walk: WalkState?, ui: Calibration3DUi, labelOf: (String) -> String, actions: Scan3DActions, demoControl: (@Composable () -> Unit)?) {
+    demoControl?.invoke()
+    ScanChoice(ui.choices.map { it to whatLabel(it, labelOf) }, ui.what, actions.onChoose)
+    if (walk == null) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(stringResource(R.string.calib_getting_ready), style = MaterialTheme.typography.bodyMedium)
+        }
+    } else {
+        when (val w = ui.what) {
+            is Scan3DWhat.Only -> ScanTask(stringResource(R.string.calib_fit_one, labelOf(w.deviceId)), stringResource(R.string.scan_3d_only_info))
+            else -> ScanTask(stringResource(R.string.scan_3d_fit), stringResource(R.string.walk_no_map_help))
+        }
+        if (walk.started) {
+            StatusBar(walk)
+            Text(pluralStringResource(R.plurals.walk_restored, ui.restored.size, ui.restored.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    ScanFold(stringResource(R.string.scan_advanced)) { ExperimentalDetectionSettings(ui.detection, actions.onDetection) }
+}
+
+@Composable
+private fun CapturePanel(state: WalkState, ui: Calibration3DUi, actions: Scan3DActions, demoControl: (@Composable () -> Unit)?) {
+    demoControl?.invoke()
+    HintPanel(state)
+    StatusBar(state)
+    ViewList(state, actions.onRemove, actions.onRetry)
+    Row(
+        Modifier.fillMaxWidth().toggleable(ui.auto, role = Role.Switch, onValueChange = actions.onAuto),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.walk_auto), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(checked = ui.auto, onCheckedChange = null)
+    }
+    ScanFold(stringResource(R.string.scan_advanced)) { ExperimentalDetectionSettings(ui.detection, actions.onDetection) }
+    state.details?.let { ScanDetails(it) }
+    if (!state.busy) TextButton(onClick = actions.onStartOver) { Text(stringResource(R.string.recal_start_over)) }
+}
+
+/** The verdict on the 3D map, its figures folded away. */
+@Composable
+private fun ResultPanel(map: LedMap3D) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QualityBadge(map.quality())
+        Text(stringResource(R.string.calib_found, map.locatedCount, map.ledCount), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+    }
+    Map3DLegend()
+    val issues = issueSummaryText(map.leds.map { it.issue })
+    if (issues.isNotEmpty()) Text(issues.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = Amber)
+    if (map.isFlat && map.locatedCount >= 6) Text(stringResource(R.string.map3d_flat), style = MaterialTheme.typography.bodyMedium, color = Amber)
+    ScanFold(stringResource(R.string.action_details)) { Map3DStats(map) }
+}
+
+/** On the picture: what is in view, how steady the phone is, the countdown and the running capture. */
 @Composable
 private fun PreviewOverlay(state: WalkState, onCancel: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
-        // one row, so the two chips can never run into each other
+        if (state.phase == WalkPhase.CAPTURING) CaptureOverlay(
+            progress = if (state.captureTotal == 0) 0f else state.captureFrame.toFloat() / state.captureTotal,
+            text = when {
+                state.stripLost -> stripText(R.string.calib_strip_lost, R.string.calib_strip_lost_usb)
+                state.holdStill -> stringResource(R.string.identify_hold_still)
+                else -> stringResource(R.string.walk_capturing, state.captureFrame, state.captureTotal)
+            },
+            problem = state.holdStill || state.stripLost,
+            onCancel = onCancel,
+        )
+        // one row, so the chips can never run into each other
         Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StabilityChip(state.stability)
                 val n = state.needyInView
-                Chip(
-                    stringResource(if (!state.started) R.string.walk_in_view else R.string.walk_todo_in_view, n),
-                    active = state.started && n > 0,
-                )
-                StabilityDot(state.stability)
+                ScanChip(stringResource(if (!state.started) R.string.walk_in_view else R.string.walk_todo_in_view, n), active = state.started && n > 0)
             }
             Spacer(Modifier.weight(1f))
-            Chip(
-                if (state.viewCount == 0) stringResource(R.string.walk_no_views) else pluralStringResource(R.plurals.map3d_views, state.viewCount, state.viewCount),
-                active = false,
-            )
+            if (state.viewCount > 0) ScanChip(pluralStringResource(R.plurals.map3d_views, state.viewCount, state.viewCount))
         }
         val auto = state.auto
         if (state.phase == WalkPhase.WALK && (auto.phase == AutoPhase.COUNTDOWN || auto.phase == AutoPhase.FIRE)) {
-            CountdownRing(auto.progress, Modifier.align(Alignment.Center).size(96.dp))
+            ProgressRing(auto.progress, Modifier.align(Alignment.Center).size(96.dp))
         }
-        when (state.phase) {
-            WalkPhase.CAPTURING -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // the X in the ring cancels the capture
-                    Box(
-                        Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClickLabel = stringResource(R.string.walk_cancel_capture), onClick = onCancel),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CountdownRing(if (state.captureTotal == 0) 0f else state.captureFrame.toFloat() / state.captureTotal, Modifier.fillMaxSize(), color = Color.White)
-                        Text("✕", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-                    }
-                    Text(
-                        when {
-                            state.stripLost -> de.soerface.raumlicht.ui.common.stripText(R.string.calib_strip_lost, R.string.calib_strip_lost_usb)
-                            state.holdStill -> stringResource(R.string.identify_hold_still)
-                            else -> stringResource(R.string.walk_capturing, state.captureFrame, state.captureTotal)
-                        },
-                        color = if (state.holdStill || state.stripLost) UnseenRed else Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-            WalkPhase.ANALYSING -> Row(
-                Modifier.align(Alignment.BottomCenter).padding(10.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CircularProgressIndicator(Modifier.size(16.dp), color = Amber, strokeWidth = 2.dp)
-                Text(stringResource(R.string.walk_analysing), color = Color.White, style = MaterialTheme.typography.labelLarge)
-            }
-            WalkPhase.WALK -> Unit
+        if (state.phase == WalkPhase.ANALYSING) Row(
+            Modifier.align(Alignment.BottomCenter).padding(10.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = Amber, strokeWidth = 2.dp)
+            Text(stringResource(R.string.walk_analysing), color = Color.White, style = MaterialTheme.typography.labelLarge)
         }
-    }
-}
-
-@Composable
-private fun Chip(text: String, active: Boolean, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = if (active) Color(0xFF7FE0A4) else Color(0xFFC9CCD4),
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) Color(0xE016301F) else Color(0xC022252D))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    )
-}
-
-@Composable
-private fun StabilityDot(stability: Stability) {
-    val (label, color) = when (stability) {
-        Stability.STEADY -> stringResource(R.string.stab_steady) to Color(0xFF6FCF7F)
-        Stability.SLIGHT -> stringResource(R.string.stab_slight) to Amber
-        Stability.MOVING -> stringResource(R.string.stab_moving) to Color(0xFFFF6B5E)
-    }
-    Row(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xC022252D)).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Canvas(Modifier.size(8.dp)) { drawCircle(color) }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = color)
-    }
-}
-
-@Composable
-private fun CountdownRing(progress: Float, modifier: Modifier, color: Color = Amber) {
-    Canvas(modifier) {
-        val stroke = 6.dp.toPx()
-        drawCircle(Color.Black.copy(alpha = 0.35f), radius = size.minDimension / 2)
-        drawCircle(color.copy(alpha = 0.25f), radius = size.minDimension / 2 - stroke, style = Stroke(stroke))
-        drawArc(
-            color, startAngle = -90f, sweepAngle = 360f * progress.coerceIn(0f, 1f), useCenter = false,
-            topLeft = Offset(stroke, stroke), size = androidx.compose.ui.geometry.Size(size.width - 2 * stroke, size.height - 2 * stroke),
-            style = Stroke(stroke, cap = StrokeCap.Round),
-        )
     }
 }
 
@@ -431,7 +458,7 @@ private fun StatusBar(state: WalkState) {
 }
 
 @Composable
-private fun HintPanel(state: WalkState, ui: Calibration3DUi) {
+private fun HintPanel(state: WalkState) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.heightIn(min = 56.dp)) {
         val g = state.guidance
         if (g != null && state.hint == WalkHint.GUIDE && g.text.isNotEmpty()) {
@@ -465,14 +492,6 @@ private fun HintPanel(state: WalkState, ui: Calibration3DUi) {
             val notices = state.notices.map { noticeText(it) }.filter { it.isNotBlank() }
             (if (notices.isNotEmpty()) notices.joinToString(" ") else state.message)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Amber) }
         }
-        if (ui.restored > 0 && state.viewCount == ui.restored && state.phase == WalkPhase.WALK && state.message == null) {
-            Text(
-                pluralStringResource(R.plurals.walk_restored, ui.restored, ui.restored),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        state.details?.let { DetailsToggle(it) }
     }
 }
 
@@ -600,44 +619,6 @@ private fun ViewList(state: WalkState, onRemove: (Int) -> Unit, onRetry: () -> U
     }
 }
 
-@Composable
-private fun FinishRow(state: WalkState, ui: Calibration3DUi, onFinish: () -> Unit) {
-    val c = state.counts ?: return
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-        if (ui.finishing) CircularProgressIndicator(Modifier.size(18.dp).padding(end = 8.dp), strokeWidth = 2.dp)
-        val enabled = !state.busy && !ui.finishing
-        if (state.complete) {
-            Button(onClick = onFinish, enabled = enabled) { Text(stringResource(R.string.walk_finish)) }
-        } else {
-            OutlinedButton(onClick = onFinish, enabled = enabled) { Text(stringResource(R.string.walk_finish_anyway, c.needy)) }
-        }
-    }
-}
-
-/** A collapsed "Details" line with the capture diagnostics. */
-@Composable
-private fun DetailsToggle(details: String) {
-    var open by remember { mutableStateOf(false) }
-    Column {
-        Text(
-            stringResource(if (open) R.string.action_hide_details else R.string.action_details),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.clickable { open = !open }.padding(vertical = 2.dp),
-        )
-        if (open) {
-            SelectionContainer {
-                Text(
-                    details,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
-                )
-            }
-        }
-    }
-}
-
 /**
  * Demo mode: where the virtual phone stands. Drag around the ring (seen from above, the tree in
  * the middle) to walk, the slider sets the camera height; grey dots are the captured views.
@@ -712,56 +693,28 @@ private fun DemoWalkControl(walk: VirtualWalk, viewAngles: List<Double>) {
     }
 }
 
-/** The result: the 3D model, the numbers, Add view and Save. */
+/** The saved 3D map with its figures, read-only (from the room's page). */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Result3DScreen(map: LedMap3D, onBack: () -> Unit, onAddView: () -> Unit, onSave: () -> Unit) {
-    Scaffold3D(title = stringResource(R.string.setup_map_3d), onBack = onBack) { modifier ->
-        Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Map3DPanel(map, Modifier.weight(1f).fillMaxWidth())
-            Map3DStats(map)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onAddView, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.walk_add_view)) }
-                Button(onClick = onSave, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_save)) }
-            }
-        }
-    }
-}
-
-/** The saved 3D map, read-only (from the map screen). */
-@Composable
-fun Map3DRoute(deviceViewModel: DeviceViewModel, onBack: () -> Unit, onAddViews: () -> Unit, onRedo: (String) -> Unit = {}) {
+fun Map3DRoute(deviceViewModel: DeviceViewModel, onBack: () -> Unit) {
     val state by deviceViewModel.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
     val map = state.ledMap3D
-    Scaffold3D(title = stringResource(R.string.setup_map_3d), onBack = onBack) { modifier ->
-        Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (map == null) {
-                Text(stringResource(R.string.walk_no_map), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.walk_no_map_help),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(onClick = onAddViews) { Text(stringResource(R.string.walk_start)) }
-                return@Column
-            }
+    if (map == null) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.setup_map_3d)) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Map3DPanel(map, Modifier.weight(1f).fillMaxWidth())
-            Map3DStats(map)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { deviceViewModel.delete3D(); onBack() }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_delete)) }
-                Button(onClick = onAddViews, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.recal_3d_add)) }
-            }
-            val session = state.session
-            if (session != null && session.soloDeviceId == null && session.addressing.size > 1) {
-                // a strip that moved: forget where it was seen and walk again; the others' LEDs link the new views
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.walk_moved), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    for (seg in session.addressing.segments) {
-                        val label = session.devices.firstOrNull { it.deviceId == seg.deviceId }?.label ?: seg.deviceId
-                        OutlinedButton(onClick = { onRedo(seg.deviceId) }) { Text(stringResource(R.string.walk_redo, label)) }
-                    }
-                }
-            }
+            Column(Modifier.weight(0.6f, fill = false).verticalScroll(rememberScrollState())) { Map3DStats(map) }
         }
     }
 }

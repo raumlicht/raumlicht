@@ -28,6 +28,9 @@ import de.soerface.raumlicht.wled.rgb
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,7 +91,7 @@ data class CalibrationUiState(
 /** A strip of the room, for recalibrating only it. */
 data class RecalibrationTarget(val device: Int, val label: String, val range: IntRange, val inMap: Boolean)
 
-/** The three-step calibration flow: frame the strip, capture the patterns, check and save. */
+/** The 2D scan: frame the strip, capture the patterns, check and save. */
 class CalibrationViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(CalibrationUiState())
     val state: StateFlow<CalibrationUiState> = _state.asStateFlow()
@@ -189,6 +192,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         if (job?.isActive == true) return
         output = out
         lastCapture = null
+        skipLook = false
         val cfg = config
         val runner = CalibrationRunner(out, source, cfg, motion = motion, motionConfig = motionConfig, link = link)
         runner.timings.linkInfo = { listOfNotNull(streamInfo(), link?.summary()).joinToString("; ") }
@@ -230,15 +234,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                             val decodeStart = System.nanoTime()
                             val decoded = withContext(Dispatchers.Default) { runner.decode(outcome, System.currentTimeMillis()) }
                             decodeMs = (System.nanoTime() - decodeStart) / 1_000_000
-                            refine = try {
-                                withContext(Dispatchers.Default) {
-                                    runner.refineMissing(outcome, decoded) { f, t -> _state.update { it.copy(refineFrame = f, refineTotal = t) } }
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                RefineOutcome(decoded, 0, 0, message = "failed: ${e.message ?: e}", issue = RefineIssue.FAILED)
-                            }
+                            refine = secondLook(runner, outcome, decoded)
                             result = refine.result
                             details += "\n" + refine.summary()
                             linkJob?.cancel()
@@ -305,6 +301,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         val before = _state.value.result?.takeIf { it.success } ?: return
         val out = output ?: return
         val detailsBefore = _state.value.details.orEmpty()
+        skipLook = false
         _state.update {
             it.copy(
                 step = CalibrationStep.CAPTURE, captured = false, analysing = false, refining = true, refineFrame = 0, refineTotal = 0,
@@ -314,15 +311,7 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         job = viewModelScope.launch {
             try {
                 prepare()
-                val refine = try {
-                    withContext(Dispatchers.Default) {
-                        runner.refineMissing(outcome, before) { f, t -> _state.update { it.copy(refineFrame = f, refineTotal = t) } }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    RefineOutcome(before, 0, 0, message = "failed: ${e.message ?: e}", issue = RefineIssue.FAILED)
-                }
+                val refine = secondLook(runner, outcome, before)
                 _state.update { it.copy(captured = true, refining = false, analysing = true, refine = refine) }
                 onCaptured()
                 showFramingFrame(out)
@@ -337,6 +326,40 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                 finish()
             }
         }
+    }
+
+    /** The second look's own job, so that the X can stop it and keep what the capture found. */
+    private var looking: Job? = null
+
+    /** The X came before the second look began (still decoding, or the camera starting). */
+    private var skipLook = false
+
+    private suspend fun secondLook(runner: CalibrationRunner, outcome: CaptureOutcome.Completed, before: CalibrationResult): RefineOutcome {
+        if (skipLook) return RefineOutcome(before, 0, 0, message = "cancelled")
+        val look = viewModelScope.async(Dispatchers.Default) {
+            runner.refineMissing(outcome, before) { f, t -> _state.update { it.copy(refineFrame = f, refineTotal = t) } }
+        }
+        looking = look
+        return try {
+            look.await()
+        } catch (e: CancellationException) {
+            // the whole scan was cancelled, or only the look (then the result stays as it was)
+            currentCoroutineContext().ensureActive()
+            RefineOutcome(before, 0, 0, message = "cancelled")
+        } catch (e: Exception) {
+            RefineOutcome(before, 0, 0, message = "failed: ${e.message ?: e}", issue = RefineIssue.FAILED)
+        } finally {
+            look.cancel()
+            looking = null
+        }
+    }
+
+    /** The X on the capture: back to framing; during the second look only that ends, the result stays. */
+    fun cancelCapture() {
+        if (_state.value.refining) {
+            skipLook = true
+            looking?.cancel()
+        } else retry()
     }
 
     /** An exception for the Frame step, in the app's language. */

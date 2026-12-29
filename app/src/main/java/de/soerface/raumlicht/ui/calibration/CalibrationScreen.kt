@@ -1,11 +1,5 @@
 package de.soerface.raumlicht.ui.calibration
 
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import de.soerface.raumlicht.ui.theme.RlIcons
-import de.soerface.raumlicht.R
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,41 +14,28 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +46,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -73,23 +53,39 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import de.soerface.raumlicht.ui.map.quality
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.soerface.raumlicht.R
 import de.soerface.raumlicht.calibration.CalibrationResult
+import de.soerface.raumlicht.calibration.CaptureAbort
 import de.soerface.raumlicht.calibration.ExperimentalDetection
 import de.soerface.raumlicht.calibration.GrayImage
-import de.soerface.raumlicht.calibration.Stability
+import de.soerface.raumlicht.calibration.MapMerge
 import de.soerface.raumlicht.calibration.MotionMonitor
 import de.soerface.raumlicht.calibration.sim.DemoCamera
 import de.soerface.raumlicht.ui.DeviceViewModel
+import de.soerface.raumlicht.ui.common.stripText
+import de.soerface.raumlicht.ui.map.QualityBadge
+import de.soerface.raumlicht.ui.map.quality
+import de.soerface.raumlicht.ui.scan.CaptureOverlay
+import de.soerface.raumlicht.ui.scan.CornerGuides
+import de.soerface.raumlicht.ui.scan.DiscardScanDialog
+import de.soerface.raumlicht.ui.scan.ScanChoice
+import de.soerface.raumlicht.ui.scan.ScanDetails
+import de.soerface.raumlicht.ui.scan.ScanFold
+import de.soerface.raumlicht.ui.scan.ScanFrame
+import de.soerface.raumlicht.ui.scan.ScanStep
+import de.soerface.raumlicht.ui.scan.ScanTask
+import de.soerface.raumlicht.ui.scan.ScanTopBar
+import de.soerface.raumlicht.ui.scan.StabilityChip
 import de.soerface.raumlicht.ui.theme.Amber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -145,11 +141,15 @@ private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: (s
         else deviceViewModel.saveMap(map, state.result?.reference)
         onDone(true)
     }
-    val back = {
+    var discarding by remember { mutableStateOf(false) }
+    val leave = {
         vm.cancel()
         onDone(false)
     }
+    // a finished scan is only thrown away after asking
+    val back: () -> Unit = { if (state.step == CalibrationStep.CHECK && state.result?.map != null) discarding = true else leave() }
     BackHandler(onBack = back)
+    if (discarding) DiscardScanDialog(onDismiss = { discarding = false }, onDiscard = leave)
 
     val sim = deviceViewModel.simulatedScene
     if (session.demo && sim != null) {
@@ -178,7 +178,9 @@ private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: (s
         CalibrationScreen(
             state = state,
             demo = true,
-            onBack = back,
+            subtitle = session.label,
+            onClose = back,
+            onCancelCapture = vm::cancelCapture,
             onStart = {
                 output?.let {
                     demo.resetDiagnostics()
@@ -200,7 +202,7 @@ private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: (s
             },
         )
     } else {
-        CameraPermissionGate(onBack = back) {
+        CameraPermissionGate(stringResource(R.string.scan_2d), onClose = back) {
             val context = LocalContext.current
             val resources = androidx.compose.ui.platform.LocalResources.current
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -255,7 +257,9 @@ private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: (s
                     motionNote = if (sensorSilent) stringResource(R.string.calib_no_sensor) else null,
                 ),
                 demo = false,
-                onBack = back,
+                subtitle = session.label,
+                onClose = back,
+                onCancelCapture = vm::cancelCapture,
                 onStart = {
                     output?.let {
                         vm.start(
@@ -308,9 +312,9 @@ private fun CalibrationRouteContent(deviceViewModel: DeviceViewModel, onDone: (s
     }
 }
 
-/** Asks for the camera permission, with a rationale, before showing [content]. */
+/** Asks for the camera permission, with a rationale, before showing [content]. [title]: null inside a screen with its own bar. */
 @Composable
-internal fun CameraPermissionGate(onBack: () -> Unit, content: @Composable () -> Unit) {
+internal fun CameraPermissionGate(title: String?, onClose: () -> Unit, content: @Composable () -> Unit) {
     val context = LocalContext.current
     fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var hasPermission by remember { mutableStateOf(granted()) }
@@ -323,8 +327,8 @@ internal fun CameraPermissionGate(onBack: () -> Unit, content: @Composable () ->
         content()
         return
     }
-    CalibrationScaffold(onBack = onBack) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Scaffold(topBar = { title?.let { ScanTopBar(it, null, onClose) } }) { padding ->
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.calib_camera_title), style = MaterialTheme.typography.headlineSmall)
             Text(
                 stringResource(R.string.calib_camera_text),
@@ -345,34 +349,22 @@ internal fun CameraPermissionGate(onBack: () -> Unit, content: @Composable () ->
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CalibrationScaffold(onBack: () -> Unit, content: @Composable () -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.calib_title)) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(RlIcons.Back, contentDescription = stringResource(R.string.action_back)) } },
-            )
-        },
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) { content() }
-    }
-}
-
+/** The 2D scan's screen, in the frame it shares with the 3D scan ([ScanFrame]). */
 @Composable
 fun CalibrationScreen(
     state: CalibrationUiState,
+    subtitle: String?,
     demo: Boolean,
-    onBack: () -> Unit,
+    onClose: () -> Unit,
     onStart: () -> Unit,
+    onCancelCapture: () -> Unit,
     onRetry: () -> Unit,
     onSave: (de.soerface.raumlicht.calibration.LedMap) -> Unit,
     /** Check step: look again for the missed LEDs by hand (experimental detection), null: not offered. */
     onLookAgain: (() -> Unit)? = null,
     onShake: (() -> Unit)? = null,
-    onDetection: ((ExperimentalDetection) -> Unit)? = null,
-    /** Strips that can be recalibrated alone (a room with a saved map), else empty. */
+    onDetection: (ExperimentalDetection) -> Unit,
+    /** Strips that can be scanned alone (a room with a saved map), else empty. */
     targets: List<RecalibrationTarget> = emptyList(),
     onOnly: (Int?) -> Unit = {},
     camera: @Composable () -> Unit,
@@ -385,232 +377,125 @@ fun CalibrationScreen(
             )
         }
     }
-    CalibrationScaffold(onBack = onBack) {
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            StepIndicator(state.step)
-            val result = state.result
-            val refAspect = result?.reference?.let { it.width.toFloat() / it.height } ?: 3f / 4f
-            FixedPreviewLayout(
-                aspect = refAspect,
-                preview = {
-                    val reference = state.reference
-                    if (state.step == CalibrationStep.CHECK && result != null) {
-                        CheckView(result)
-                    } else if (state.captured && reference != null) {
-                        AnalysingView(reference)
-                    } else {
-                        camera()
-                        CornerGuides(active = state.step == CalibrationStep.CAPTURE)
+    val result = state.result
+    val only = targets.firstOrNull { it.device == state.only }
+    val running = state.step == CalibrationStep.CAPTURE && !state.captured && state.aborted == null
+    ScanFrame(
+        title = stringResource(R.string.scan_2d),
+        subtitle = listOfNotNull(subtitle, only?.takeIf { state.step != CalibrationStep.FRAME }?.let { stringResource(R.string.room_only_strip, it.label) }).joinToString(" · ").ifEmpty { null },
+        step = when (state.step) {
+            CalibrationStep.FRAME -> ScanStep.ALIGN
+            CalibrationStep.CAPTURE -> ScanStep.CAPTURE
+            CalibrationStep.CHECK -> ScanStep.CHECK
+        },
+        onClose = onClose,
+        preview = {
+            val reference = state.reference
+            if (state.step == CalibrationStep.CHECK && result != null) {
+                CheckView(result)
+            } else if (state.captured && reference != null) {
+                AnalysingView(reference)
+            } else {
+                camera()
+                if (running) CaptureOverlay(
+                    progress = if (state.refining) part(state.refineFrame, state.refineTotal) else part(state.frame, state.totalFrames),
+                    text = when {
+                        state.refining && state.refineTotal == 0 -> stringResource(R.string.calib_refine_checking)
+                        state.refining -> "${state.refineFrame}/${state.refineTotal}"
+                        state.stripLost -> stripText(R.string.calib_strip_lost, R.string.calib_strip_lost_usb)
+                        state.holdStill -> stringResource(R.string.identify_hold_still)
+                        state.frame == 0 && state.retakes == 0 -> stringResource(R.string.calib_getting_ready)
+                        else -> stringResource(R.string.walk_capturing, state.frame, state.totalFrames)
+                    },
+                    problem = !state.refining && (state.stripLost || state.holdStill),
+                    onCancel = onCancelCapture,
+                ) else CornerGuides()
+                Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { StabilityChip(state.stability, onShake) }
+            }
+        },
+        buttons = {
+            val full = Modifier.weight(1f).heightIn(min = 48.dp)
+            when {
+                state.step == CalibrationStep.FRAME -> Button(onClick = onStart, modifier = full) { Text(stringResource(R.string.calib_step_capture)) }
+                running -> OutlinedButton(onClick = onCancelCapture, modifier = full) { Text(stringResource(R.string.action_cancel)) }
+                state.aborted != null -> Button(onClick = onRetry, modifier = full) { Text(stringResource(R.string.action_try_again)) }
+                state.step == CalibrationStep.CHECK && result != null -> {
+                    // what the scan made: one strip placed in the saved map, or the whole map
+                    val map = if (state.merge != null) state.merge.map else result.map
+                    if (map == null) Button(onClick = onRetry, modifier = full) { Text(stringResource(R.string.action_try_again)) }
+                    else {
+                        OutlinedButton(onClick = onRetry, modifier = full) { Text(stringResource(R.string.action_try_again), maxLines = 1) }
+                        Button(onClick = { onSave(map) }, modifier = full) { Text(stringResource(R.string.calib_save_map), maxLines = 1) }
                     }
-                },
-            ) {
-                when (state.step) {
-                    CalibrationStep.FRAME -> FramePanel(state, demo, onStart, onShake, onDetection, targets, onOnly)
-                    CalibrationStep.CAPTURE -> CapturePanel(state, onRetry, onShake)
-                    CalibrationStep.CHECK -> CheckPanel(state, onRetry, onSave, onLookAgain)
                 }
             }
+        },
+    ) {
+        when (state.step) {
+            CalibrationStep.FRAME -> FramePanel(state, demo, only, targets, onOnly, onDetection)
+            CalibrationStep.CAPTURE -> CapturePanel(state)
+            CalibrationStep.CHECK -> CheckPanel(state, onSave, onLookAgain)
         }
     }
 }
 
-/**
- * The camera preview (or the photo, or the result) at one size through the whole flow (issue #7:
- * it used to take whatever height the text and buttons below left, so it changed size with every
- * step and status line): [PREVIEW_HEIGHT_FRACTION] of the height (less if the width does not
- * allow it), [aspect] width / height; [content] below it scrolls if it does not fit.
- */
-@Composable
-fun ColumnScope.FixedPreviewLayout(
-    aspect: Float,
-    preview: @Composable BoxScope.() -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val height = minOf(maxHeight * PREVIEW_HEIGHT_FRACTION, maxWidth / aspect)
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                Modifier
-                    .height(height)
-                    .width(height * aspect)
-                    .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black),
-                content = preview,
-            )
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-        }
-    }
-}
-
-/** The preview's share of the height below the title (the rest: status, help, buttons; they scroll). */
-const val PREVIEW_HEIGHT_FRACTION = 0.5f
-
-@Composable
-private fun StepIndicator(step: CalibrationStep) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf(stringResource(R.string.calib_step_frame), stringResource(R.string.calib_step_capture), stringResource(R.string.calib_step_check)).forEachIndexed { i, label ->
-            val active = i == step.ordinal
-            val done = i < step.ordinal
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (active || done) Amber else MaterialTheme.colorScheme.outline),
-            )
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (active) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
+private fun part(n: Int, of: Int): Float = if (of == 0) 0f else n.toFloat() / of
 
 @Composable
 private fun FramePanel(
     state: CalibrationUiState,
     demo: Boolean,
-    onStart: () -> Unit,
-    onShake: (() -> Unit)?,
-    onDetection: ((ExperimentalDetection) -> Unit)?,
+    only: RecalibrationTarget?,
     targets: List<RecalibrationTarget>,
     onOnly: (Int?) -> Unit,
+    onDetection: (ExperimentalDetection) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val only = targets.firstOrNull { it.device == state.only }
-        if (targets.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = only == null, onClick = { onOnly(null) }, label = { Text(stringResource(R.string.calib_whole_room)) })
-                for (t in targets) {
-                    FilterChip(
-                        selected = only == t,
-                        onClick = { onOnly(t.device) },
-                        label = { Text(stringResource(if (t.inMap) R.string.room_only_strip else R.string.calib_add_strip, t.label)) },
-                    )
-                }
-            }
-        }
-        Text(
-            if (only == null) stringResource(R.string.calib_fit_all)
-            else stringResource(R.string.calib_fit_one, only.label),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        if (only != null) {
-            Text(
-                stringResource(if (only.inMap) R.string.calib_only_changes else R.string.calib_not_in_map, only.label) + " " +
-                    stringResource(R.string.calib_others_place),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text(
-            stringResource(if (demo) R.string.calib_demo_help else R.string.calib_frame_help),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        state.error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
-            state.details?.let { d -> DetailsToggle(d) }
-        }
-        state.motionNote?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = Amber)
-        }
-        onDetection?.let { ExperimentalDetectionSettings(state.detection, it) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StabilityChip(state.stability, onShake)
-            Spacer(Modifier.weight(1f))
-            Button(onClick = onStart) { Text(stringResource(R.string.calib_start_capture)) }
-        }
-    }
+    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (targets.isNotEmpty()) ScanChoice(
+        options = listOf<Pair<Int?, String>>(null to stringResource(R.string.scan_all)) +
+            targets.map { it.device to stringResource(if (it.inMap) R.string.room_only_strip else R.string.calib_add_strip, it.label) },
+        selected = only?.device,
+        onSelect = onOnly,
+    )
+    val help = stringResource(if (demo) R.string.calib_demo_help else R.string.calib_frame_help)
+    if (only == null) ScanTask(stringResource(R.string.calib_fit_all), help)
+    else ScanTask(
+        stringResource(R.string.calib_fit_one, only.label),
+        listOf(
+            stringResource(if (only.inMap) R.string.calib_only_changes else R.string.calib_not_in_map, only.label),
+            stringResource(R.string.calib_others_place), help,
+        ).joinToString(" "),
+    )
+    state.motionNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Amber) }
+    ScanFold(stringResource(R.string.scan_advanced)) { ExperimentalDetectionSettings(state.detection, onDetection) }
+    if (state.error != null) state.details?.let { ScanDetails(it) }
 }
 
 @Composable
-private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake: (() -> Unit)?) {
+private fun CapturePanel(state: CalibrationUiState) {
     val aborted = state.aborted
     if (aborted != null) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.calib_stopped), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-            Text(
-                when (state.abortReason) {
-                    de.soerface.raumlicht.calibration.CaptureAbort.SHAKING -> stringResource(R.string.calib_abort_shaking)
-                    de.soerface.raumlicht.calibration.CaptureAbort.DRIFT, de.soerface.raumlicht.calibration.CaptureAbort.ROTATION -> stringResource(R.string.calib_abort_drift)
-                    de.soerface.raumlicht.calibration.CaptureAbort.STRIP_NOT_RESPONDING -> de.soerface.raumlicht.ui.common.stripText(R.string.calib_abort_strip, R.string.calib_abort_strip_usb)
-                    null -> aborted
-                },
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            DetailsToggle(listOfNotNull(aborted, state.details).joinToString("\n"))
-            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_try_again)) }
-        }
-        return
-    }
-    if (state.captured) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.calib_all_taken), style = MaterialTheme.typography.titleMedium)
-            Text(
-                stringResource(R.string.calib_working),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        return
-    }
-    if (state.refining) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (state.refineTotal == 0) stringResource(R.string.calib_refine_checking) else stringResource(R.string.calib_refine_progress, state.refineFrame, state.refineTotal),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                StabilityChip(state.stability, onShake)
-            }
-            if (state.refineTotal == 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Amber)
-            else LinearProgressIndicator(progress = { state.refineFrame.toFloat() / state.refineTotal }, modifier = Modifier.fillMaxWidth(), color = Amber)
-            Text(
-                stringResource(R.string.calib_refine_help),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                (if (state.frame == 0 && state.retakes == 0) stringResource(R.string.calib_getting_ready) else stringResource(R.string.calib_frame_of, state.frame, state.totalFrames)) +
-                    if (state.retakes > 0) " · " + pluralStringResource(R.plurals.calib_retakes, state.retakes, state.retakes) else "",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            StabilityChip(state.stability, onShake)
-        }
-        LinearProgressIndicator(
-            progress = { if (state.totalFrames == 0) 0f else state.frame.toFloat() / state.totalFrames },
-            modifier = Modifier.fillMaxWidth(),
-            color = Amber,
+        Text(stringResource(R.string.calib_stopped), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+        Text(
+            when (state.abortReason) {
+                CaptureAbort.SHAKING -> stringResource(R.string.calib_abort_shaking)
+                CaptureAbort.DRIFT, CaptureAbort.ROTATION -> stringResource(R.string.calib_abort_drift)
+                CaptureAbort.STRIP_NOT_RESPONDING -> stripText(R.string.calib_abort_strip, R.string.calib_abort_strip_usb)
+                null -> aborted
+            },
+            style = MaterialTheme.typography.bodyMedium,
         )
-        if (state.stripLost) {
-            Text(de.soerface.raumlicht.ui.common.stripText(R.string.calib_strip_lost, R.string.calib_strip_lost_usb), style = MaterialTheme.typography.titleMedium, color = MovingRed)
-            Text(
-                stringResource(R.string.calib_strip_lost_help),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else if (state.holdStill) {
-            Text(stringResource(R.string.identify_hold_still), style = MaterialTheme.typography.titleMedium, color = MovingRed)
-            Text(
-                stringResource(R.string.calib_moved_help),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                stringResource(R.string.calib_keep_still),
+        ScanDetails(listOfNotNull(aborted, state.details).joinToString("\n"))
+        return
+    }
+    when {
+        state.captured -> ScanTask(stringResource(R.string.calib_all_taken), stringResource(R.string.calib_working))
+        state.refining -> ScanTask(stringResource(R.string.calib_keep_still), stringResource(R.string.calib_refine_help))
+        state.stripLost -> ScanTask(stripText(R.string.calib_strip_lost, R.string.calib_strip_lost_usb), stringResource(R.string.calib_strip_lost_help))
+        else -> {
+            ScanTask(stringResource(R.string.calib_keep_still), stringResource(R.string.calib_moved_help))
+            if (state.retakes > 0) Text(
+                pluralStringResource(R.plurals.calib_retakes, state.retakes, state.retakes),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -623,7 +508,7 @@ private fun CapturePanel(state: CalibrationUiState, onRetry: () -> Unit, onShake
 private fun AnalysingView(reference: GrayImage) {
     val bitmap = remember(reference) { reference.toBitmap(dim = 0.35f) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+        Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator(color = Amber)
             Text(stringResource(R.string.calib_analysing), style = MaterialTheme.typography.titleMedium, color = Color.White)
@@ -632,87 +517,57 @@ private fun AnalysingView(reference: GrayImage) {
 }
 
 @Composable
-private fun CheckPanel(
-    state: CalibrationUiState,
-    onRetry: () -> Unit,
-    onSave: (de.soerface.raumlicht.calibration.LedMap) -> Unit,
-    onLookAgain: (() -> Unit)?,
-) {
+private fun CheckPanel(state: CalibrationUiState, onSave: (de.soerface.raumlicht.calibration.LedMap) -> Unit, onLookAgain: (() -> Unit)?) {
     val result = state.result ?: return
     val map = result.map
     val merge = state.merge
-    if (merge != null && map != null) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val merged = merge.map
-            if (merged != null) {
-                Text(stringResource(R.string.calib_merged), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.calib_merged_text, merge.targetFound, merge.inliers, "%.1f".format(merge.rmsPx)) +
-                        if (merge.model == de.soerface.raumlicht.calibration.MapMerge.Model.SIMILARITY) " " + stringResource(R.string.calib_merged_approx) else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text(stringResource(R.string.calib_merge_failed), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-                Text(
-                    when (merge.failureKind) {
-                        de.soerface.raumlicht.calibration.MapMerge.Failure.STRIP_NOT_SEEN -> stringResource(R.string.calib_merge_not_seen)
-                        de.soerface.raumlicht.calibration.MapMerge.Failure.TOO_FEW_ANCHORS ->
-                            stringResource(R.string.calib_merge_few_anchors, merge.anchors, de.soerface.raumlicht.calibration.MapMerge.MIN_ANCHORS_SIMILARITY)
-                        de.soerface.raumlicht.calibration.MapMerge.Failure.MOVED -> stringResource(R.string.calib_merge_moved)
-                        null -> merge.failure ?: ""
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            LookAgainButton(onLookAgain)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_try_again)) }
-                if (merged != null) Button(onClick = { onSave(merged) }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_save)) }
-            }
-            if (map.foundCount > 0) {
-                TextButton(onClick = { onSave(map) }) { Text(stringResource(R.string.calib_save_whole)) }
-            }
-            state.details?.let { DetailsToggle(it) }
+    val merged = merge?.map
+    if (map == null || merge != null && merged == null) {
+        Text(stringResource(if (map == null) R.string.calib_failed else R.string.calib_merge_failed), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+        Text(
+            if (map == null) when (result.failure?.reason) {
+                de.soerface.raumlicht.calibration.FailureReason.MOTION -> stringResource(R.string.calib_fail_motion)
+                de.soerface.raumlicht.calibration.FailureReason.NOT_ENOUGH_LEDS -> stringResource(R.string.calib_fail_leds, result.stats.found, result.stats.ledCount)
+                null -> ""
+            } else when (merge?.failureKind) {
+                MapMerge.Failure.STRIP_NOT_SEEN -> stringResource(R.string.calib_merge_not_seen)
+                MapMerge.Failure.TOO_FEW_ANCHORS -> stringResource(R.string.calib_merge_few_anchors, merge.anchors, MapMerge.MIN_ANCHORS_SIMILARITY)
+                MapMerge.Failure.MOVED -> stringResource(R.string.calib_merge_moved)
+                null -> merge?.failure ?: ""
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    } else {
+        // the verdict, on the map as it will be saved
+        val saved = merged ?: map
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QualityBadge(saved.quality())
+            Text(stringResource(R.string.calib_found, saved.foundCount, saved.ledCount), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         }
-        return
+        if (merge != null) ScanTask(
+            stringResource(R.string.calib_merged),
+            stringResource(R.string.calib_merged_text, merge.targetFound, merge.inliers, "%.1f".format(merge.rmsPx)) +
+                if (merge.model == MapMerge.Model.SIMILARITY) " " + stringResource(R.string.calib_merged_approx) else "",
+        ) else ScanTask(
+            stringResource(R.string.scan_check_order),
+            listOfNotNull(stringResource(R.string.calib_filled), if (map.estimatedCount > 0) stringResource(R.string.calib_hollow, map.estimatedCount) else null).joinToString(" "),
+        )
+        val notes = listOfNotNull(
+            if (result.stats.saturation > 0.4f) stringResource(R.string.calib_overexposed) else null,
+            result.stats.refineTried?.takeIf { it > 0 }?.let { tried -> stringResource(R.string.calib_second_look, result.stats.recovered, tried) },
+            result.stats.relocated.takeIf { it > 0 }?.let { n -> pluralStringResource(R.plurals.calib_relocated, n, n) },
+            state.refine?.issueShown?.let { issue -> lookIssueText(issue) }?.let { stringResource(R.string.calib_second_look_failed, it) },
+        )
+        if (notes.isNotEmpty()) Text(notes.joinToString(" "), style = MaterialTheme.typography.bodyMedium, color = Amber)
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (map != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.calib_found, map.foundCount, map.ledCount), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
-                de.soerface.raumlicht.ui.map.QualityBadge(map.quality())
-            }
-            Text(
-                listOfNotNull(
-                    if (map.estimatedCount > 0) stringResource(R.string.calib_hollow, map.estimatedCount) else null,
-                    stringResource(R.string.calib_filled),
-                    if (result.stats.saturation > 0.4f) stringResource(R.string.calib_overexposed) else null,
-                    result.stats.refineTried?.takeIf { it > 0 }?.let { tried -> stringResource(R.string.calib_second_look, result.stats.recovered, tried) },
-                    result.stats.relocated.takeIf { it > 0 }?.let { n -> pluralStringResource(R.plurals.calib_relocated, n, n) },
-                    state.refine?.issueShown?.let { issue -> lookIssueText(issue) }?.let { stringResource(R.string.calib_second_look_failed, it) },
-                ).joinToString(" "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(stringResource(R.string.calib_failed), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-            Text(
-                when (result.failure?.reason) {
-                    de.soerface.raumlicht.calibration.FailureReason.MOTION -> stringResource(R.string.calib_fail_motion)
-                    de.soerface.raumlicht.calibration.FailureReason.NOT_ENOUGH_LEDS -> stringResource(R.string.calib_fail_leds, result.stats.found, result.stats.ledCount)
-                    null -> ""
-                },
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        LookAgainButton(onLookAgain)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onRetry, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_try_again)) }
-            Button(onClick = { map?.let(onSave) }, enabled = map != null, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.calib_save_map)) }
-        }
-        state.details?.let { DetailsToggle(it) }
+    onLookAgain?.let {
+        OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.scan_look_again)) }
     }
+    // one strip was scanned, but the picture shows the others too
+    if (merge != null && map != null && map.foundCount > 0) {
+        TextButton(onClick = { onSave(map) }) { Text(stringResource(R.string.calib_save_whole)) }
+    }
+    state.details?.let { ScanDetails(it) }
 }
 
 /** Why "Look again for missed LEDs" added nothing, in the app's language; null if not worth saying. */
@@ -731,25 +586,6 @@ private fun lookIssueText(issue: de.soerface.raumlicht.calibration.RefineIssue):
 
 /** How long the camera runs again before "Look again" locks its exposure. */
 private const val LOOK_AGAIN_SETTLE_MILLIS = 800L
-
-/**
- * "Look again for missed LEDs" by hand (the single-LED look, [de.soerface.raumlicht.calibration.SingleLedLook],
- * which otherwise runs right after the capture when the experimental option is on; offered
- * whenever LEDs were missed): the camera starts again, so the phone should still point at the
- * strip from where it took the capture.
- */
-@Composable
-private fun LookAgainButton(onLookAgain: (() -> Unit)?) {
-    if (onLookAgain == null) return
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick = onLookAgain, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.calib_look_again)) }
-        Text(
-            stringResource(R.string.calib_look_again_help),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
 
 /**
  * The experimental detection (2D and 3D): one switch, off by default (then the capture is the
@@ -780,73 +616,11 @@ fun ExperimentalDetectionSettings(detection: ExperimentalDetection, onChange: (E
     }
 }
 
-/** A collapsed "Details" line with the capture diagnostics (timings, sensors) under it. */
-@Composable
-private fun DetailsToggle(details: String) {
-    var open by remember { mutableStateOf(false) }
-    Column {
-        Text(
-            stringResource(if (open) R.string.action_hide_details else R.string.action_details),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.clickable { open = !open }.padding(vertical = 4.dp),
-        )
-        if (open) {
-            SelectionContainer {
-                Text(
-                    details,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-                )
-            }
-        }
-    }
-}
-
-private val MovingRed = Color(0xFFFF6B5E)
-
-/** Steady / slight movement / moving. [onLongPress]: debug hook (demo mode: shake the camera). */
-@Composable
-private fun StabilityChip(stability: Stability, onLongPress: (() -> Unit)? = null) {
-    val (label, color) = when (stability) {
-        Stability.STEADY -> stringResource(R.string.stab_steady) to Color(0xFF6FCF7F)
-        Stability.SLIGHT -> stringResource(R.string.stab_slight) to Amber
-        Stability.MOVING -> stringResource(R.string.stab_moving) to MovingRed
-    }
-    val modifier = if (onLongPress == null) Modifier else Modifier.pointerInput(onLongPress) {
-        detectTapGestures(onLongPress = { onLongPress() })
-    }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = color)
-    }
-}
-
-/** Amber corner brackets over the camera image. */
-@Composable
-private fun CornerGuides(active: Boolean) {
-    Canvas(Modifier.fillMaxSize()) {
-        val inset = size.minDimension * 0.06f
-        val len = size.minDimension * 0.12f
-        val stroke = Stroke(width = 3.dp.toPx())
-        val c = if (active) Amber else Amber.copy(alpha = 0.8f)
-        fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-            drawLine(c, Offset(x, y), Offset(x + dx * len, y), stroke.width)
-            drawLine(c, Offset(x, y), Offset(x, y + dy * len), stroke.width)
-        }
-        corner(inset, inset, 1f, 1f)
-        corner(size.width - inset, inset, -1f, 1f)
-        corner(inset, size.height - inset, 1f, -1f)
-        corner(size.width - inset, size.height - inset, -1f, -1f)
-    }
-}
-
 /** The reference frame, dimmed, with every LED drawn in a hue running along the strip. */
 @Composable
 private fun CheckView(result: CalibrationResult) {
     val bitmap = remember(result) { result.reference.toBitmap(dim = 0.45f) }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.aspectRatio(result.reference.width.toFloat() / result.reference.height)) {
         Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         Canvas(Modifier.fillMaxSize()) { drawLeds(result) }
     }
