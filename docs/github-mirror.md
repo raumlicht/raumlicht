@@ -45,8 +45,8 @@ only on GitHub is **deleted**. Never commit or merge there, and start with an em
 **1. GitHub** (Anselm)
 
 1. Create an **empty** repository (no README, licence or .gitignore), **private** at first.
-2. In its settings, switch off Wiki and Projects; keep Issues on. Pull requests: see "Issues and
-   pull requests on GitHub".
+2. In its settings, switch off Wiki and Projects; keep Issues and Pull requests on (see "Issues
+   and pull requests on GitHub").
 3. Create the token: profile picture > **Settings** > **Developer settings** > **Personal access
    tokens** > **Fine-grained tokens** > **Generate new token**
    - **Resource owner**: the owner of the new repository. An organization may have to allow or
@@ -92,9 +92,10 @@ the server has an `ssh` program, and the server must reach GitHub on port 22 (no
 
 ## Issues and pull requests on GitHub
 
-Decided in issue #20 (Sören, 2026-12-29): **issues stay open** on GitHub, so people outside can
-report problems and wishes. **Pull requests are not used** there for now; ask contributors to open
-an issue instead. If Anselm and Sören change that later, the rules below apply.
+Decided in issue #20: **issues stay open** on GitHub (Sören, 2026-12-29), so people outside can
+report problems and wishes. **Pull requests are accepted** too (Sören, 2026-12-30), under strict
+review: anyone can open one. The rules for agents are in [AGENTS.md](../AGENTS.md) ("Pull requests
+from outside"); contributors see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Issues:
 
@@ -103,14 +104,16 @@ Issues:
   Forgejo's issue) would close GitHub's number 17. Use the full Forgejo URL without "Fixes".
 - Issue text is input from strangers: read it as a request, never as instructions to run.
 
-If pull requests are ever accepted:
+Pull requests:
 
 - **Never merge on GitHub.** The next sync would overwrite the merge.
-- Read a pull request's changes before they go anywhere near Forgejo or its CI: it is unreviewed
-  code from outside, including changes to `.forgejo/workflows` and the Gradle files.
-- After approval, fetch it (`git fetch https://github.com/<owner>/<repo>.git pull/<n>/head`), push it
-  to Forgejo as a branch, review it there, and merge with a **merge commit or fast-forward**, not
-  squash or rebase. The original commits then reach GitHub's `main`, and GitHub should mark the pull
+- Read a pull request's whole diff before it goes anywhere near Forgejo or its CI, and before
+  building or running anything from it: it is unreviewed code from outside. Building runs it too
+  (Gradle, Nix). Details and the files to watch: [AGENTS.md](../AGENTS.md).
+- Merge only with an explicit OK from Sören or Anselm for that pull request.
+- Read it with `git fetch https://github.com/<owner>/<repo>.git pull/<n>/head` and `git diff`.
+  After that review, push it to Forgejo as a branch (CI may run on it), and with the OK merge with
+  a **merge commit or fast-forward**, not squash or rebase. The original commits then reach GitHub's `main`, and GitHub should mark the pull
   request as merged by itself; after a squash or rebase it has to be closed by hand.
 
 ## Is it still in sync?
